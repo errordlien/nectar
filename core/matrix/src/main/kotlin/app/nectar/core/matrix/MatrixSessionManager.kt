@@ -1,6 +1,7 @@
 package app.nectar.core.matrix
 
 import android.content.Context
+import android.net.Uri
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,9 @@ import uniffi.matrix_sdk.OAuthAuthorizationData
 
 /** Thrown when the homeserver offers no login flow Nectar supports. */
 class UnsupportedLoginException(message: String) : Exception(message)
+
+/** An OAuth redirect that belongs to an earlier, replaced attempt; safe to ignore. */
+class StaleOauthCallbackException : Exception("OAuth callback is for an earlier sign-in attempt")
 
 /**
  * A login in progress against one homeserver. Created by
@@ -135,7 +139,10 @@ class MatrixSessionManager(
 
     /** Completes OAuth login with the redirect URL the browser sent back. */
     suspend fun finishOauth(pending: PendingLogin, callbackUrl: String): Client = withContext(Dispatchers.IO) {
-        checkNotNull(pending.oauthData) { "No OAuth login in progress" }
+        val data = checkNotNull(pending.oauthData) { "No OAuth login in progress" }
+        // A redirect from an earlier attempt (e.g. an old tab after "open browser
+        // again") must not consume or abort the attempt that's in progress.
+        if (stateOf(callbackUrl) != stateOf(data.loginUrl())) throw StaleOauthCallbackException()
         try {
             pending.client.loginWithOauthCallback(callbackUrl)
         } catch (e: OAuthException) {
@@ -166,6 +173,8 @@ class MatrixSessionManager(
         sessionStore.save(StoredSession(pending.client.session(), pending.dataDir.path, pending.cacheDir.path))
         return pending.client
     }
+
+    private fun stateOf(url: String): String? = Uri.parse(url).getQueryParameter("state")
 
     private suspend fun abortQuietly(pending: PendingLogin, data: OAuthAuthorizationData) {
         try {

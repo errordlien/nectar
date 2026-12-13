@@ -2,6 +2,7 @@ package app.nectar
 
 import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.core.matrix.PendingLogin
+import app.nectar.core.matrix.StaleOauthCallbackException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -193,7 +194,12 @@ class SessionController(
                         startSession(it)
                     }
                     .onFailure {
-                        _state.value = AppState.LoggedOut(step = login.methodStep(), error = it.userMessage())
+                        _state.value = if (it is StaleOauthCallbackException) {
+                            // Leftover tab from a replaced attempt: keep waiting for the current one.
+                            current.copy(busy = false)
+                        } else {
+                            AppState.LoggedOut(step = login.methodStep(), error = it.userMessage())
+                        }
                     }
             }
         }
