@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.nectar.core.matrix.scheduling.ScheduledMessage
 import app.nectar.core.matrix.timeline.AttachmentKind
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.core.matrix.timeline.SendState
@@ -70,18 +71,21 @@ import app.nectar.ui.formatFileSize
 import app.nectar.ui.formatTime
 import app.nectar.ui.media.Avatar
 import app.nectar.ui.media.rememberMatrixBitmap
+import app.nectar.ui.scheduled.ScheduleDialog
+import app.nectar.ui.scheduled.formatScheduleTime
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 private val QUICK_REACTIONS = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ConversationScreen(viewModel: ConversationViewModel, onBack: () -> Unit) {
+fun ConversationScreen(viewModel: ConversationViewModel, onBack: () -> Unit, onOpenScheduled: () -> Unit) {
     val entries by viewModel.entries.collectAsStateWithLifecycle()
     val info by viewModel.info.collectAsStateWithLifecycle()
     val paginating by viewModel.paginating.collectAsStateWithLifecycle()
     val reachedStart by viewModel.reachedStart.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
+    val scheduled by viewModel.scheduled.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
@@ -113,7 +117,8 @@ fun ConversationScreen(viewModel: ConversationViewModel, onBack: () -> Unit) {
                 modifier = Modifier.weight(1f),
             )
             HorizontalDivider()
-            Composer(onSend = viewModel::send, onAttach = viewModel::sendAttachment)
+            if (scheduled.isNotEmpty()) ScheduledStrip(scheduled, onOpenScheduled)
+            Composer(onSend = viewModel::send, onSchedule = viewModel::schedule, onAttach = viewModel::sendAttachment)
         }
     }
 
@@ -365,10 +370,31 @@ private fun Attachment(body: MessageBody.Attachment) {
     }
 }
 
+/** "2 scheduled · next Tomorrow 9:00 am": a tap opens them to edit or cancel. */
 @Composable
-private fun Composer(onSend: (String) -> Unit, onAttach: (Uri) -> Unit) {
+private fun ScheduledStrip(scheduled: List<ScheduledMessage>, onOpen: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        onClick = onOpen,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "🕒 ${scheduled.size} scheduled · next ${formatScheduleTime(scheduled.first().sendAtMillis)}",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            Text("View", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun Composer(onSend: (String) -> Unit, onSchedule: (String, Long) -> Unit, onAttach: (Uri) -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     var attachMenu by remember { mutableStateOf(false) }
+    var scheduling by rememberSaveable { mutableStateOf(false) }
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let(onAttach)
     }
@@ -403,6 +429,10 @@ private fun Composer(onSend: (String) -> Unit, onAttach: (Uri) -> Unit) {
             maxLines = 6,
             modifier = Modifier.weight(1f),
         )
+        // Send later: plain text for now (see MessageScheduler).
+        TextButton(onClick = { scheduling = true }, enabled = text.isNotBlank()) {
+            Text("🕒", style = MaterialTheme.typography.titleMedium)
+        }
         FilledTonalButton(
             onClick = {
                 onSend(text)
@@ -410,5 +440,19 @@ private fun Composer(onSend: (String) -> Unit, onAttach: (Uri) -> Unit) {
             },
             enabled = text.isNotBlank(),
         ) { Text("Send") }
+    }
+
+    if (scheduling) {
+        ScheduleDialog(
+            title = "Send later",
+            initialAtMillis = null,
+            initialText = null,
+            onDismiss = { scheduling = false },
+            onConfirm = { _, at ->
+                scheduling = false
+                onSchedule(text, at)
+                text = ""
+            },
+        )
     }
 }

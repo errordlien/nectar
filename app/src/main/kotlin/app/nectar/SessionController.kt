@@ -2,6 +2,8 @@ package app.nectar
 
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.MatrixSessionManager
+import app.nectar.core.matrix.scheduling.DeviceScheduler
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,6 +43,8 @@ sealed interface AppState {
 class SessionController(
     private val sessionManager: MatrixSessionManager,
     private val scope: CoroutineScope,
+    private val scheduledDir: File,
+    private val deviceScheduler: DeviceScheduler,
 ) {
     private val _state = MutableStateFlow<AppState>(AppState.Loading)
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -88,6 +92,9 @@ class SessionController(
         scope.launch {
             mutex.withLock {
                 val active = client ?: return@withLock
+                // While the token still works: cancel server-held messages so
+                // nothing goes out from an account the user has left.
+                runCatching { _session.value?.scheduler?.discardAll() }
                 client = null
                 stopSync()
                 sessionManager.logout(active)
@@ -111,7 +118,7 @@ class SessionController(
                 }
             })
             service.start()
-            _session.value = MatrixSession.start(client, service)
+            _session.value = MatrixSession.start(client, service, scheduledDir, deviceScheduler)
         } catch (e: Exception) {
             _state.update { s -> if (s is AppState.LoggedIn) s.copy(syncState = SyncServiceState.ERROR) else s }
         }

@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.pm.ApplicationInfo
 import app.nectar.core.matrix.MatrixPlatform
 import app.nectar.core.matrix.MatrixSessionManager
+import app.nectar.scheduling.WorkDeviceScheduler
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,10 +19,20 @@ class NectarApplication : Application() {
     lateinit var sessionController: SessionController
         private set
 
+    /** On-device fallback for send-later (WorkManager + exact alarms). */
+    lateinit var deviceScheduler: WorkDeviceScheduler
+        private set
+
     override fun onCreate() {
         super.onCreate()
         val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         MatrixPlatform.init(this, debug = debuggable)
-        sessionController = SessionController(MatrixSessionManager(this), appScope)
+        deviceScheduler = WorkDeviceScheduler(this)
+        sessionController = SessionController(
+            sessionManager = MatrixSessionManager(this),
+            scope = appScope,
+            scheduledDir = File(filesDir, "scheduled"),
+            deviceScheduler = deviceScheduler,
+        )
     }
 }

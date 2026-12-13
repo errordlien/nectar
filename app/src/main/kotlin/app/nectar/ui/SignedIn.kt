@@ -22,11 +22,13 @@ import app.nectar.ui.conversation.ConversationScreen
 import app.nectar.ui.conversation.ConversationViewModel
 import app.nectar.ui.media.LocalMediaLoader
 import app.nectar.ui.rooms.RoomListScreen
+import app.nectar.ui.scheduled.ScheduledScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
  * Signed-in shell: the chat list, or one open conversation on top of it.
  * Navigation is a single saveable room id for now; a nav library can replace
- * it when there are more destinations (contacts, scheduled messages).
+ * it when there are more destinations (contacts).
  */
 @Composable
 fun SignedInRoot(state: AppState.LoggedIn, session: MatrixSession?, onLogout: () -> Unit) {
@@ -35,6 +37,8 @@ fun SignedInRoot(state: AppState.LoggedIn, session: MatrixSession?, onLogout: ()
         return
     }
     var openRoomId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Scheduled messages sit on top of whichever screen opened them.
+    var showScheduled by rememberSaveable { mutableStateOf(false) }
     val app = LocalContext.current.applicationContext as Application
     val conversations = viewModel { ConversationViewModel(app) }
     LaunchedEffect(session, openRoomId) {
@@ -44,16 +48,27 @@ fun SignedInRoot(state: AppState.LoggedIn, session: MatrixSession?, onLogout: ()
 
     CompositionLocalProvider(LocalMediaLoader provides session.media) {
         val roomId = openRoomId
-        if (roomId == null) {
-            RoomListScreen(
+        when {
+            showScheduled -> {
+                BackHandler { showScheduled = false }
+                ScheduledScreen(session.scheduler, roomId = roomId, onBack = { showScheduled = false })
+            }
+            roomId == null -> RoomListScreen(
                 account = state,
                 rooms = session.rooms,
+                scheduledCount = session.scheduler.messages.collectAsStateWithLifecycle().value.size,
                 onOpenRoom = { openRoomId = it },
+                onOpenScheduled = { showScheduled = true },
                 onLogout = onLogout,
             )
-        } else {
-            BackHandler { openRoomId = null }
-            ConversationScreen(conversations, onBack = { openRoomId = null })
+            else -> {
+                BackHandler { openRoomId = null }
+                ConversationScreen(
+                    conversations,
+                    onBack = { openRoomId = null },
+                    onOpenScheduled = { showScheduled = true },
+                )
+            }
         }
     }
 }

@@ -2,7 +2,10 @@ package app.nectar.core.matrix
 
 import app.nectar.core.matrix.media.MediaLoader
 import app.nectar.core.matrix.rooms.RoomListRepository
+import app.nectar.core.matrix.scheduling.DeviceScheduler
+import app.nectar.core.matrix.scheduling.MessageScheduler
 import app.nectar.core.matrix.timeline.ConversationTimeline
+import java.io.File
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.SyncService
 
@@ -15,6 +18,8 @@ import org.matrix.rustcomponents.sdk.SyncService
 class MatrixSession private constructor(
     private val client: Client,
     val rooms: RoomListRepository,
+    /** Send-later queue for this account. */
+    val scheduler: MessageScheduler,
 ) : AutoCloseable {
 
     val userId: String = client.userId()
@@ -37,14 +42,24 @@ class MatrixSession private constructor(
 
     override fun close() {
         conversations.toList().forEach { it.close() }
+        scheduler.close()
         rooms.close()
     }
 
     companion object {
-        suspend fun start(client: Client, syncService: SyncService): MatrixSession {
+        /**
+         * @param scheduledDir where send-later keeps its queue (one file per account)
+         * @param deviceScheduler wakes the app for messages the server can't hold
+         */
+        suspend fun start(
+            client: Client,
+            syncService: SyncService,
+            scheduledDir: File,
+            deviceScheduler: DeviceScheduler,
+        ): MatrixSession {
             val rooms = RoomListRepository(syncService.roomListService())
             rooms.start()
-            return MatrixSession(client, rooms)
+            return MatrixSession(client, rooms, MessageScheduler(client, scheduledDir, deviceScheduler))
         }
     }
 }

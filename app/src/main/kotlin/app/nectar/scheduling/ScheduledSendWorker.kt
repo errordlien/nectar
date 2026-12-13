@@ -1,0 +1,61 @@
+package app.nectar.scheduling
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
+import androidx.work.WorkerParameters
+import app.nectar.AppState
+import app.nectar.NectarApplication
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Sends one on-device scheduled message once the account's session is up. */
+class ScheduledSendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+
+    override suspend fun doWork(): Result {
+        val id = inputData.getString(KEY_ID) ?: return Result.failure()
+        val controller = (applicationContext as NectarApplication).sessionController
+
+        // Starting the process restores the session in the background; wait for it.
+        val state = controller.state.first { it !is AppState.Loading }
+        if (state !is AppState.LoggedIn) return Result.success()
+        val session = withTimeoutOrNull(SESSION_TIMEOUT_MS) { controller.session.filterNotNull().first() }
+            ?: return Result.retry()
+
+        return try {
+            session.scheduler.sendDue(id)
+            Result.success()
+        } catch (e: Exception) {
+            if (runAttemptCount >= MAX_ATTEMPTS) Result.failure() else Result.retry()
+        }
+    }
+
+    /** Only used when expedited work runs as a foreground service (Android 11 and older). */
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        val nm = applicationContext.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Scheduled messages", NotificationManager.IMPORTANCE_LOW),
+            )
+        }
+        val notification = NotificationCompat.Builder(applicationContext, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_menu_send)
+            .setContentTitle("Sending a scheduled message")
+            .setOngoing(true)
+            .build()
+        return ForegroundInfo(NOTIFICATION_ID, notification)
+    }
+
+    companion object {
+        const val KEY_ID = "scheduled_message_id"
+        private const val CHANNEL = "scheduled_send"
+        private const val NOTIFICATION_ID = 4140
+        private const val SESSION_TIMEOUT_MS = 60_000L
+        private const val MAX_ATTEMPTS = 8
+    }
+}

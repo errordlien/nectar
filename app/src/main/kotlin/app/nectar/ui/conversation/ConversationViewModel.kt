@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.nectar.core.matrix.MatrixSession
+import app.nectar.core.matrix.scheduling.ScheduledMessage
 import kotlin.coroutines.cancellation.CancellationException
 import app.nectar.core.matrix.timeline.ConversationInfo
 import app.nectar.core.matrix.timeline.ConversationTimeline
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -60,12 +62,23 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         .flatMapLatest { it?.reachedStart ?: flowOf(false) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    private val openRoom = MutableStateFlow<Pair<MatrixSession, String>?>(null)
+
+    /** Messages scheduled in this chat, soonest first. */
+    val scheduled: StateFlow<List<ScheduledMessage>> = openRoom
+        .flatMapLatest { open ->
+            open?.let { (s, id) -> s.scheduler.messages.map { all -> all.filter { it.roomId == id } } }
+                ?: flowOf(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     /** Shows [roomId]; a no-op if it's already open on this [session]. */
     fun open(session: MatrixSession, roomId: String) {
         if (this.session === session && this.roomId == roomId) return
         closeConversation()
         this.session = session
         this.roomId = roomId
+        openRoom.value = session to roomId
         opening = viewModelScope.launch {
             runCatching { session.openConversation(roomId) }
                 .onSuccess {
@@ -84,6 +97,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         conversation.value = null
         session = null
         roomId = null
+        openRoom.value = null
     }
 
     fun loadOlder() {
@@ -99,6 +113,15 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         val c = conversation.value ?: return
         viewModelScope.launch {
             runCatching { c.sendText(text) }.onFailure { report("Couldn't send", it) }
+        }
+    }
+
+    /** Schedules [text] for [atMillis] (sends now if that's already passed). */
+    fun schedule(text: String, atMillis: Long) {
+        val s = session ?: return
+        val id = roomId ?: return
+        viewModelScope.launch {
+            runCatching { s.scheduler.schedule(id, text, atMillis) }.onFailure { report("Couldn't schedule", it) }
         }
     }
 
