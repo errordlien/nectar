@@ -23,6 +23,11 @@ import kotlinx.coroutines.launch
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientException
 import org.matrix.rustcomponents.sdk.CreateRoomParameters
+import org.matrix.rustcomponents.sdk.DateDividerMode
+import org.matrix.rustcomponents.sdk.TimelineConfiguration
+import org.matrix.rustcomponents.sdk.TimelineFilter
+import org.matrix.rustcomponents.sdk.TimelineFocus
+import uniffi.matrix_sdk_ui.TimelineReadReceiptTracking
 import org.matrix.rustcomponents.sdk.RoomPreset
 import org.matrix.rustcomponents.sdk.RoomVisibility
 import org.matrix.rustcomponents.sdk.SendQueueRoomErrorListener
@@ -65,7 +70,18 @@ class MatrixSession private constructor(
     suspend fun openConversation(roomId: String): ConversationTimeline {
         rooms.subscribe(listOf(roomId))
         val room = rooms.room(roomId)
-        val conversation = ConversationTimeline(room, room.timeline(), userId) { conversations.remove(it) }
+        // Track receipts on messages so bubbles can show who has read them.
+        val timeline = room.timelineWithConfiguration(
+            TimelineConfiguration(
+                focus = TimelineFocus.Live(hideThreadedEvents = false),
+                filter = TimelineFilter.All,
+                internalIdPrefix = null,
+                dateDividerMode = DateDividerMode.DAILY,
+                trackReadReceipts = TimelineReadReceiptTracking.MESSAGE_LIKE_EVENTS,
+                reportUtds = true,
+            ),
+        )
+        val conversation = ConversationTimeline(room, timeline, userId) { conversations.remove(it) }
         conversations += conversation
         try {
             conversation.start()

@@ -35,7 +35,27 @@ sealed interface TimelineEntry {
         val isEdited: Boolean,
         val reactions: List<ReactionGroup>,
         val sendState: SendState,
+        /** The message this one replies to. */
+        val inReplyTo: ReplyPreview? = null,
+        /** You can edit it (your own text message, not yet redacted). */
+        val isEditable: Boolean = false,
+        /** Who has read up to this message (excluding you), most recent first. */
+        val readBy: List<String> = emptyList(),
+        /** Part of a thread (shown inline for now). */
+        val inThread: Boolean = false,
     ) : TimelineEntry
+}
+
+/** The quoted message above a reply. */
+data class ReplyPreview(
+    val eventId: String,
+    val senderId: String?,
+    val senderName: String?,
+    /** One-line summary; null while loading or if it couldn't be fetched. */
+    val text: String?,
+    val state: State,
+) {
+    enum class State { Loading, Ready, Unavailable }
 }
 
 /**
@@ -48,7 +68,8 @@ sealed interface EventRef {
 }
 
 sealed interface MessageBody {
-    data class Text(val body: String, val style: TextStyle = TextStyle.Normal) : MessageBody
+    /** [html] is the sanitised-by-us `formatted_body` when the sender sent HTML. */
+    data class Text(val body: String, val style: TextStyle = TextStyle.Normal, val html: String? = null) : MessageBody
     data class Attachment(
         val kind: AttachmentKind,
         val filename: String,

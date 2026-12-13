@@ -57,6 +57,7 @@ import app.nectar.ui.contacts.ContactsScreen
 import app.nectar.ui.conversation.ConversationScreen
 import app.nectar.ui.conversation.ConversationViewModel
 import app.nectar.ui.media.LocalMediaLoader
+import app.nectar.ui.profile.UserProfileSheet
 import app.nectar.ui.push.NotificationsDialog
 import app.nectar.ui.room.RoomDetailsScreen
 import app.nectar.ui.rooms.RoomListScreen
@@ -148,6 +149,15 @@ fun SignedInRoot(
     LaunchedEffect(session, openRoomId) {
         if (openRoomId != null) conversations.open(session, openRoomId) else conversations.closeConversation()
     }
+    var viewingUser by rememberSaveable { mutableStateOf<String?>(null) }
+    viewingUser?.let { userId ->
+        CompositionLocalProvider(LocalMediaLoader provides session.media) {
+            UserProfileSheet(session, userId, onOpenRoom = {
+                viewingUser = null
+                openRoom(it)
+            }, onDismiss = { viewingUser = null })
+        }
+    }
     var showNotifications by rememberSaveable { mutableStateOf(false) }
     if (showNotifications) {
         NotificationsDialog((app as NectarApplication).pushManager, onDismiss = { showNotifications = false })
@@ -163,6 +173,7 @@ fun SignedInRoot(
                     onBack = ::pop,
                     onOpenScheduled = { openRoomId?.let { push(Route.scheduled(it)) } },
                     onOpenDetails = { openRoomId?.let { push(Route.details(it)) } },
+                    onOpenUser = { viewingUser = it },
                 )
                 top.startsWith("details:") -> {
                     val roomId = top.removePrefix("details:")
