@@ -129,12 +129,12 @@ fun RoomListScreen(
         val grouped = ChatListGrouping.group(state.rooms, people, mergeContacts)
         if (showFavouritesRow) grouped.filterNot { item -> item.rooms.any { it.isFavourite } } else grouped
     }
-    val openItem: (ChatListItem) -> Unit = { item ->
-        if (item.rooms.size == 1) onOpenRoom(item.primary.roomId) else pickingFor = item.key
-    }
     val runner = rememberActionRunner()
 
     var pickingFor by remember { mutableStateOf<String?>(null) }
+    val openItem: (ChatListItem) -> Unit = { item ->
+        if (item.rooms.size == 1) onOpenRoom(item.primary.roomId) else pickingFor = item.key
+    }
     var managing by rememberSaveable { mutableStateOf<String?>(null) }
     /** Open [managing] straight on the "Link with…" picker. */
     var linking by rememberSaveable { mutableStateOf(false) }
