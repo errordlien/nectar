@@ -1,23 +1,41 @@
 package app.nectar.ui
 
+import android.app.Activity
 import android.app.Application
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
-import androidx.compose.ui.unit.dp
-import org.matrix.rustcomponents.sdk.SyncServiceState
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,24 +43,53 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.nectar.AppState
 import app.nectar.NectarApplication
 import app.nectar.core.matrix.MatrixSession
+import app.nectar.prefs.AppPrefs
+import app.nectar.ui.contacts.ContactsScreen
 import app.nectar.ui.conversation.ConversationScreen
 import app.nectar.ui.conversation.ConversationViewModel
 import app.nectar.ui.media.LocalMediaLoader
+import app.nectar.ui.profile.UserProfileSheet
 import app.nectar.ui.push.NotificationsDialog
-import androidx.lifecycle.compose.LifecycleResumeEffect
+import app.nectar.ui.security.LocalSecurityActions
+import app.nectar.ui.room.RoomDetailsScreen
 import app.nectar.ui.rooms.RoomListScreen
 import app.nectar.ui.scheduled.ScheduledScreen
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.nectar.ui.settings.SettingsScreen
+import app.nectar.ui.start.StartChatScreen
+import org.matrix.rustcomponents.sdk.SyncServiceState
+
+/** The four top-level destinations in the bottom bar. */
+private enum class Tab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
+    Chats("Chats", Icons.AutoMirrored.Outlined.Chat, Icons.AutoMirrored.Filled.Chat),
+    Contacts("Contacts", Icons.Outlined.People, Icons.Filled.People),
+    Scheduled("Scheduled", Icons.Outlined.Schedule, Icons.Filled.Schedule),
+    Settings("Settings", Icons.Outlined.Settings, Icons.Filled.Settings),
+}
 
 /**
- * Signed-in shell: the chat list, or one open conversation on top of it.
- * Navigation is a single saveable room id for now; a nav library can replace
- * it when there are more destinations (contacts).
+ * Screens pushed over the tabs, as strings so the stack survives process
+ * death in saved state: `room:<id>`, `details:<id>`, `scheduled:<id>`,
+ * `start`.
+ */
+private object Route {
+    fun room(id: String) = "room:$id"
+    fun details(id: String) = "details:$id"
+    fun scheduled(id: String) = "scheduled:$id"
+    const val START = "start"
+}
+
+/**
+ * Signed-in shell: bottom tabs (Chats, Contacts, Scheduled, Settings) with a
+ * small back stack of screens on top (a conversation, its details, new chat).
  */
 @Composable
 fun SignedInRoot(
@@ -71,56 +118,148 @@ fun SignedInRoot(
         StartingUp(state, onLogout = { onLogout(false) })
         return
     }
-    var openRoomId by rememberSaveable { mutableStateOf<String?>(null) }
-    // Scheduled messages sit on top of whichever screen opened them.
-    var showScheduled by rememberSaveable { mutableStateOf(false) }
-    val app = LocalContext.current.applicationContext as Application
-    val conversations = viewModel { ConversationViewModel(app) }
-    // "Message" on an incoming-call screen asks to open that chat.
-    LaunchedEffect(Unit) {
-        (app as NectarApplication).roomRequests.collect { openRoomId = it }
+    val context = LocalContext.current
+    val app = context.applicationContext as Application
+    val prefs by AppPrefs.get(context).state.collectAsStateWithLifecycle()
+    ScreenSecurity(prefs.screenSecurity)
+
+    var tab by rememberSaveable { mutableStateOf(Tab.Chats) }
+    var stack by rememberSaveable { mutableStateOf(listOf<String>()) }
+    fun push(route: String) {
+        stack = stack + route
     }
-    // The chat on screen doesn't notify, and opening it clears its notifications.
+    fun pop() {
+        stack = stack.dropLast(1)
+    }
+    fun openRoom(roomId: String) {
+        // Opening a chat from anywhere replaces whatever was on top of the tabs.
+        stack = listOf(Route.room(roomId))
+    }
+
+    // The conversation stays open while its details are on top of it.
+    val openRoomId = stack.lastOrNull { it.startsWith("room:") }?.removePrefix("room:")
+    val conversations = viewModel { ConversationViewModel(app) }
+    LaunchedEffect(Unit) {
+        (app as NectarApplication).roomRequests.collect { openRoom(it) }
+    }
     LifecycleResumeEffect(openRoomId) {
         (app as NectarApplication).visibleRoomId = openRoomId
         onPauseOrDispose { (app as NectarApplication).visibleRoomId = null }
+    }
+    LaunchedEffect(session, openRoomId) {
+        if (openRoomId != null) conversations.open(session, openRoomId) else conversations.closeConversation()
+    }
+    var viewingUser by rememberSaveable { mutableStateOf<String?>(null) }
+    viewingUser?.let { userId ->
+        CompositionLocalProvider(LocalMediaLoader provides session.media) {
+            UserProfileSheet(session, userId, onOpenRoom = {
+                viewingUser = null
+                openRoom(it)
+            }, onDismiss = { viewingUser = null })
+        }
     }
     var showNotifications by rememberSaveable { mutableStateOf(false) }
     if (showNotifications) {
         NotificationsDialog((app as NectarApplication).pushManager, onDismiss = { showNotifications = false })
     }
-    LaunchedEffect(session, openRoomId) {
-        val roomId = openRoomId
-        if (roomId != null) conversations.open(session, roomId) else conversations.closeConversation()
-    }
 
     CompositionLocalProvider(LocalMediaLoader provides session.media) {
-        val roomId = openRoomId
-        when {
-            showScheduled -> {
-                BackHandler { showScheduled = false }
-                ScheduledScreen(session.scheduler, roomId = roomId, onBack = { showScheduled = false })
-            }
-            roomId == null -> RoomListScreen(
-                account = state,
-                rooms = session.rooms,
-                contacts = session.contacts,
-                scheduledCount = session.scheduler.messages.collectAsStateWithLifecycle().value.size,
-                onOpenRoom = { openRoomId = it },
-                onOpenScheduled = { showScheduled = true },
-                onOpenNotifications = { showNotifications = true },
-                onLogout = { onLogout(false) },
-            )
-            else -> {
-                BackHandler { openRoomId = null }
-                ConversationScreen(
+        val top = stack.lastOrNull()
+        if (top != null) {
+            BackHandler { pop() }
+            when {
+                top.startsWith("room:") -> ConversationScreen(
                     conversations,
-                    onBack = { openRoomId = null },
-                    onOpenScheduled = { showScheduled = true },
+                    onBack = ::pop,
+                    onOpenScheduled = { openRoomId?.let { push(Route.scheduled(it)) } },
+                    onOpenDetails = { openRoomId?.let { push(Route.details(it)) } },
+                    onOpenUser = { viewingUser = it },
                 )
+                top.startsWith("details:") -> {
+                    val roomId = top.removePrefix("details:")
+                    RoomDetailsScreen(
+                        session = session,
+                        roomId = roomId,
+                        onBack = ::pop,
+                        onOpenRoom = ::openRoom,
+                        onOpenScheduled = { push(Route.scheduled(roomId)) },
+                        onLeft = { stack = emptyList() },
+                    )
+                }
+                top.startsWith("scheduled:") -> ScheduledScreen(session.scheduler, roomId = top.removePrefix("scheduled:"), onBack = ::pop)
+                top == Route.START -> StartChatScreen(session, onBack = ::pop, onOpenRoom = ::openRoom)
+                else -> LaunchedEffect(top) { pop() }
+            }
+            return@CompositionLocalProvider
+        }
+
+        val scheduledCount = session.scheduler.messages.collectAsStateWithLifecycle().value.size
+        val suggestions = session.contacts.state.collectAsStateWithLifecycle().value.suggestions.size
+        Scaffold(
+            bottomBar = {
+                NavigationBar {
+                    Tab.entries.forEach { t ->
+                        NavigationBarItem(
+                            selected = tab == t,
+                            onClick = { tab = t },
+                            icon = {
+                                val count = when (t) {
+                                    Tab.Scheduled -> scheduledCount
+                                    Tab.Contacts -> suggestions
+                                    else -> 0
+                                }
+                                BadgedBox(badge = { if (count > 0) Badge { Text(count.toString()) } }) {
+                                    Icon(if (tab == t) t.selectedIcon else t.icon, contentDescription = null)
+                                }
+                            },
+                            label = { Text(t.label) },
+                        )
+                    }
+                }
+            },
+        ) { padding ->
+            // Each tab draws its own top bar; only the bottom bar's space is ours.
+            Column(Modifier.padding(bottom = padding.calculateBottomPadding()).consumeWindowInsets(padding)) {
+                if (tab != Tab.Chats) BackHandler { tab = Tab.Chats }
+                when (tab) {
+                    Tab.Chats -> RoomListScreen(
+                        session = session,
+                        mergeContacts = prefs.mergeContactsInChatList,
+                        onOpenRoom = ::openRoom,
+                        onOpenDetails = { push(Route.details(it)) },
+                        onStartChat = { push(Route.START) },
+                        onOpenSettings = { tab = Tab.Settings },
+                    )
+                    Tab.Contacts -> ContactsScreen(session.contacts, onOpenRoom = ::openRoom)
+                    Tab.Scheduled -> ScheduledScreen(session.scheduler, roomId = null, onBack = null)
+                    Tab.Settings -> SettingsScreen(
+                        account = state,
+                        session = session,
+                        onOpenNotifications = { showNotifications = true },
+                        onOpenSecurity = LocalSecurityActions.current?.openSettings,
+                        onLogout = { onLogout(false) },
+                    )
+                }
             }
         }
     }
+}
+
+/** Signal-style screen security: FLAG_SECURE while the setting is on. */
+@Composable
+private fun ScreenSecurity(enabled: Boolean) {
+    val activity = LocalContext.current.findActivity()
+    DisposableEffect(activity, enabled) {
+        val window = activity?.window
+        if (enabled) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 /** Shown until the chat list is ready; offers sign-out if start-up failed. */

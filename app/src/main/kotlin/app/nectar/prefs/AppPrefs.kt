@@ -1,0 +1,65 @@
+package app.nectar.prefs
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class ThemeMode { System, Light, Dark }
+
+/** App-wide, per-device settings. Not synced: they're about this phone. */
+data class Prefs(
+    val theme: ThemeMode = ThemeMode.System,
+    /** Signal-style screen security: hides content in recents and blocks screenshots. */
+    val screenSecurity: Boolean = false,
+    /** Tell others when you've read their messages (public receipts). Off = private receipts. */
+    val sendReadReceipts: Boolean = true,
+    val sendTypingNotifications: Boolean = true,
+    val showLinkPreviews: Boolean = true,
+    /** Show one row per person across bridges in the chat list. */
+    val mergeContactsInChatList: Boolean = true,
+)
+
+class AppPrefs private constructor(private val sp: SharedPreferences) {
+    private val _state = MutableStateFlow(read())
+    val state: StateFlow<Prefs> = _state.asStateFlow()
+
+    fun update(change: (Prefs) -> Prefs) {
+        val next = change(_state.value)
+        sp.edit()
+            .putString(THEME, next.theme.name)
+            .putBoolean(SCREEN_SECURITY, next.screenSecurity)
+            .putBoolean(READ_RECEIPTS, next.sendReadReceipts)
+            .putBoolean(TYPING, next.sendTypingNotifications)
+            .putBoolean(LINK_PREVIEWS, next.showLinkPreviews)
+            .putBoolean(MERGE, next.mergeContactsInChatList)
+            .apply()
+        _state.value = next
+    }
+
+    private fun read() = Prefs(
+        theme = runCatching { ThemeMode.valueOf(sp.getString(THEME, null) ?: "") }.getOrDefault(ThemeMode.System),
+        screenSecurity = sp.getBoolean(SCREEN_SECURITY, false),
+        sendReadReceipts = sp.getBoolean(READ_RECEIPTS, true),
+        sendTypingNotifications = sp.getBoolean(TYPING, true),
+        showLinkPreviews = sp.getBoolean(LINK_PREVIEWS, true),
+        mergeContactsInChatList = sp.getBoolean(MERGE, true),
+    )
+
+    companion object {
+        private const val THEME = "theme"
+        private const val SCREEN_SECURITY = "screen_security"
+        private const val READ_RECEIPTS = "send_read_receipts"
+        private const val TYPING = "send_typing"
+        private const val LINK_PREVIEWS = "link_previews"
+        private const val MERGE = "merge_contacts_in_list"
+
+        @Volatile private var instance: AppPrefs? = null
+
+        fun get(context: Context): AppPrefs = instance ?: synchronized(this) {
+            instance ?: AppPrefs(context.applicationContext.getSharedPreferences("nectar_prefs", Context.MODE_PRIVATE))
+                .also { instance = it }
+        }
+    }
+}

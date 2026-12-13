@@ -13,7 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.matrix.rustcomponents.sdk.EditedContent
 import org.matrix.rustcomponents.sdk.EventOrTransactionId
+import org.matrix.rustcomponents.sdk.TypingNotificationsListener
 import org.matrix.rustcomponents.sdk.FileInfo
 import org.matrix.rustcomponents.sdk.ImageInfo
 import org.matrix.rustcomponents.sdk.PaginationStatusListener
@@ -31,6 +33,11 @@ import org.matrix.rustcomponents.sdk.UploadSource
 import org.matrix.rustcomponents.sdk.VideoInfo
 import org.matrix.rustcomponents.sdk.messageEventContentFromMarkdown
 import uniffi.matrix_sdk.PaginationStatus
+
+/** A room member's name and avatar. */
+data class MemberInfo(val userId: String, val displayName: String?, val avatarUrl: String?) {
+    val name: String get() = displayName?.takeIf { it.isNotBlank() } ?: userId
+}
 
 /** Header details for an open conversation. */
 data class ConversationInfo(
@@ -72,6 +79,13 @@ class ConversationTimeline internal constructor(
     private val _reachedStart = MutableStateFlow(false)
     val reachedStart: StateFlow<Boolean> = _reachedStart.asStateFlow()
 
+    private val members = java.util.concurrent.ConcurrentHashMap<String, MemberInfo>()
+
+    private val _typing = MutableStateFlow<List<MemberInfo>>(emptyList())
+
+    /** Other people typing right now. */
+    val typing: StateFlow<List<MemberInfo>> = _typing.asStateFlow()
+
     private val _info = MutableStateFlow(
         ConversationInfo(room.id(), room.displayName() ?: room.id(), room.avatarUrl(), false, 0),
     )
@@ -102,6 +116,13 @@ class ConversationTimeline internal constructor(
                         _reachedStart.value = status.hitTimelineStart
                     }
                     is PaginationStatus.Paginating -> _paginating.value = true
+                }
+            }
+        })
+        handles += room.subscribeToTypingNotifications(object : TypingNotificationsListener {
+            override fun call(typingUserIds: List<String>) {
+                scope.launch {
+                    _typing.value = typingUserIds.filter { it != ownUserId }.map { member(it) }
                 }
             }
         })
@@ -138,6 +159,52 @@ class ConversationTimeline internal constructor(
         timeline.send(messageEventContentFromMarkdown(trimmed))
     }
 
+    /** Replies to [eventId] with [text] (Markdown). */
+    suspend fun reply(text: String, eventId: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        timeline.sendReply(messageEventContentFromMarkdown(trimmed), eventId)
+    }
+
+    /** Replaces the text of your own message [target]. */
+    suspend fun edit(target: EventRef, text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        timeline.edit(target.toFfi(), EditedContent.RoomMessage(messageEventContentFromMarkdown(trimmed)))
+    }
+
+    /** Fetches the quoted message of a reply whose details aren't loaded yet. */
+    suspend fun loadReplyDetails(eventId: String) {
+        try {
+            timeline.fetchDetailsForEvent(eventId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Tells the room you're typing (or stopped). Best effort. */
+    suspend fun setTyping(typing: Boolean) {
+        try {
+            room.typingNotice(typing)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Display name and avatar of a member, for receipts and typing. Cached. */
+    suspend fun member(userId: String): MemberInfo {
+        members[userId]?.let { return it }
+        val info = MemberInfo(
+            userId,
+            runCatching { room.memberDisplayName(userId) }.getOrNull(),
+            runCatching { room.memberAvatarUrl(userId) }.getOrNull(),
+        )
+        members[userId] = info
+        return info
+    }
+
     suspend fun toggleReaction(target: EventRef, key: String) {
         timeline.toggleReaction(target.toFfi(), key)
     }
@@ -146,10 +213,14 @@ class ConversationTimeline internal constructor(
         timeline.redactEvent(target.toFfi(), reason = null)
     }
 
-    /** Best effort; a failed receipt is retried next time the user reaches the bottom. */
-    suspend fun markAsRead() {
+    /**
+     * Best effort; a failed receipt is retried next time the user reaches the
+     * bottom. [public] false sends a private receipt: your other devices
+     * learn you've read it, other people don't.
+     */
+    suspend fun markAsRead(public: Boolean = true) {
         try {
-            timeline.markAsRead(ReceiptType.READ)
+            timeline.markAsRead(if (public) ReceiptType.READ else ReceiptType.READ_PRIVATE)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -182,13 +253,14 @@ class ConversationTimeline internal constructor(
         caption: String? = null,
         width: Int? = null,
         height: Int? = null,
+        inReplyTo: String? = null,
     ) = withContext(Dispatchers.IO) {
         val params = UploadParameters(
             source = UploadSource.File(file.path),
             caption = caption?.takeIf { it.isNotBlank() },
             formattedCaption = null,
             mentions = null,
-            inReplyTo = null,
+            inReplyTo = inReplyTo,
         )
         val size = file.length().toULong()
         val handle = when {

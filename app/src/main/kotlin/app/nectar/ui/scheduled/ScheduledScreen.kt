@@ -22,6 +22,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,7 +54,7 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScheduledScreen(scheduler: MessageScheduler, roomId: String?, onBack: () -> Unit) {
+fun ScheduledScreen(scheduler: MessageScheduler, roomId: String?, onBack: (() -> Unit)?) {
     val all by scheduler.messages.collectAsStateWithLifecycle()
     val messages = if (roomId == null) all else all.filter { it.roomId == roomId }
     val scope = rememberCoroutineScope()
@@ -80,7 +84,11 @@ fun ScheduledScreen(scheduler: MessageScheduler, roomId: String?, onBack: () -> 
     Scaffold(
         topBar = {
             TopAppBar(
-                navigationIcon = { TextButton(onClick = onBack) { Text("←", style = MaterialTheme.typography.titleLarge) } },
+                navigationIcon = {
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    }
+                },
                 title = { Text(if (roomId == null) "Scheduled" else "Scheduled in ${messages.firstOrNull()?.roomName ?: "this chat"}", maxLines = 1) },
             )
         },
@@ -88,7 +96,7 @@ fun ScheduledScreen(scheduler: MessageScheduler, roomId: String?, onBack: () -> 
         if (messages.isEmpty()) {
             Box(Modifier.padding(padding).fillMaxSize(), Alignment.Center) {
                 Text(
-                    "Nothing scheduled.\nUse the clock button next to Send to schedule a message.",
+                    "Nothing scheduled.\nIn any chat, tap the clock next to Send to schedule a message.",
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(32.dp),

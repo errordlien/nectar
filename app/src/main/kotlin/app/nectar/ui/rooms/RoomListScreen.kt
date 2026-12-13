@@ -11,27 +11,51 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ExitToApp
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.MarkChatRead
+import androidx.compose.material.icons.outlined.MarkChatUnread
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,14 +68,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.nectar.AppState
+import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.contacts.ChatListGrouping
 import app.nectar.core.matrix.contacts.ChatListItem
-import app.nectar.core.matrix.contacts.ContactDirectory
 import app.nectar.core.matrix.contacts.Network
+import app.nectar.core.matrix.rooms.NotificationLevel
 import app.nectar.core.matrix.rooms.RoomFilter
-import app.nectar.core.matrix.rooms.RoomListRepository
 import app.nectar.core.matrix.rooms.RoomSummary
+import app.nectar.ui.components.ActionRunner
+import app.nectar.ui.components.BadgedAvatar
+import app.nectar.ui.components.SettingsRow
+import app.nectar.ui.components.rememberActionRunner
 import app.nectar.ui.contacts.NetworkPickerSheet
 import app.nectar.ui.contacts.PersonSheet
 import app.nectar.ui.contacts.SuggestionsSheet
@@ -60,29 +87,36 @@ import app.nectar.ui.formatListTimestamp
 import app.nectar.ui.media.Avatar
 import kotlinx.coroutines.flow.distinctUntilChanged
 
+/**
+ * The inbox: every chat, people merged across bridges, with network badges,
+ * filters, invites you can accept inline, and a long-press menu.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoomListScreen(
-    account: AppState.LoggedIn,
-    rooms: RoomListRepository,
-    contacts: ContactDirectory,
-    scheduledCount: Int,
+    session: MatrixSession,
+    mergeContacts: Boolean,
     onOpenRoom: (roomId: String) -> Unit,
-    onOpenScheduled: () -> Unit,
-    onOpenNotifications: () -> Unit,
-    onLogout: () -> Unit,
+    onOpenDetails: (roomId: String) -> Unit,
+    onStartChat: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
+    val rooms = session.rooms
+    val contacts = session.contacts
     val state by rooms.state.collectAsStateWithLifecycle()
+    val profile by session.account.profile.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf(RoomFilter.All) }
     var query by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(filter, query) { rooms.setFilter(filter, query) }
     val people by contacts.state.collectAsStateWithLifecycle()
-    val items = remember(state.rooms, people) { ChatListGrouping.group(state.rooms, people) }
+    val items = remember(state.rooms, people, mergeContacts) { ChatListGrouping.group(state.rooms, people, mergeContacts) }
+    val runner = rememberActionRunner()
 
-    // Sheets: pick a network for a merged person, manage a person, review suggestions.
     var pickingFor by remember { mutableStateOf<String?>(null) }
     var managing by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
+    var actionsFor by remember { mutableStateOf<ChatListItem?>(null) }
+    var confirmLeave by remember { mutableStateOf<RoomSummary?>(null) }
 
     items.firstOrNull { it.key == pickingFor }?.let { item ->
         NetworkPickerSheet(
@@ -99,7 +133,6 @@ fun RoomListScreen(
         )
     }
     managing?.let { key ->
-        // The key changes when membership does, so follow any of its users.
         val person = people.person(key)
         if (person == null) {
             managing = null
@@ -107,10 +140,7 @@ fun RoomListScreen(
             PersonSheet(
                 person = person,
                 contacts = people,
-                onUnmerge = { p, userId ->
-                    contacts.unmerge(p, userId)
-                    managing = null
-                },
+                onUnmerge = { p, userId -> contacts.unmerge(p, userId) },
                 onMerge = { a, b ->
                     contacts.merge(a, b)
                     managing = null
@@ -127,26 +157,74 @@ fun RoomListScreen(
             onDismiss = { reviewing = false },
         )
     }
+    actionsFor?.let { item ->
+        ChatActionsSheet(
+            item = item,
+            session = session,
+            runner = runner,
+            onOpenDetails = { onOpenDetails(item.primary.roomId) },
+            onManageContact = item.person?.let { p -> { managing = p.key } },
+            onLeave = { confirmLeave = item.primary },
+            onDismiss = { actionsFor = null },
+        )
+    }
+    confirmLeave?.let { room ->
+        AlertDialog(
+            onDismissRequest = { confirmLeave = null },
+            title = { Text(if (room.isDirect) "Leave this chat?" else "Leave ${room.name}?") },
+            text = { Text("You'll stop getting messages from it. For a bridged chat this only leaves the Matrix side.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmLeave = null
+                    runner.run("Couldn't leave") { session.roomController(room.roomId).use { it.leave() } }
+                }) { Text("Leave") }
+            },
+            dismissButton = { TextButton(onClick = { confirmLeave = null }) { Text("Cancel") } },
+        )
+    }
+
+    val listState = rememberLazyListState()
+    val expandedFab by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Chats") },
-                actions = {
-                    TextButton(onClick = onOpenScheduled) {
-                        Text(if (scheduledCount > 0) "🕒 $scheduledCount" else "🕒")
+                navigationIcon = {
+                    IconButton(onClick = onOpenSettings) {
+                        Avatar(profile.name, profile.avatarUrl, size = 32.dp)
                     }
-                    AccountMenu(account, onOpenNotifications, onLogout)
                 },
+                title = { Text("Chats", fontWeight = FontWeight.SemiBold) },
             )
         },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = onStartChat,
+                expanded = expandedFab,
+                icon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                text = { Text("New chat") },
+            )
+        },
+        snackbarHost = { SnackbarHost(runner.snackbar) },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = { Text("Search chats") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = if (query.isNotEmpty()) {
+                    { IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, contentDescription = "Clear search") } }
+                } else {
+                    null
+                },
                 singleLine = true,
+                shape = RoundedCornerShape(28.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
@@ -157,7 +235,7 @@ fun RoomListScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                RoomFilter.entries.forEach { option ->
+                RoomFilter.entries.filter { it != RoomFilter.All }.forEach { option ->
                     FilterChip(
                         selected = filter == option,
                         onClick = { filter = if (filter == option) RoomFilter.All else option },
@@ -165,38 +243,34 @@ fun RoomListScreen(
                     )
                 }
             }
-            if (people.suggestions.isNotEmpty()) {
-                Card(
-                    onClick = { reviewing = true },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    val n = people.suggestions.size
-                    Text(
-                        "$n possible duplicate ${if (n == 1) "contact" else "contacts"} across networks. Review",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
+            if (people.suggestions.isNotEmpty() && mergeContacts) {
+                SuggestionsBanner(people.suggestions.size, onReview = { reviewing = true })
             }
             when {
                 state.rooms.isEmpty() && !state.loaded -> Box(Modifier.fillMaxSize(), Alignment.Center) {
                     CircularProgressIndicator()
                 }
-                state.rooms.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
-                    Text(
-                        if (filter == RoomFilter.All && query.isBlank()) "No chats yet." else "No chats match.",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                }
+                state.rooms.isEmpty() -> EmptyState(
+                    if (filter == RoomFilter.All && query.isBlank()) "No chats yet" else "No chats match",
+                    if (filter == RoomFilter.All && query.isBlank()) "Start one with New chat, or connect a bridge on your server." else null,
+                )
                 else -> RoomList(
                     items = items,
                     loadedRooms = state.rooms.size,
+                    ownUserId = session.userId,
+                    listState = listState,
                     onOpen = { item ->
                         if (item.rooms.size == 1) onOpenRoom(item.primary.roomId) else pickingFor = item.key
                     },
-                    onManage = { item -> item.person?.let { managing = it.key } },
+                    onLongPress = { actionsFor = it },
+                    onAccept = { room ->
+                        runner.run("Couldn't join", onSuccess = { onOpenRoom(room.roomId) }) {
+                            session.roomController(room.roomId).use { it.join() }
+                        }
+                    },
+                    onDecline = { room ->
+                        runner.run("Couldn't decline") { session.roomController(room.roomId).use { it.leave() } }
+                    },
                     onNearEnd = rooms::loadMore,
                 )
             }
@@ -205,15 +279,66 @@ fun RoomListScreen(
 }
 
 @Composable
+private fun SuggestionsBanner(count: Int, onReview: () -> Unit) {
+    Card(
+        onClick = onReview,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.People, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Merge contacts",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+                Text(
+                    "$count possible ${if (count == 1) "duplicate" else "duplicates"} across your networks",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+            }
+            TextButton(onClick = onReview) { Text("Review") }
+        }
+    }
+}
+
+@Composable
+fun EmptyState(title: String, body: String?) {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        body?.let {
+            Spacer(Modifier.size(8.dp))
+            Text(
+                it,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
 private fun RoomList(
     items: List<ChatListItem>,
-    /** Rooms behind [items]; a page of DMs can fold into existing rows without adding any. */
     loadedRooms: Int,
+    ownUserId: String,
+    listState: androidx.compose.foundation.lazy.LazyListState,
     onOpen: (ChatListItem) -> Unit,
-    onManage: (ChatListItem) -> Unit,
+    onLongPress: (ChatListItem) -> Unit,
+    onAccept: (RoomSummary) -> Unit,
+    onDecline: (RoomSummary) -> Unit,
     onNearEnd: () -> Unit,
 ) {
-    val listState = rememberLazyListState()
     LaunchedEffect(listState, items.size, loadedRooms) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .distinctUntilChanged()
@@ -221,95 +346,205 @@ private fun RoomList(
     }
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         items(items, key = { it.key }) { item ->
-            RoomRow(item, onClick = { onOpen(item) }, onLongClick = { onManage(item) })
-            HorizontalDivider(Modifier.padding(start = 80.dp))
+            if (item.primary.isInvite) {
+                InviteRow(item.primary, ownUserId, onAccept = { onAccept(item.primary) }, onDecline = { onDecline(item.primary) })
+            } else {
+                RoomRow(item, ownUserId, onClick = { onOpen(item) }, onLongClick = { onLongPress(item) })
+            }
         }
+        // Room for the FAB.
+        item { Spacer(Modifier.size(88.dp)) }
     }
 }
 
+/** Networks a row covers, for the avatar badges. */
+fun itemNetworks(item: ChatListItem, ownUserId: String): List<Network> =
+    item.person?.networks?.takeIf { it.isNotEmpty() }
+        ?: listOfNotNull(Network.forRoom(item.primary, ownUserId))
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RoomRow(item: ChatListItem, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun RoomRow(item: ChatListItem, ownUserId: String, onClick: () -> Unit, onLongClick: () -> Unit) {
     val room = item.primary
+    val muted = item.rooms.all { it.isMuted }
     Row(
         Modifier
             .fillMaxWidth()
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = if (item.person != null) onLongClick else null,
-                onLongClickLabel = if (item.person != null) "Manage contact" else null,
-            )
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Chat options")
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(item.name, item.avatarUrl)
-        Spacer(Modifier.width(16.dp))
+        BadgedAvatar(item.name, item.avatarUrl, itemNetworks(item, ownUserId))
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    item.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (item.hasUnread) FontWeight.Bold else FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        item.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (item.hasUnread) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (room.isFavourite) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Filled.Star, "Favourite", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                    if (room.isEncrypted && !room.isDirect) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Outlined.Lock, "Encrypted", Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
                 room.lastMessageTimestampMillis?.let {
                     Text(
                         formatListTimestamp(it),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (item.hasUnread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (item.hasUnread && !muted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            networkLine(item)?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.tertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    previewLine(room),
+                    previewLine(item),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    color = if (item.hasUnread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (muted) {
+                    Icon(
+                        Icons.Outlined.NotificationsOff,
+                        "Muted",
+                        Modifier.padding(start = 4.dp).size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
                 when {
-                    item.unreadMentions > 0 -> Badge { Text("@") }
-                    item.unreadMessages > 0 -> Badge { Text(item.unreadMessages.coerceAtMost(99).toString()) }
-                    item.isMarkedUnread -> Badge()
+                    item.unreadMentions > 0 -> Badge(containerColor = MaterialTheme.colorScheme.error) { Text("@") }
+                    item.unreadMessages > 0 -> Badge(
+                        containerColor = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ) { Text(if (item.unreadMessages > 99) "99+" else item.unreadMessages.toString()) }
+                    item.isMarkedUnread -> Badge(containerColor = MaterialTheme.colorScheme.primary)
                 }
             }
         }
     }
 }
 
-/**
- * Which networks a DM row covers: "WhatsApp · Signal" for a merged person,
- * just the network for a single bridged chat, nothing for plain Matrix rooms.
- */
-private fun networkLine(item: ChatListItem): String? {
-    if (item.person == null) return null
-    val networks = item.rooms.mapNotNull { item.network(it.roomId) }.distinct()
-    if (networks.isEmpty() || networks == listOf(Network.Matrix)) return null
-    val label = networksLabel(networks)
-    // With several networks, say which one the preview is from.
-    val latest = item.network(item.primary.roomId)
-    return if (networks.size > 1 && latest != null) "$label, latest on ${latest.label}" else label
+@Composable
+private fun InviteRow(room: RoomSummary, ownUserId: String, onAccept: () -> Unit, onDecline: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        BadgedAvatar(room.name, room.avatarUrl, listOfNotNull(Network.forRoom(room, ownUserId)))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(room.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (room.isDirect) "Wants to chat with you" else "Invited you" + (room.lastMessageSender?.let { " · from $it" } ?: ""),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onDecline) { Text("Decline") }
+                Button(onClick = onAccept) { Text("Accept") }
+            }
+        }
+    }
 }
 
-private fun previewLine(room: RoomSummary): String {
-    if (room.isInvite) return "Invitation" + (room.lastMessageSender?.let { " from $it" } ?: "")
+/** Long-press menu on a chat row. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatActionsSheet(
+    item: ChatListItem,
+    session: MatrixSession,
+    runner: ActionRunner,
+    onOpenDetails: () -> Unit,
+    onManageContact: (() -> Unit)?,
+    onLeave: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val room = item.primary
+    val muted = item.rooms.all { it.isMuted }
+    fun act(failure: String, block: suspend (app.nectar.core.matrix.rooms.RoomController) -> Unit) {
+        onDismiss()
+        runner.run(failure) {
+            // A merged person's row covers several rooms: apply to all of them.
+            item.rooms.forEach { r -> session.roomController(r.roomId).use { block(it) } }
+        }
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            BadgedAvatar(item.name, item.avatarUrl, itemNetworks(item, session.userId), size = 40.dp)
+            Spacer(Modifier.width(16.dp))
+            Column {
+                Text(item.name, style = MaterialTheme.typography.titleMedium)
+                item.person?.let {
+                    Text(networksLabel(it.networks), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        if (item.hasUnread) {
+            SettingsRow(Icons.Outlined.MarkChatRead, "Mark as read", onClick = { act("Couldn't mark as read") { it.markAsRead() } })
+        } else {
+            SettingsRow(Icons.Outlined.MarkChatUnread, "Mark as unread", onClick = { act("Couldn't mark as unread") { it.setMarkedUnread(true) } })
+        }
+        if (room.isFavourite) {
+            SettingsRow(Icons.Outlined.StarOutline, "Remove from favourites", onClick = { act("Couldn't update") { it.setFavourite(false) } })
+        } else {
+            SettingsRow(Icons.Filled.Star, "Add to favourites", onClick = { act("Couldn't update") { it.setFavourite(true) } })
+        }
+        if (muted) {
+            SettingsRow(Icons.Outlined.Notifications, "Unmute", onClick = { act("Couldn't unmute") { it.setNotificationLevel(NotificationLevel.Default) } })
+        } else {
+            SettingsRow(Icons.Outlined.NotificationsOff, "Mute", onClick = { act("Couldn't mute") { it.setNotificationLevel(NotificationLevel.Mute) } })
+        }
+        if (onManageContact != null) {
+            SettingsRow(
+                Icons.Outlined.People,
+                "Merge or unmerge contact",
+                subtitle = "Link this person's other networks",
+                onClick = {
+                    onDismiss()
+                    onManageContact()
+                },
+            )
+        }
+        SettingsRow(Icons.Outlined.Info, if (room.isDirect) "Chat info" else "Room info", onClick = {
+            onDismiss()
+            onOpenDetails()
+        })
+        SettingsRow(
+            Icons.AutoMirrored.Outlined.ExitToApp,
+            "Leave",
+            tint = MaterialTheme.colorScheme.error,
+            titleColor = MaterialTheme.colorScheme.error,
+            onClick = {
+                onDismiss()
+                onLeave()
+            },
+        )
+        Spacer(Modifier.size(24.dp))
+    }
+}
+
+private fun previewLine(item: ChatListItem): String {
+    val room = item.primary
     val text = room.lastMessage ?: return ""
     val sender = room.lastMessageSender
-    // In a DM the sender is obvious unless it's you.
-    return if (sender != null && (!room.isDirect || sender == "You")) "$sender: $text" else text
+    val body = if (sender != null && (!room.isDirect || sender == "You")) "$sender: $text" else text
+    // A merged person: say which network the latest message came from.
+    val network = item.network(room.roomId)
+    return if (item.rooms.size > 1 && network != null) "${network.label} · $body" else body
 }
 
 private val RoomFilter.label: String
@@ -321,41 +556,3 @@ private val RoomFilter.label: String
         RoomFilter.Favourites -> "Favourites"
         RoomFilter.Invites -> "Invites"
     }
-
-@Composable
-private fun AccountMenu(account: AppState.LoggedIn, onOpenNotifications: () -> Unit, onLogout: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        TextButton(onClick = { open = true }) { Text("⋮", style = MaterialTheme.typography.titleLarge) }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(
-                text = {
-                    Column {
-                        Text(account.userId, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "Sync: ${account.syncState?.name?.lowercase() ?: "starting"}",
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                },
-                onClick = {},
-                enabled = false,
-            )
-            DropdownMenuItem(
-                text = { Text("Notifications") },
-                onClick = {
-                    open = false
-                    onOpenNotifications()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(if (account.signingOut) "Signing out…" else "Sign out") },
-                onClick = {
-                    open = false
-                    onLogout()
-                },
-                enabled = !account.signingOut,
-            )
-        }
-    }
-}

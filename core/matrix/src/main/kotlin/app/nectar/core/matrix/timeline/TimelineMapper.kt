@@ -2,7 +2,11 @@ package app.nectar.core.matrix.timeline
 
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.util.ListDiff
+import org.matrix.rustcomponents.sdk.EmbeddedEventDetails
 import org.matrix.rustcomponents.sdk.EventOrTransactionId
+import org.matrix.rustcomponents.sdk.FormattedBody
+import org.matrix.rustcomponents.sdk.InReplyToDetails
+import org.matrix.rustcomponents.sdk.MessageFormat
 import org.matrix.rustcomponents.sdk.EventSendState
 import org.matrix.rustcomponents.sdk.EventTimelineItem
 import org.matrix.rustcomponents.sdk.MembershipChange
@@ -51,6 +55,7 @@ internal object TimelineMapper {
             return TimelineEntry.Notice(key, timestamp, noticeText(content, senderName ?: event.sender))
         }
         val msgLike = content.content
+        val reply = msgLike.inReplyTo?.let { replyPreview(it) }
         val (body, edited) = when (val kind = msgLike.kind) {
             is MsgLikeKind.Message -> messageBody(kind.content) to kind.content.isEdited
             is MsgLikeKind.Sticker -> MessageBody.Attachment(
@@ -66,7 +71,7 @@ internal object TimelineMapper {
             ) to false
             is MsgLikeKind.Poll -> MessageBody.Unsupported("Poll: ${kind.question}") to kind.hasBeenEdited
             is MsgLikeKind.Redacted -> MessageBody.Redacted to false
-            is MsgLikeKind.UnableToDecrypt -> MessageBody.UnableToDecrypt to false
+            is MsgLikeKind.UnableToDecrypt -> MessageBody.UnableToDecrypt(utdReason(kind.msg)) to false
             else -> MessageBody.Unsupported("Unsupported message") to false
         }
         return TimelineEntry.Message(
@@ -94,13 +99,39 @@ internal object TimelineMapper {
                 is EventSendState.NotSentYet -> SendState.Sending
                 is EventSendState.SendingFailed -> SendState.Failed
             },
+            inReplyTo = reply,
+            isEditable = event.isEditable,
+            readBy = event.readReceipts.entries
+                .filter { it.key != ownUserId }
+                .sortedByDescending { it.value.timestamp?.toLong() ?: 0L }
+                .map { it.key },
+            inThread = msgLike.threadRoot != null,
         )
     }
 
+    private fun replyPreview(details: InReplyToDetails): ReplyPreview {
+        val eventId = details.eventId()
+        return when (val event = details.event()) {
+            is EmbeddedEventDetails.Ready -> ReplyPreview(
+                eventId = eventId,
+                senderId = event.sender,
+                senderName = event.senderProfile.displayName() ?: event.sender,
+                text = previewText(event.content) ?: "Message",
+                state = ReplyPreview.State.Ready,
+            )
+            is EmbeddedEventDetails.Error, EmbeddedEventDetails.Unavailable ->
+                ReplyPreview(eventId, null, null, null, ReplyPreview.State.Unavailable)
+            else -> ReplyPreview(eventId, null, null, null, ReplyPreview.State.Loading)
+        }
+    }
+
+    private fun html(formatted: FormattedBody?): String? =
+        formatted?.takeIf { it.format is MessageFormat.Html }?.body
+
     private fun messageBody(content: MessageContent): MessageBody = when (val type = content.msgType) {
-        is MessageType.Text -> MessageBody.Text(type.content.body)
-        is MessageType.Notice -> MessageBody.Text(type.content.body, TextStyle.Notice)
-        is MessageType.Emote -> MessageBody.Text(type.content.body, TextStyle.Emote)
+        is MessageType.Text -> MessageBody.Text(type.content.body, html = html(type.content.formatted))
+        is MessageType.Notice -> MessageBody.Text(type.content.body, TextStyle.Notice, html(type.content.formatted))
+        is MessageType.Emote -> MessageBody.Text(type.content.body, TextStyle.Emote, html(type.content.formatted))
         is MessageType.Image -> type.content.let {
             MessageBody.Attachment(
                 kind = AttachmentKind.Image,

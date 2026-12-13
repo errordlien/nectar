@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.AppState
 import app.nectar.LoginStep
 import app.nectar.SessionController
+import app.nectar.ui.security.SecurityGate
 
 @Composable
 fun NectarApp(controller: SessionController) {
@@ -46,12 +47,17 @@ fun NectarApp(controller: SessionController) {
     Surface(Modifier.fillMaxSize()) {
         (state as? AppState.LoggedIn)?.let {
             // Signed-in screens use Scaffold, which handles insets itself.
-            SignedInRoot(
-                it,
-                session,
-                onLogout = { force -> controller.logout(force) },
-                onDismissLogoutWarning = controller::dismissLogoutWarning,
-            )
+            val signedIn = @Composable {
+                SignedInRoot(
+                    it,
+                    session,
+                    onLogout = { force -> controller.logout(force) },
+                    onDismissLogoutWarning = controller::dismissLogoutWarning,
+                )
+            }
+            // Verification / recovery prompts (encrypted messages can't decrypt without them).
+            val active = session
+            if (active != null) SecurityGate(active) { signedIn() } else signedIn()
             return@Surface
         }
         Box(

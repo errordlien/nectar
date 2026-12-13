@@ -28,6 +28,10 @@ data class RoomSummary(
     val unreadMessages: Int,
     val unreadMentions: Int,
     val isMarkedUnread: Boolean,
+    /** You picked "Mute" for this room. */
+    val isMuted: Boolean = false,
+    val isLowPriority: Boolean = false,
+    val isEncrypted: Boolean = false,
 ) {
     val hasUnread: Boolean get() = unreadMessages > 0 || unreadMentions > 0 || isMarkedUnread
 

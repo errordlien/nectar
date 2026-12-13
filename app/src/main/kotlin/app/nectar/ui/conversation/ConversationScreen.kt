@@ -4,66 +4,138 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import app.nectar.ui.security.UnableToDecryptContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Reply
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.AddReaction
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Audiotrack
+import androidx.compose.material.icons.outlined.Cancel
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.scheduling.ScheduledMessage
 import app.nectar.core.matrix.timeline.AttachmentKind
+import app.nectar.core.matrix.timeline.EventRef
+import app.nectar.core.matrix.timeline.MemberInfo
 import app.nectar.core.matrix.timeline.MessageBody
+import app.nectar.core.matrix.timeline.ReplyPreview
 import app.nectar.core.matrix.timeline.SendState
 import app.nectar.core.matrix.timeline.TextStyle
 import app.nectar.core.matrix.timeline.TimelineEntry
@@ -71,16 +143,37 @@ import app.nectar.ui.formatDay
 import app.nectar.ui.formatFileSize
 import app.nectar.ui.formatTime
 import app.nectar.ui.media.Avatar
+import app.nectar.ui.media.MediaViewer
+import app.nectar.ui.media.openFile
 import app.nectar.ui.media.rememberMatrixBitmap
+import app.nectar.ui.media.shareFile
 import app.nectar.ui.scheduled.ScheduleDialog
 import app.nectar.ui.scheduled.formatScheduleTime
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 private val QUICK_REACTIONS = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
 
+/** Consecutive messages from one sender closer than this share a bubble group. */
+private const val GROUP_WINDOW_MS = 5 * 60_000L
+
+/**
+ * One open chat: grouped message bubbles with replies, reactions, read
+ * receipts and link previews; swipe a message to reply, long-press for
+ * actions; a composer with reply/edit, attachments and send-later.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ConversationScreen(viewModel: ConversationViewModel, onBack: () -> Unit, onOpenScheduled: () -> Unit) {
+fun ConversationScreen(
+    viewModel: ConversationViewModel,
+    onBack: () -> Unit,
+    onOpenScheduled: () -> Unit,
+    onOpenDetails: () -> Unit,
+    onOpenUser: (String) -> Unit,
+) {
     val entries by viewModel.entries.collectAsStateWithLifecycle()
     val info by viewModel.info.collectAsStateWithLifecycle()
     val paginating by viewModel.paginating.collectAsStateWithLifecycle()
@@ -88,77 +181,258 @@ fun ConversationScreen(viewModel: ConversationViewModel, onBack: () -> Unit, onO
     val error by viewModel.error.collectAsStateWithLifecycle()
     val scheduled by viewModel.scheduled.collectAsStateWithLifecycle()
     val ready by viewModel.ready.collectAsStateWithLifecycle()
+    val typing by viewModel.typing.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
+
+    var replyingTo by remember { mutableStateOf<TimelineEntry.Message?>(null) }
+    var editing by remember { mutableStateOf<TimelineEntry.Message?>(null) }
+    var actionsFor by remember { mutableStateOf<TimelineEntry.Message?>(null) }
+    var pickingEmojiFor by remember { mutableStateOf<TimelineEntry.Message?>(null) }
+    var viewingImage by remember { mutableStateOf<MessageBody.Attachment?>(null) }
+    var confirmDelete by remember { mutableStateOf<TimelineEntry.Message?>(null) }
+
+    LaunchedEffect(error) {
+        error?.let {
+            snackbar.showSnackbar(it)
+            viewModel.dismissError()
+        }
+    }
+    fun toast(message: String) {
+        scope.launch { snackbar.showSnackbar(message) }
+    }
+    fun openAttachment(body: MessageBody.Attachment, share: Boolean = false) {
+        if (!share && (body.kind == AttachmentKind.Image || body.kind == AttachmentKind.Sticker)) {
+            viewingImage = body
+            return
+        }
+        scope.launch {
+            try {
+                val file = viewModel.downloadToCache(body.media, body.filename)
+                if (share) {
+                    shareFile(context, file, body.mimetype)
+                } else if (!openFile(context, file, body.mimetype)) {
+                    snackbar.showSnackbar("No app on this phone can open ${body.filename}")
+                }
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                snackbar.showSnackbar("Couldn't download: ${e.message ?: e}")
+            }
+        }
+    }
+    fun scrollTo(eventId: String) {
+        val reversedIndex = entries.asReversed().indexOfFirst { it is TimelineEntry.Message && it.id == EventRef.Remote(eventId) }
+        if (reversedIndex >= 0) scope.launch { listState.animateScrollToItem(reversedIndex) } else toast("That message is further back")
+    }
+
+    viewingImage?.let { body ->
+        MediaViewer(
+            attachment = body,
+            download = { viewModel.downloadToCache(body.media, body.filename) },
+            onError = ::toast,
+            onDismiss = { viewingImage = null },
+        )
+    }
+    actionsFor?.let { entry ->
+        MessageActionsSheet(
+            entry = entry,
+            onDismiss = { actionsFor = null },
+            onReact = { viewModel.toggleReaction(entry.id, it) },
+            onMoreReactions = { pickingEmojiFor = entry },
+            onReply = { replyingTo = entry; editing = null },
+            onEdit = { editing = entry; replyingTo = null },
+            onCopy = {
+                (entry.body as? MessageBody.Text)?.let {
+                    clipboard.setText(AnnotatedString(it.body))
+                    toast("Copied")
+                }
+            },
+            onShare = { (entry.body as? MessageBody.Attachment)?.let { openAttachment(it, share = true) } },
+            onOpen = { (entry.body as? MessageBody.Attachment)?.let { openAttachment(it) } },
+            onRetry = { viewModel.retrySend(entry.id) },
+            onCancelSend = { viewModel.cancelSend(entry.id) },
+            onDelete = { confirmDelete = entry },
+            onViewSender = { onOpenUser(entry.senderId) },
+        )
+    }
+    pickingEmojiFor?.let { entry ->
+        EmojiPickerSheet(onPick = { viewModel.toggleReaction(entry.id, it) }, onDismiss = { pickingEmojiFor = null })
+    }
+    confirmDelete?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("Delete message?") },
+            text = { Text("It's removed for everyone. Bridged networks may keep their copy.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = null
+                    viewModel.delete(entry.id)
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
+        )
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                navigationIcon = { TextButton(onClick = onBack) { Text("←", style = MaterialTheme.typography.titleLarge) } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable(onClick = onOpenDetails),
+                    ) {
                         info?.let {
                             Avatar(it.name, it.avatarUrl, size = 36.dp)
                             Spacer(Modifier.width(12.dp))
-                            Text(it.name, maxLines = 1)
+                            Column {
+                                Text(it.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                                val subtitle = when {
+                                    typing.isNotEmpty() -> typingText(typing)
+                                    !it.isDirect && it.memberCount > 0 -> "${it.memberCount} members"
+                                    else -> null
+                                }
+                                subtitle?.let { s ->
+                                    Text(
+                                        s,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (typing.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                         }
                     }
                 },
+                actions = {
+                    IconButton(onClick = onOpenScheduled) { Icon(Icons.Outlined.Schedule, "Scheduled messages") }
+                    IconButton(onClick = onOpenDetails) { Icon(Icons.Outlined.Info, "Chat info") }
+                },
             )
         },
+        snackbarHost = { SnackbarHost(snackbar) },
         modifier = Modifier.imePadding(),
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            Timeline(
-                entries = entries,
-                isDirect = info?.isDirect == true,
-                paginating = paginating,
-                reachedStart = reachedStart,
-                onLoadOlder = viewModel::loadOlder,
-                onSeenLatest = viewModel::markAsRead,
-                onReact = { entry, key -> viewModel.toggleReaction(entry.id, key) },
-                onDelete = { viewModel.delete(it.id) },
-                onRetry = { viewModel.retrySend(it.id) },
-                onCancelSend = { viewModel.cancelSend(it.id) },
-                modifier = Modifier.weight(1f),
-            )
-            HorizontalDivider()
+            Box(Modifier.weight(1f)) {
+                Timeline(
+                    entries = entries,
+                    listState = listState,
+                    isDirect = info?.isDirect == true,
+                    paginating = paginating,
+                    reachedStart = reachedStart,
+                    viewModel = viewModel,
+                    onLoadOlder = viewModel::loadOlder,
+                    onSeenLatest = viewModel::markAsRead,
+                    onReact = { entry, key -> viewModel.toggleReaction(entry.id, key) },
+                    onLongPress = { actionsFor = it },
+                    onSwipeReply = { replyingTo = it; editing = null },
+                    onOpenAttachment = { openAttachment(it) },
+                    onOpenUser = onOpenUser,
+                    onJumpToReply = ::scrollTo,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                val showJump by remember { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showJump,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                ) {
+                    SmallFloatingActionButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
+                        Icon(Icons.Filled.KeyboardArrowDown, "Jump to latest")
+                    }
+                }
+            }
+            if (typing.isNotEmpty()) TypingRow(typing)
             if (scheduled.isNotEmpty()) ScheduledStrip(scheduled, onOpenScheduled)
+            HorizontalDivider()
             Composer(
                 enabled = ready,
-                onSend = viewModel::send,
+                replyingTo = replyingTo,
+                editing = editing,
+                onCancelContext = {
+                    replyingTo = null
+                    editing = null
+                },
+                onSend = { text, onFailed ->
+                    val edit = editing
+                    val reply = replyingTo
+                    when {
+                        edit != null -> {
+                            viewModel.edit(edit.id, text, onFailed)
+                            editing = null
+                            true
+                        }
+                        else -> viewModel.send(text, (reply?.id as? EventRef.Remote)?.eventId, onFailed).also { if (it) replyingTo = null }
+                    }
+                },
                 onSchedule = viewModel::schedule,
-                onAttach = viewModel::sendAttachment,
+                onAttach = { uri ->
+                    viewModel.sendAttachment(uri, (replyingTo?.id as? EventRef.Remote)?.eventId)
+                    replyingTo = null
+                },
+                onTyping = viewModel::setTyping,
             )
         }
     }
+}
 
-    error?.let {
-        AlertDialog(
-            onDismissRequest = viewModel::dismissError,
-            confirmButton = { TextButton(onClick = viewModel::dismissError) { Text("OK") } },
-            text = { Text(it) },
-        )
+private fun typingText(people: List<MemberInfo>): String = when (people.size) {
+    0 -> ""
+    1 -> "${people[0].name} is typing…"
+    2 -> "${people[0].name} and ${people[1].name} are typing…"
+    else -> "Several people are typing…"
+}
+
+@Composable
+private fun TypingRow(people: List<MemberInfo>) {
+    var dots by remember { mutableStateOf(1) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(400)
+            dots = dots % 3 + 1
+        }
     }
+    Text(
+        typingText(people).removeSuffix("…") + ".".repeat(dots),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    )
 }
 
 @Composable
 private fun Timeline(
     entries: List<TimelineEntry>,
+    listState: LazyListState,
     isDirect: Boolean,
     paginating: Boolean,
     reachedStart: Boolean,
+    viewModel: ConversationViewModel,
     onLoadOlder: () -> Unit,
     onSeenLatest: () -> Unit,
     onReact: (TimelineEntry.Message, String) -> Unit,
-    onDelete: (TimelineEntry.Message) -> Unit,
-    onRetry: (TimelineEntry.Message) -> Unit,
-    onCancelSend: (TimelineEntry.Message) -> Unit,
+    onLongPress: (TimelineEntry.Message) -> Unit,
+    onSwipeReply: (TimelineEntry.Message) -> Unit,
+    onOpenAttachment: (MessageBody.Attachment) -> Unit,
+    onOpenUser: (String) -> Unit,
+    onJumpToReply: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // Newest at the bottom: reverse the list and the layout so index 0 is the latest.
     val reversed = remember(entries) { entries.asReversed() }
-    val listState = rememberLazyListState()
+    // Index (in reversed order) of the newest message someone else has read:
+    // every message of yours at or above it counts as read.
+    val newestReadIndex = remember(reversed) {
+        reversed.indexOfFirst { it is TimelineEntry.Message && it.readBy.isNotEmpty() }.takeIf { it >= 0 } ?: Int.MAX_VALUE
+    }
 
-    // Restarts when a page finishes loading, so a short timeline keeps filling the screen.
     LaunchedEffect(listState, reachedStart, paginating) {
         if (paginating) return@LaunchedEffect
         snapshotFlow {
@@ -166,14 +440,12 @@ private fun Timeline(
             last >= listState.layoutInfo.totalItemsCount - 5
         }.distinctUntilChanged().collect { nearTop -> if (nearTop && !reachedStart) onLoadOlder() }
     }
-    // New message while at the bottom: follow it and mark it read.
     LaunchedEffect(listState, entries.lastOrNull()?.key) {
         if (listState.firstVisibleItemIndex <= 1) {
             if (entries.isNotEmpty()) listState.animateScrollToItem(0)
             onSeenLatest()
         }
     }
-    // Scrolling back down to the latest message also marks it read.
     val seenLatest by rememberUpdatedState(onSeenLatest)
     LaunchedEffect(listState) {
         snapshotFlow { listState.firstVisibleItemIndex <= 1 }
@@ -185,25 +457,35 @@ private fun Timeline(
         state = listState,
         reverseLayout = true,
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         itemsIndexed(reversed, key = { _, it -> it.key }) { index, entry ->
-            // In reversed order, the item above on screen is index + 1.
-            val previous = reversed.getOrNull(index + 1)
             when (entry) {
-                is TimelineEntry.Message -> MessageRow(
-                    entry = entry,
-                    showSender = !isDirect && !entry.isOwn &&
-                        (previous !is TimelineEntry.Message || previous.senderId != entry.senderId),
-                    onReact = { onReact(entry, it) },
-                    onDelete = { onDelete(entry) },
-                    onRetry = { onRetry(entry) },
-                    onCancelSend = { onCancelSend(entry) },
-                )
-                is TimelineEntry.DayDivider -> CenteredLabel(formatDay(entry.timestampMillis))
+                is TimelineEntry.Message -> {
+                    val older = reversed.getOrNull(index + 1) as? TimelineEntry.Message
+                    val newer = reversed.getOrNull(index - 1) as? TimelineEntry.Message
+                    val joinsOlder = older != null && older.senderId == entry.senderId &&
+                        abs(entry.timestampMillis - older.timestampMillis) < GROUP_WINDOW_MS
+                    val joinsNewer = newer != null && newer.senderId == entry.senderId &&
+                        abs(newer.timestampMillis - entry.timestampMillis) < GROUP_WINDOW_MS
+                    MessageRow(
+                        entry = entry,
+                        isDirect = isDirect,
+                        joinsOlder = joinsOlder,
+                        joinsNewer = joinsNewer,
+                        isRead = entry.isOwn && index >= newestReadIndex,
+                        viewModel = viewModel,
+                        onReact = { onReact(entry, it) },
+                        onLongPress = { onLongPress(entry) },
+                        onSwipeReply = { onSwipeReply(entry) },
+                        onOpenAttachment = onOpenAttachment,
+                        onOpenUser = onOpenUser,
+                        onJumpToReply = onJumpToReply,
+                    )
+                }
+                is TimelineEntry.DayDivider -> DayChip(formatDay(entry.timestampMillis))
                 is TimelineEntry.Notice -> if (entry.text.isNotEmpty()) CenteredLabel(entry.text)
-                is TimelineEntry.ReadMarker -> CenteredLabel("New messages", highlight = true)
-                is TimelineEntry.TimelineStart -> CenteredLabel("Start of conversation")
+                is TimelineEntry.ReadMarker -> NewMessagesDivider()
+                is TimelineEntry.TimelineStart -> CenteredLabel("This is the start of the conversation")
             }
         }
         if (paginating) {
@@ -217,188 +499,522 @@ private fun Timeline(
 }
 
 @Composable
-private fun CenteredLabel(text: String, highlight: Boolean = false) {
+private fun DayChip(text: String) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+        Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Text(text, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        }
+    }
+}
+
+@Composable
+private fun NewMessagesDivider() {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+        Text(
+            "New",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 8.dp),
+        )
+        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun CenteredLabel(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.labelMedium,
-        color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 8.dp),
+            .padding(horizontal = 32.dp, vertical = 6.dp),
     )
 }
+
+private val SENDER_COLOURS = listOf(
+    Color(0xFF368BD6), Color(0xFFAC3BA8), Color(0xFF03B381), Color(0xFFE64F7A),
+    Color(0xFFFF812D), Color(0xFF2DC2C5), Color(0xFF5C56F5), Color(0xFF74D12C),
+)
+
+private fun senderColour(userId: String): Color = SENDER_COLOURS[abs(userId.hashCode()) % SENDER_COLOURS.size]
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun MessageRow(
     entry: TimelineEntry.Message,
-    showSender: Boolean,
+    isDirect: Boolean,
+    joinsOlder: Boolean,
+    joinsNewer: Boolean,
+    isRead: Boolean,
+    viewModel: ConversationViewModel,
     onReact: (String) -> Unit,
-    onDelete: () -> Unit,
-    onRetry: () -> Unit,
-    onCancelSend: () -> Unit,
+    onLongPress: () -> Unit,
+    onSwipeReply: () -> Unit,
+    onOpenAttachment: (MessageBody.Attachment) -> Unit,
+    onOpenUser: (String) -> Unit,
+    onJumpToReply: (String) -> Unit,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
-    val clipboard = LocalClipboardManager.current
-    val bubbleColor = if (entry.isOwn) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
-    val textColor = if (entry.isOwn) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val own = entry.isOwn
+    val showAvatarColumn = !isDirect && !own
+    val bubbleColor = if (own) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+    val textColor = if (own) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+    val big = 18.dp
+    val small = 4.dp
+    val shape = if (own) {
+        RoundedCornerShape(topStart = big, bottomStart = big, topEnd = if (joinsOlder) small else big, bottomEnd = if (joinsNewer) small else big)
+    } else {
+        RoundedCornerShape(topEnd = big, bottomEnd = big, topStart = if (joinsOlder) small else big, bottomStart = if (joinsNewer) small else big)
+    }
 
-    Column(
+    // Swipe right to reply.
+    val scope = rememberCoroutineScope()
+    val swipe = remember { Animatable(0f) }
+    val thresholdPx = with(LocalDensity.current) { 64.dp.toPx() }
+    val canReply = entry.sendState == SendState.Sent && entry.id is EventRef.Remote && entry.body != MessageBody.Redacted
+
+    Box(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp),
-        horizontalAlignment = if (entry.isOwn) Alignment.End else Alignment.Start,
-    ) {
-        if (showSender) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)) {
-                Avatar(entry.senderName ?: entry.senderId, entry.senderAvatarUrl, size = 20.dp)
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    entry.senderName ?: entry.senderId,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-        }
-        Box {
-            Surface(
-                color = bubbleColor,
-                contentColor = textColor,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .widthIn(max = 300.dp)
-                    .combinedClickable(onClick = {}, onLongClick = { menuOpen = true }),
-            ) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    MessageContent(entry.body)
-                    Text(
-                        buildString {
-                            append(formatTime(entry.timestampMillis))
-                            if (entry.isEdited) append(" · edited")
-                            when (entry.sendState) {
-                                SendState.Sending -> append(" · sending…")
-                                SendState.Failed -> append(" · not sent")
-                                SendState.Sent -> Unit
-                            }
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (entry.sendState == SendState.Failed) MaterialTheme.colorScheme.error else textColor.copy(alpha = 0.7f),
-                        modifier = Modifier.align(Alignment.End),
-                    )
-                }
-            }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                Row(Modifier.padding(horizontal = 8.dp)) {
-                    QUICK_REACTIONS.forEach { emoji ->
-                        TextButton(onClick = {
-                            menuOpen = false
-                            onReact(emoji)
-                        }) { Text(emoji, style = MaterialTheme.typography.titleMedium) }
-                    }
-                }
-                (entry.body as? MessageBody.Text)?.let { text ->
-                    DropdownMenuItem(text = { Text("Copy") }, onClick = {
-                        menuOpen = false
-                        clipboard.setText(AnnotatedString(text.body))
-                    })
-                }
-                if (entry.sendState == SendState.Failed) {
-                    DropdownMenuItem(text = { Text("Retry sending") }, onClick = {
-                        menuOpen = false
-                        onRetry()
-                    })
-                }
-                if (entry.sendState != SendState.Sent) {
-                    DropdownMenuItem(text = { Text("Cancel sending") }, onClick = {
-                        menuOpen = false
-                        onCancelSend()
-                    })
-                } else if (entry.isOwn && entry.body != MessageBody.Redacted) {
-                    DropdownMenuItem(text = { Text("Delete") }, onClick = {
-                        menuOpen = false
-                        onDelete()
-                    })
-                }
-            }
-        }
-        if (entry.reactions.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(top = 2.dp),
-            ) {
-                entry.reactions.forEach { reaction ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (reaction.reactedByMe) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-                        border = if (reaction.reactedByMe) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        onClick = { onReact(reaction.key) },
-                    ) {
-                        Text(
-                            "${reaction.key} ${reaction.count}",
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            .then(
+                if (canReply) {
+                    Modifier.pointerInput(entry.key) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = {
+                                if (swipe.value >= thresholdPx) onSwipeReply()
+                                scope.launch { swipe.animateTo(0f) }
+                            },
+                            onDragCancel = { scope.launch { swipe.animateTo(0f) } },
+                            onHorizontalDrag = { change, drag ->
+                                if (swipe.value + drag > 0f) change.consume()
+                                scope.launch { swipe.snapTo((swipe.value + drag).coerceIn(0f, thresholdPx * 1.3f)) }
+                            },
                         )
                     }
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        if (swipe.value > 8f) {
+            Icon(
+                Icons.AutoMirrored.Filled.Reply,
+                contentDescription = null,
+                tint = if (swipe.value >= thresholdPx) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp),
+            )
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(swipe.value.roundToInt(), 0) }
+                .padding(start = 8.dp, end = 12.dp, top = if (joinsOlder) 1.dp else 6.dp, bottom = 1.dp),
+            horizontalArrangement = if (own) Arrangement.End else Arrangement.Start,
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            if (showAvatarColumn) {
+                if (!joinsNewer) {
+                    Box(Modifier.clickable { onOpenUser(entry.senderId) }) {
+                        Avatar(entry.senderName ?: entry.senderId, entry.senderAvatarUrl, size = 32.dp)
+                    }
+                } else {
+                    Spacer(Modifier.width(32.dp))
                 }
+                Spacer(Modifier.width(6.dp))
+            } else if (own) {
+                Spacer(Modifier.width(48.dp))
+            }
+            Column(horizontalAlignment = if (own) Alignment.End else Alignment.Start, modifier = Modifier.weight(1f, fill = false)) {
+                val bigEmoji = (entry.body as? MessageBody.Text)?.let { isEmojiOnly(it.body) } == true && entry.inReplyTo == null
+                if (bigEmoji) {
+                    Column(
+                        horizontalAlignment = if (own) Alignment.End else Alignment.Start,
+                        modifier = Modifier.combinedClickable(onClick = {}, onLongClick = onLongPress),
+                    ) {
+                        if (!own && !isDirect && !joinsOlder) SenderName(entry)
+                        Text((entry.body as MessageBody.Text).body, fontSize = 40.sp, lineHeight = 48.sp)
+                        MetaLine(entry, isRead, MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    Surface(
+                        color = bubbleColor,
+                        contentColor = textColor,
+                        shape = shape,
+                        modifier = Modifier
+                            .widthIn(max = 320.dp)
+                            .clip(shape)
+                            .combinedClickable(
+                                onClick = { (entry.body as? MessageBody.Attachment)?.let(onOpenAttachment) },
+                                onLongClick = onLongPress,
+                                onLongClickLabel = "Message options",
+                            ),
+                    ) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).width(IntrinsicSize.Max)) {
+                            if (!own && !isDirect && !joinsOlder) SenderName(entry)
+                            entry.inReplyTo?.let { reply ->
+                                ReplyQuote(reply, own, onLoad = { viewModel.loadReplyDetails(reply.eventId) }, onClick = { onJumpToReply(reply.eventId) })
+                                Spacer(Modifier.height(6.dp))
+                            }
+                            MessageContent(entry.body, textColor)
+                            (entry.body as? MessageBody.Text)?.let { text ->
+                                LinkPreviewCard(text.body, viewModel)
+                            }
+                            MetaLine(entry, isRead, textColor.copy(alpha = 0.7f), Modifier.align(Alignment.End))
+                        }
+                    }
+                }
+                if (entry.reactions.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(top = 2.dp).offset(y = (-2).dp),
+                    ) {
+                        entry.reactions.forEach { reaction ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (reaction.reactedByMe) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                border = if (reaction.reactedByMe) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                                onClick = { onReact(reaction.key) },
+                            ) {
+                                Text(
+                                    if (reaction.count > 1) "${reaction.key} ${reaction.count}" else reaction.key,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (entry.readBy.isNotEmpty() && !isDirect) ReceiptAvatars(entry.readBy, viewModel)
             }
         }
     }
 }
 
 @Composable
-private fun MessageContent(body: MessageBody) {
+private fun SenderName(entry: TimelineEntry.Message) {
+    Text(
+        entry.senderName ?: entry.senderId,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = senderColour(entry.senderId),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(bottom = 2.dp),
+    )
+}
+
+/** "12:04 · edited ✓✓": time, edit marker and delivery state. */
+@Composable
+private fun MetaLine(entry: TimelineEntry.Message, isRead: Boolean, color: Color, modifier: Modifier = Modifier) {
+    Row(modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            buildString {
+                if (entry.isEdited) append("edited · ")
+                append(formatTime(entry.timestampMillis))
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+        )
+        if (entry.isOwn) {
+            Spacer(Modifier.width(4.dp))
+            when (entry.sendState) {
+                SendState.Sending -> Icon(Icons.Outlined.Schedule, "Sending", Modifier.size(14.dp), tint = color)
+                SendState.Failed -> Icon(Icons.Filled.ErrorOutline, "Not sent", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error)
+                SendState.Sent -> if (isRead) {
+                    Icon(Icons.Filled.DoneAll, "Read", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                } else {
+                    Icon(Icons.Filled.Done, "Sent", Modifier.size(14.dp), tint = color)
+                }
+            }
+        }
+    }
+}
+
+/** Little stacked avatars of people whose read receipt sits on this message. */
+@Composable
+private fun ReceiptAvatars(userIds: List<String>, viewModel: ConversationViewModel) {
+    Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        userIds.take(4).forEachIndexed { i, id ->
+            val member by produceState(MemberInfo(id, null, null), id) { value = viewModel.member(id) }
+            Avatar(member.name, member.avatarUrl, size = 16.dp, modifier = Modifier.offset(x = (-4 * i).dp))
+        }
+        if (userIds.size > 4) {
+            Text("+${userIds.size - 4}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ReplyQuote(reply: ReplyPreview, own: Boolean, onLoad: () -> Unit, onClick: () -> Unit) {
+    LaunchedEffect(reply.eventId, reply.state) {
+        if (reply.state == ReplyPreview.State.Loading) onLoad()
+    }
+    val accent = reply.senderId?.let(::senderColour) ?: MaterialTheme.colorScheme.outline
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (own) MaterialTheme.colorScheme.surface.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceContainerHighest)
+            .clickable(onClick = onClick),
+    ) {
+        Box(Modifier.width(3.dp).fillMaxHeight().background(accent))
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+            Text(
+                reply.senderName ?: if (reply.state == ReplyPreview.State.Loading) "Loading…" else "Reply",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = accent,
+                maxLines = 1,
+            )
+            Text(
+                reply.text ?: if (reply.state == ReplyPreview.State.Unavailable) "Original message unavailable" else "…",
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** True for short messages made only of emoji (shown large, without a bubble). */
+private fun isEmojiOnly(text: String): Boolean {
+    val t = text.trim()
+    if (t.isEmpty() || t.length > 16) return false
+    var count = 0
+    var i = 0
+    while (i < t.length) {
+        val cp = t.codePointAt(i)
+        val isJoiner = cp == 0x200D || cp == 0xFE0F || cp in 0x1F3FB..0x1F3FF || cp == 0x20E3
+        val isEmoji = cp >= 0x1F000 || cp in 0x2600..0x27BF || cp in 0x2B00..0x2BFF || cp in 0x1F1E6..0x1F1FF
+        if (!isJoiner && !isEmoji && !Character.isWhitespace(cp)) return false
+        if (isEmoji) count++
+        i += Character.charCount(cp)
+    }
+    return count in 1..8
+}
+
+private val MX_REPLY = Regex("<mx-reply>.*?</mx-reply>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+
+@Composable
+private fun rememberRichText(body: MessageBody.Text): AnnotatedString {
+    val linkStyle = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline))
+    return remember(body, linkStyle) {
+        val html = body.html?.replace(MX_REPLY, "")?.trim()
+        val base = if (!html.isNullOrEmpty()) {
+            AnnotatedString.fromHtml(html, linkStyles = linkStyle)
+        } else {
+            linkify(body.body, linkStyle)
+        }
+        if (body.style == TextStyle.Emote) {
+            buildAnnotatedString {
+                append("* ")
+                append(base)
+            }
+        } else {
+            base
+        }
+    }
+}
+
+private fun linkify(text: String, style: TextLinkStyles): AnnotatedString = buildAnnotatedString {
+    var last = 0
+    LinkPreview.findUrls(text).forEach { match ->
+        append(text.substring(last, match.range.first))
+        withLink(LinkAnnotation.Url(match.value, style)) { append(match.value) }
+        last = match.range.last + 1
+    }
+    append(text.substring(last))
+}
+
+@Composable
+private fun MessageContent(body: MessageBody, textColor: Color) {
     when (body) {
         is MessageBody.Text -> Text(
-            if (body.style == TextStyle.Emote) "* ${body.body}" else body.body,
+            rememberRichText(body),
             style = MaterialTheme.typography.bodyLarge,
+            color = if (body.style == TextStyle.Notice) textColor.copy(alpha = 0.8f) else textColor,
             fontStyle = if (body.style == TextStyle.Emote) FontStyle.Italic else FontStyle.Normal,
         )
         is MessageBody.Attachment -> Attachment(body)
-        MessageBody.Redacted -> Text("Message deleted", fontStyle = FontStyle.Italic)
-        MessageBody.UnableToDecrypt -> Text("Waiting for this message (can't decrypt yet)", fontStyle = FontStyle.Italic)
-        is MessageBody.Unsupported -> Text(body.description, fontStyle = FontStyle.Italic)
+        MessageBody.Redacted -> Text("Message deleted", fontStyle = FontStyle.Italic, color = textColor.copy(alpha = 0.7f))
+        is MessageBody.UnableToDecrypt -> UnableToDecryptContent(body.reason)
+        is MessageBody.Unsupported -> Text(body.description, fontStyle = FontStyle.Italic, color = textColor.copy(alpha = 0.7f))
+    }
+}
+
+@Composable
+private fun LinkPreviewCard(text: String, viewModel: ConversationViewModel) {
+    val url = remember(text) { LinkPreview.findUrls(text).firstOrNull()?.value } ?: return
+    val preview by produceState<LinkPreview?>(null, url) { value = viewModel.linkPreview(url) }
+    val p = preview ?: return
+    val uriHandler = LocalUriHandler.current
+    Column(
+        Modifier
+            .padding(top = 6.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f))
+            .clickable { runCatching { uriHandler.openUri(p.url) } },
+    ) {
+        p.imageMxc?.let { mxc ->
+            val px = with(LocalDensity.current) { 300.dp.roundToPx() }
+            val bitmap = rememberMatrixBitmap(MediaRef.fromMxcUrl(mxc), px, px / 2)
+            if (bitmap != null) {
+                Image(bitmap, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(1.91f))
+            }
+        }
+        Column(Modifier.padding(8.dp)) {
+            p.siteName?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+            p.title?.let { Text(it, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            p.description?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+        }
     }
 }
 
 @Composable
 private fun Attachment(body: MessageBody.Attachment) {
     when (body.kind) {
-        AttachmentKind.Image, AttachmentKind.Sticker -> {
+        AttachmentKind.Image, AttachmentKind.Sticker, AttachmentKind.Video -> {
             val maxPx = with(LocalDensity.current) { 280.dp.roundToPx() }
             val w = body.width
             val h = body.height
-            val ratio = if (w != null && h != null && w > 0 && h > 0) {
-                (w.toFloat() / h).coerceIn(0.5f, 2f)
-            } else {
-                1f
-            }
-            val bitmap = rememberMatrixBitmap(body.thumbnail ?: body.media, maxPx, (maxPx / ratio).toInt())
+            val ratio = if (w != null && h != null && w > 0 && h > 0) (w.toFloat() / h).coerceIn(0.5f, 2f) else 1f
+            // Videos only have a picture if the sender attached a thumbnail.
+            val ref = if (body.kind == AttachmentKind.Video) body.thumbnail else body.thumbnail ?: body.media
+            val bitmap = rememberMatrixBitmap(ref, maxPx, (maxPx / ratio).toInt())
             Box(
                 Modifier
                     .width(260.dp)
                     .aspectRatio(ratio)
-                    .background(MaterialTheme.colorScheme.surfaceDim, RoundedCornerShape(8.dp)),
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceDim),
                 contentAlignment = Alignment.Center,
             ) {
                 if (bitmap != null) {
                     Image(bitmap, contentDescription = body.caption ?: body.filename, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                } else {
+                } else if (ref != null) {
                     CircularProgressIndicator(Modifier.size(24.dp))
                 }
+                if (body.kind == AttachmentKind.Video) {
+                    Icon(Icons.Outlined.PlayCircle, "Play video", Modifier.size(56.dp), tint = Color.White)
+                }
             }
-            body.caption?.let { Text(it, modifier = Modifier.padding(top = 4.dp)) }
+            body.caption?.let { Text(it, modifier = Modifier.padding(top = 6.dp)) }
         }
         else -> {
-            val icon = when (body.kind) {
-                AttachmentKind.Video -> "🎬"
-                AttachmentKind.Audio -> "🎵"
-                else -> "📎"
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (body.kind == AttachmentKind.Audio) Icons.Outlined.Audiotrack else Icons.Outlined.Description,
+                            null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(body.filename, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOfNotNull(body.sizeBytes?.let(::formatFileSize), "Tap to open").joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
-            Column {
-                Text("$icon ${body.filename}", style = MaterialTheme.typography.bodyLarge)
-                body.sizeBytes?.let { Text(formatFileSize(it), style = MaterialTheme.typography.labelSmall) }
-                body.caption?.let { Text(it, modifier = Modifier.padding(top = 4.dp)) }
+            body.caption?.let { Text(it, modifier = Modifier.padding(top = 6.dp)) }
+        }
+    }
+}
+
+/** Long-press menu on a message: reactions, reply, edit, copy, share, delete… */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MessageActionsSheet(
+    entry: TimelineEntry.Message,
+    onDismiss: () -> Unit,
+    onReact: (String) -> Unit,
+    onMoreReactions: () -> Unit,
+    onReply: () -> Unit,
+    onEdit: () -> Unit,
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+    onOpen: () -> Unit,
+    onRetry: () -> Unit,
+    onCancelSend: () -> Unit,
+    onDelete: () -> Unit,
+    onViewSender: () -> Unit,
+) {
+    fun act(block: () -> Unit) = { onDismiss(); block() }
+    val sent = entry.sendState == SendState.Sent && entry.id is EventRef.Remote
+    val live = entry.body != MessageBody.Redacted
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        if (sent && live) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                QUICK_REACTIONS.forEach { emoji ->
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, onClick = act { onReact(emoji) }) {
+                        Text(emoji, fontSize = 24.sp, modifier = Modifier.padding(8.dp))
+                    }
+                }
+                IconButton(onClick = act(onMoreReactions)) { Icon(Icons.Outlined.AddReaction, "More reactions") }
+            }
+            HorizontalDivider(Modifier.padding(top = 8.dp))
+        }
+        if (sent && live) ActionRow(Icons.AutoMirrored.Filled.Reply, "Reply", act(onReply))
+        if (entry.isEditable && entry.body is MessageBody.Text && live) ActionRow(Icons.Outlined.Edit, "Edit", act(onEdit))
+        if (entry.body is MessageBody.Text) ActionRow(Icons.Outlined.ContentCopy, "Copy text", act(onCopy))
+        if (entry.body is MessageBody.Attachment) {
+            ActionRow(Icons.Outlined.OpenInNew, "Open", act(onOpen))
+            ActionRow(Icons.Outlined.Share, "Share", act(onShare))
+        }
+        if (!entry.isOwn) ActionRow(Icons.Outlined.Person, "View ${entry.senderName ?: "sender"}", act(onViewSender))
+        if (entry.sendState == SendState.Failed) ActionRow(Icons.Outlined.Refresh, "Retry sending", act(onRetry))
+        if (entry.sendState != SendState.Sent) {
+            ActionRow(Icons.Outlined.Cancel, "Cancel sending", act(onCancelSend))
+        } else if (entry.isOwn && live) {
+            ActionRow(Icons.Outlined.Delete, "Delete for everyone", act(onDelete), danger = true)
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun ActionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit, danger: Boolean = false) {
+    val color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = if (danger) color else MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(20.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = color)
+    }
+}
+
+private val EMOJI = (
+    "😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😙 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 😮‍💨 " +
+        "🤥 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🥵 🥶 🥴 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 " +
+        "😓 😩 😫 🥱 😤 😡 😠 🤬 😈 💀 💩 🤡 👻 👽 🤖 😺 😸 😹 😻 🙈 🙉 🙊 💋 💌 💘 💝 💖 💗 💓 💞 💕 💟 ❣️ 💔 ❤️ 🧡 💛 💚 💙 💜 " +
+        "🤎 🖤 🤍 💯 💢 💥 💫 💦 💨 👋 🤚 ✋ 🖖 👌 🤌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 " +
+        "👀 🧠 🔥 ✨ 🌟 ⭐ 🎉 🎊 🎁 🏆 ⚽ 🏀 🎮 🎵 🎶 ☕ 🍺 🍻 🥂 🍷 🍕 🍔 🍟 🌮 🍣 🍩 🍪 🎂 🍰 🍫 🍿 🥑 🍎 🍌 🍓 🌈 ☀️ 🌧️ ⚡ ❄️ " +
+        "🌊 🐶 🐱 🐭 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🦆 🦉 🐝 🦋 🐌 🐢 🐍 🦘 🐨 ✅ ❌ ❓ ❗ ⚠️ 🚀 ✈️ 🚗 🏠 💼 📅 📌 📎 💡 🔒 🔑"
+    ).split(" ").filter { it.isNotBlank() }.distinct()
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EmojiPickerSheet(onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        LazyVerticalGrid(GridCells.Adaptive(48.dp), Modifier.fillMaxWidth().height(360.dp).padding(horizontal = 8.dp)) {
+            items(EMOJI) { emoji ->
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).clickable {
+                        onPick(emoji)
+                        onDismiss()
+                    },
+                    contentAlignment = Alignment.Center,
+                ) { Text(emoji, fontSize = 26.sp) }
             }
         }
     }
@@ -413,8 +1029,10 @@ private fun ScheduledStrip(scheduled: List<ScheduledMessage>, onOpen: () -> Unit
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Schedule, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
             Text(
-                "🕒 ${scheduled.size} scheduled · next ${formatScheduleTime(scheduled.first().sendAtMillis)}",
+                "${scheduled.size} scheduled · next ${formatScheduleTime(scheduled.first().sendAtMillis)}",
                 style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
@@ -424,62 +1042,161 @@ private fun ScheduledStrip(scheduled: List<ScheduledMessage>, onOpen: () -> Unit
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Composer(
     enabled: Boolean,
+    replyingTo: TimelineEntry.Message?,
+    editing: TimelineEntry.Message?,
+    onCancelContext: () -> Unit,
     onSend: (text: String, onFailed: (String) -> Unit) -> Boolean,
     onSchedule: (text: String, atMillis: Long, onDone: () -> Unit) -> Unit,
     onAttach: (Uri) -> Unit,
+    onTyping: (Boolean) -> Unit,
 ) {
     var text by rememberSaveable { mutableStateOf("") }
     var attachMenu by remember { mutableStateOf(false) }
     var scheduling by rememberSaveable { mutableStateOf(false) }
-    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let(onAttach)
+    var lastTypingNotice by remember { mutableLongStateOf(0L) }
+    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(onAttach) }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(onAttach) }
+
+    // Starting an edit puts the message in the box; cancelling clears it.
+    LaunchedEffect(editing?.key) {
+        val body = editing?.body as? MessageBody.Text
+        if (body != null) text = body.body
     }
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(onAttach)
+    // Typing notices: at most one "typing" every few seconds, and "stopped" after a pause.
+    LaunchedEffect(text) {
+        if (text.isBlank()) {
+            if (lastTypingNotice != 0L) {
+                onTyping(false)
+                lastTypingNotice = 0L
+            }
+            return@LaunchedEffect
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastTypingNotice > 3_000) {
+            onTyping(true)
+            lastTypingNotice = now
+        }
+        delay(5_000)
+        onTyping(false)
+        lastTypingNotice = 0L
     }
 
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(8.dp),
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box {
-            TextButton(onClick = { attachMenu = true }, enabled = enabled) { Text("+", style = MaterialTheme.typography.titleLarge) }
-            DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
-                DropdownMenuItem(text = { Text("Photo or video") }, onClick = {
-                    attachMenu = false
-                    pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                })
-                DropdownMenuItem(text = { Text("File") }, onClick = {
-                    attachMenu = false
-                    pickFile.launch(arrayOf("*/*"))
-                })
+    fun send() {
+        val outgoing = text
+        if (outgoing.isBlank()) return
+        if (onSend(outgoing) { failed -> if (text.isEmpty()) text = failed }) text = ""
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        val context = editing ?: replyingTo
+        if (context != null) {
+            Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(if (editing != null) Icons.Outlined.Edit else Icons.AutoMirrored.Filled.Reply, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (editing != null) "Editing" else "Replying to ${context.senderName ?: context.senderId}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        when (val b = context.body) {
+                            is MessageBody.Text -> b.body
+                            is MessageBody.Attachment -> b.filename
+                            else -> "Message"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = {
+                    if (editing != null) text = ""
+                    onCancelContext()
+                }) { Icon(Icons.Filled.Close, "Cancel") }
             }
         }
-        OutlinedTextField(
-            value = text,
-            onValueChange = { text = it },
-            placeholder = { Text("Message") },
-            maxLines = 6,
-            modifier = Modifier.weight(1f),
-        )
-        // Send later: plain text for now (see MessageScheduler).
-        TextButton(onClick = { scheduling = true }, enabled = enabled && text.isNotBlank()) {
-            Text("🕒", style = MaterialTheme.typography.titleMedium)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Box {
+                IconButton(onClick = { attachMenu = true }, enabled = enabled && editing == null) { Icon(Icons.Filled.Add, "Attach") }
+                DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Photo or video") },
+                        leadingIcon = { Icon(Icons.Outlined.Image, null) },
+                        onClick = {
+                            attachMenu = false
+                            pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("File") },
+                        leadingIcon = { Icon(Icons.Outlined.AttachFile, null) },
+                        onClick = {
+                            attachMenu = false
+                            pickFile.launch(arrayOf("*/*"))
+                        },
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                placeholder = { Text(if (editing != null) "Edit message" else "Message") },
+                maxLines = 6,
+                shape = RoundedCornerShape(24.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedBorderColor = Color.Transparent,
+                ),
+                trailingIcon = if (editing == null) {
+                    {
+                        // Send later, always visible next to the text.
+                        IconButton(onClick = { scheduling = true }, enabled = enabled && text.isNotBlank()) {
+                            Icon(Icons.Outlined.Schedule, "Send later")
+                        }
+                    }
+                } else {
+                    null
+                },
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(6.dp))
+            val canSend = enabled && text.isNotBlank()
+            Surface(
+                shape = CircleShape,
+                color = if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                modifier = Modifier
+                    .padding(bottom = 4.dp)
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .combinedClickable(
+                        enabled = canSend,
+                        onClick = ::send,
+                        onLongClick = { if (editing == null) scheduling = true },
+                        onLongClickLabel = "Send later",
+                    ),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        if (editing != null) Icons.Filled.Done else Icons.AutoMirrored.Filled.Send,
+                        if (editing != null) "Save edit" else "Send (hold to send later)",
+                        tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.outline,
+                    )
+                }
+            }
         }
-        FilledTonalButton(
-            onClick = {
-                // Clear straight away (the message shows as a local echo); put
-                // the draft back if it couldn't be queued.
-                if (onSend(text) { failed -> if (text.isEmpty()) text = failed }) text = ""
-            },
-            enabled = enabled && text.isNotBlank(),
-        ) { Text("Send") }
     }
 
     if (scheduling) {
@@ -491,7 +1208,6 @@ private fun Composer(
             onConfirm = { _, at ->
                 scheduling = false
                 val scheduled = text
-                // Clear only once it's safely scheduled (and only if not typed over since).
                 onSchedule(scheduled, at) { if (text == scheduled) text = "" }
             },
         )

@@ -50,6 +50,29 @@ enum class Network(
         }
 
         /**
+         * Which network a room is bridged to, guessed from its bridge bot
+         * (service members) or ghost heroes. Null for plain Matrix rooms.
+         */
+        fun forRoom(room: app.nectar.core.matrix.rooms.RoomSummary, ownUserId: String): Network? {
+            val ownServer = splitUserId(ownUserId)?.second
+            room.serviceMemberIds.forEach { id -> botNetwork(id)?.let { return it } }
+            room.heroIds.forEach { id ->
+                botNetwork(id)?.let { return it }
+                val n = fromUserId(id, ownServer)
+                if (n != Matrix) return n
+            }
+            return null
+        }
+
+        /** `@whatsappbot:server` → WhatsApp. */
+        internal fun botNetwork(userId: String): Network? {
+            val local = splitUserId(userId)?.first?.lowercase() ?: return null
+            if (!local.endsWith("bot")) return null
+            val stem = local.removeSuffix("bot").trimEnd('_', '-', '.')
+            return entries.firstOrNull { n -> n != Unknown && (n.bridgeIds.any { it == stem } || n.ghostPrefixes.any { it.trimEnd('_') == stem }) }
+        }
+
+        /**
          * Guesses from the user id alone. Only ids on [ownServer] can be ghosts of
          * our bridges; anything else is a real Matrix account elsewhere.
          */

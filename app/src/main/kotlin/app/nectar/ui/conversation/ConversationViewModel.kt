@@ -13,6 +13,9 @@ import kotlin.coroutines.cancellation.CancellationException
 import app.nectar.core.matrix.timeline.ConversationInfo
 import app.nectar.core.matrix.timeline.ConversationTimeline
 import app.nectar.core.matrix.timeline.EventRef
+import app.nectar.core.matrix.timeline.MemberInfo
+import app.nectar.core.matrix.media.MediaRef
+import app.nectar.prefs.AppPrefs
 import app.nectar.core.matrix.timeline.TimelineEntry
 import java.io.File
 import java.util.UUID
@@ -67,6 +70,14 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         .flatMapLatest { it?.reachedStart ?: flowOf(false) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    /** Other people typing in the open chat. */
+    val typing: StateFlow<List<MemberInfo>> = conversation
+        .flatMapLatest { it?.typing ?: flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val prefs = AppPrefs.get(app)
+    private val previews = java.util.concurrent.ConcurrentHashMap<String, LinkPreview>()
+
     private val openRoom = MutableStateFlow<Pair<MatrixSession, String>?>(null)
 
     /** Messages scheduled in this chat, soonest first. */
@@ -111,17 +122,70 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
 
     fun markAsRead() {
         val c = conversation.value ?: return
-        viewModelScope.launch { c.markAsRead() }
+        viewModelScope.launch { c.markAsRead(public = prefs.state.value.sendReadReceipts) }
+    }
+
+    /** Sends typing notices, unless the user turned them off. */
+    fun setTyping(typing: Boolean) {
+        val c = conversation.value ?: return
+        if (typing && !prefs.state.value.sendTypingNotifications) return
+        viewModelScope.launch { c.setTyping(typing) }
+    }
+
+    suspend fun member(userId: String): MemberInfo =
+        conversation.value?.member(userId) ?: MemberInfo(userId, null, null)
+
+    fun loadReplyDetails(eventId: String) {
+        val c = conversation.value ?: return
+        viewModelScope.launch { c.loadReplyDetails(eventId) }
+    }
+
+    /** Link preview for [url] from the homeserver, cached for this screen. Null if none or turned off. */
+    suspend fun linkPreview(url: String): LinkPreview? {
+        if (!prefs.state.value.showLinkPreviews) return null
+        previews[url]?.let { return it.takeIf { p -> !p.isEmpty } }
+        val s = session ?: return null
+        val preview = try {
+            s.urlPreview(url)?.let { LinkPreview.parse(url, it) } ?: LinkPreview(url, null, null, null, null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            LinkPreview(url, null, null, null, null)
+        }
+        previews[url] = preview
+        return preview.takeIf { !it.isEmpty }
+    }
+
+    /** Edits your own message. */
+    fun edit(target: EventRef, text: String, onFailed: (String) -> Unit) {
+        val c = conversation.value ?: return
+        viewModelScope.launch {
+            runCatching { c.edit(target, text) }.onFailure {
+                onFailed(text)
+                report("Couldn't edit", it)
+            }
+        }
+    }
+
+    /** Downloads an attachment into the cache so it can be shared or opened. */
+    suspend fun downloadToCache(media: MediaRef, filename: String): File = withContext(Dispatchers.IO) {
+        val s = session ?: error("Not signed in")
+        val dir = File(app.cacheDir, "shared").apply { mkdirs() }
+        pruneOldUploads(dir)
+        val file = File(File(dir, UUID.randomUUID().toString()).apply { mkdirs() }, filename.replace('/', '_').ifBlank { "file" })
+        file.writeBytes(s.media.content(media))
+        file
     }
 
     /**
      * Queues [text]. Returns false (and sends nothing) if the chat isn't open
      * yet; [onFailed] gets the text back if queueing fails, to restore the draft.
      */
-    fun send(text: String, onFailed: (String) -> Unit): Boolean {
+    fun send(text: String, replyTo: String? = null, onFailed: (String) -> Unit): Boolean {
         val c = conversation.value ?: return false
         viewModelScope.launch {
-            runCatching { c.sendText(text) }.onFailure {
+            c.setTyping(false)
+            runCatching { if (replyTo != null) c.reply(text, replyTo) else c.sendText(text) }.onFailure {
                 onFailed(text)
                 report("Couldn't send", it)
             }
@@ -172,12 +236,12 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     }
 
     /** Copies a picked file into app storage (the SDK needs a path) and sends it. */
-    fun sendAttachment(uri: Uri) {
+    fun sendAttachment(uri: Uri, replyTo: String? = null) {
         val c = conversation.value ?: return
         viewModelScope.launch {
             runCatching {
                 val upload = withContext(Dispatchers.IO) { copyForUpload(uri) }
-                c.sendAttachment(upload.file, upload.mimetype, width = upload.width, height = upload.height)
+                c.sendAttachment(upload.file, upload.mimetype, width = upload.width, height = upload.height, inReplyTo = replyTo)
             }.onFailure { report("Couldn't send attachment", it) }
         }
     }

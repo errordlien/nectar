@@ -116,6 +116,8 @@ fun PersonSheet(
     onUnmerge: suspend (Person, String) -> Unit,
     onMerge: suspend (Person, Person) -> Unit,
     onDismiss: () -> Unit,
+    /** Opens a chat with one of this person's accounts; null hides the buttons. */
+    onOpenRoom: ((String) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
@@ -155,6 +157,8 @@ fun PersonSheet(
                         .padding(horizontal = 24.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    app.nectar.ui.components.NetworkBadge(identity.network, size = 24.dp)
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
                             "${identity.network.label}: ${identity.displayName ?: identity.userId}",
@@ -168,6 +172,10 @@ fun PersonSheet(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                    val room = identity.roomIds.firstOrNull()
+                    if (onOpenRoom != null && room != null) {
+                        TextButton(onClick = { onOpenRoom(room) }) { Text("Chat") }
                     }
                     if (person.identities.size > 1) {
                         TextButton(onClick = { run { onUnmerge(person, identity.userId) } }) { Text("Unmerge") }
