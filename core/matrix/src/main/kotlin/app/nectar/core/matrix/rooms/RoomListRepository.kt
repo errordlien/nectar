@@ -1,0 +1,205 @@
+package app.nectar.core.matrix.rooms
+
+import app.nectar.core.matrix.timeline.TimelineMapper
+import app.nectar.core.matrix.util.ListDiff
+import app.nectar.core.matrix.util.apply
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.matrix.rustcomponents.sdk.LatestEventValue
+import org.matrix.rustcomponents.sdk.Membership
+import org.matrix.rustcomponents.sdk.ProfileDetails
+import org.matrix.rustcomponents.sdk.Room
+import org.matrix.rustcomponents.sdk.RoomList
+import org.matrix.rustcomponents.sdk.RoomListDynamicEntriesController
+import org.matrix.rustcomponents.sdk.RoomListEntriesDynamicFilterKind
+import org.matrix.rustcomponents.sdk.RoomListEntriesListener
+import org.matrix.rustcomponents.sdk.RoomListEntriesUpdate
+import org.matrix.rustcomponents.sdk.RoomListEntriesWithDynamicAdaptersResult
+import org.matrix.rustcomponents.sdk.RoomListLoadingState
+import org.matrix.rustcomponents.sdk.RoomListLoadingStateListener
+import org.matrix.rustcomponents.sdk.RoomListService
+import org.matrix.rustcomponents.sdk.TaskHandle
+import uniffi.matrix_sdk_ui.RoomListFilterCategory
+import uniffi.matrix_sdk_ui.RoomListFilterReadReceipts
+
+/**
+ * The chat list, backed by the SDK's [RoomListService] (sliding sync). The SDK
+ * keeps it sorted by recency and streams diffs; this class turns them into
+ * [RoomSummary] rows. Filtering and paging happen inside the SDK.
+ */
+class RoomListRepository internal constructor(
+    private val roomListService: RoomListService,
+) : AutoCloseable {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val handles = mutableListOf<TaskHandle>()
+
+    // Held so the Rust side keeps the streams alive.
+    private var roomList: RoomList? = null
+    private var entries: RoomListEntriesWithDynamicAdaptersResult? = null
+    private var controller: RoomListDynamicEntriesController? = null
+
+    private val _state = MutableStateFlow(RoomListState())
+    val state: StateFlow<RoomListState> = _state.asStateFlow()
+
+    private var filter = RoomFilter.All
+    private var query = ""
+
+    private val updates = Channel<List<RoomListEntriesUpdate>>(Channel.UNLIMITED)
+
+    internal suspend fun start() {
+        scope.launch {
+            val rows = mutableListOf<RoomSummary>()
+            for (batch in updates) {
+                batch.forEach { rows.apply(it.toDiff()) }
+                _state.update { it.copy(rooms = rows.toList()) }
+            }
+        }
+        val list = roomListService.allRooms()
+        roomList = list
+        val loading = list.loadingState(object : RoomListLoadingStateListener {
+            override fun onUpdate(state: RoomListLoadingState) = onLoadingState(state)
+        })
+        handles += loading.stateStream
+        onLoadingState(loading.state)
+
+        val result = list.entriesWithDynamicAdapters(
+            PAGE_SIZE.toUInt(),
+            object : RoomListEntriesListener {
+                override fun onUpdate(roomEntriesUpdate: List<RoomListEntriesUpdate>) {
+                    updates.trySend(roomEntriesUpdate)
+                }
+            },
+        )
+        entries = result
+        handles += result.entriesStream()
+        controller = result.controller()
+        // Nothing is emitted until a filter is set.
+        applyFilter()
+    }
+
+    /** Narrows the list. [query] fuzzy-matches room names. */
+    fun setFilter(filter: RoomFilter, query: String = this.query) {
+        this.filter = filter
+        this.query = query
+        applyFilter()
+    }
+
+    /** Asks the SDK for another page of rooms; call when the list nears its end. */
+    fun loadMore() {
+        controller?.addOnePage()
+    }
+
+    /** Looks up a room the list already knows about. */
+    internal fun room(roomId: String): Room = roomListService.room(roomId)
+
+    /** Tells sliding sync to keep full state for [roomIds] (e.g. the open conversation). */
+    internal suspend fun subscribe(roomIds: List<String>) {
+        runCatching { roomListService.setRoomSubscriptions(roomIds) }
+    }
+
+    private fun applyFilter() {
+        val kinds = buildList {
+            add(RoomListEntriesDynamicFilterKind.NonLeft)
+            add(RoomListEntriesDynamicFilterKind.NonSpace)
+            add(RoomListEntriesDynamicFilterKind.DeduplicateVersions)
+            when (filter) {
+                RoomFilter.All -> Unit
+                RoomFilter.People -> add(RoomListEntriesDynamicFilterKind.Category(RoomListFilterCategory.PEOPLE))
+                RoomFilter.Groups -> add(RoomListEntriesDynamicFilterKind.Category(RoomListFilterCategory.GROUP))
+                RoomFilter.Unread -> add(
+                    RoomListEntriesDynamicFilterKind.ReadReceipts(RoomListFilterReadReceipts.MESSAGES),
+                )
+                RoomFilter.Favourites -> add(RoomListEntriesDynamicFilterKind.Favourite)
+                RoomFilter.Invites -> add(RoomListEntriesDynamicFilterKind.Invite)
+            }
+            if (query.isNotBlank()) add(RoomListEntriesDynamicFilterKind.FuzzyMatchRoomName(query.trim()))
+        }
+        controller?.setFilter(RoomListEntriesDynamicFilterKind.All(kinds))
+    }
+
+    private fun onLoadingState(state: RoomListLoadingState) {
+        val loaded = state is RoomListLoadingState.Loaded
+        _state.update { it.copy(loaded = loaded) }
+    }
+
+    private suspend fun RoomListEntriesUpdate.toDiff(): ListDiff<RoomSummary> = when (this) {
+        is RoomListEntriesUpdate.Append -> ListDiff.Append(values.map { it.toSummary() })
+        is RoomListEntriesUpdate.Clear -> ListDiff.Clear
+        is RoomListEntriesUpdate.PushFront -> ListDiff.PushFront(value.toSummary())
+        is RoomListEntriesUpdate.PushBack -> ListDiff.PushBack(value.toSummary())
+        is RoomListEntriesUpdate.PopFront -> ListDiff.PopFront
+        is RoomListEntriesUpdate.PopBack -> ListDiff.PopBack
+        is RoomListEntriesUpdate.Insert -> ListDiff.Insert(index.toInt(), value.toSummary())
+        is RoomListEntriesUpdate.Set -> ListDiff.Set(index.toInt(), value.toSummary())
+        is RoomListEntriesUpdate.Remove -> ListDiff.Remove(index.toInt())
+        is RoomListEntriesUpdate.Truncate -> ListDiff.Truncate(length.toInt())
+        is RoomListEntriesUpdate.Reset -> ListDiff.Reset(values.map { it.toSummary() })
+    }
+
+    override fun close() {
+        handles.forEach { it.cancel() }
+        handles.clear()
+        updates.close()
+        scope.cancel()
+        entries?.destroy()
+        roomList?.destroy()
+        entries = null
+        roomList = null
+        controller = null
+    }
+
+    private companion object {
+        const val PAGE_SIZE = 50
+    }
+}
+
+internal suspend fun Room.toSummary(): RoomSummary {
+    val info = roomInfo()
+    val latest = runCatching { latestEvent() }.getOrNull()
+    var text: String? = null
+    var sender: String? = null
+    var timestamp: Long? = null
+    when (latest) {
+        is LatestEventValue.Remote -> {
+            text = TimelineMapper.previewText(latest.content)
+            sender = if (latest.isOwn) "You" else latest.profile.name() ?: latest.sender
+            timestamp = latest.timestamp.toLong()
+        }
+        is LatestEventValue.Local -> {
+            text = TimelineMapper.previewText(latest.content)
+            sender = "You"
+            timestamp = latest.timestamp.toLong()
+        }
+        is LatestEventValue.RemoteInvite -> {
+            text = "Invited you"
+            sender = latest.inviterProfile.name() ?: latest.inviter
+        }
+        else -> Unit
+    }
+    return RoomSummary(
+        roomId = info.id,
+        name = info.displayName ?: info.id,
+        avatarUrl = info.avatarUrl,
+        isDirect = info.isDirect,
+        isInvite = info.membership == Membership.INVITED,
+        isFavourite = info.isFavourite,
+        heroIds = info.heroes.map { it.userId },
+        lastMessage = text,
+        lastMessageSender = sender,
+        lastMessageTimestampMillis = timestamp,
+        unreadMessages = info.numUnreadMessages.toInt(),
+        unreadMentions = info.numUnreadMentions.toInt(),
+        isMarkedUnread = info.isMarkedUnread,
+    )
+}
+
+private fun ProfileDetails.name(): String? = (this as? ProfileDetails.Ready)?.displayName

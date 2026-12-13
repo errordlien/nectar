@@ -4,8 +4,8 @@ Nectar is a self-hosted, unified Matrix client. Your homeserver plus mautrix
 bridges do the network plumbing; Nectar's job is to make WhatsApp, Signal,
 Telegram, SMS and native Matrix feel like one inbox with one contact list.
 
-Android first. Status: foundation only (login + sync). Everything below
-"Key features" is design, not code yet.
+Android first. Status: login, sync, chat list and conversations. Everything
+below "Key features" is design, not code yet.
 
 ## Stack (versions checked 13 Dec 2026)
 
@@ -75,6 +75,33 @@ Known gap: servers that have moved to OAuth via Matrix Authentication Service
 (matrix.org, most new Synapse/MAS deployments) don't offer password login.
 The SDK supports OAuth (`Client.urlForOauth` / `loginWithOauthCallback`); that's
 the next auth task, using a Custom Tab and an app-link redirect.
+
+## Chat list and conversations
+
+- `MatrixSession` (in `:core:matrix`) is what the signed-in UI gets from
+  `SessionController.session`: the chat list, `openConversation(roomId)`, and
+  a `MediaLoader`. It's created after `SyncService` is built and closed (with
+  any open timelines) on logout.
+- `RoomListRepository` wraps `RoomListService.allRooms()` with
+  `entriesWithDynamicAdapters`: the SDK sorts by recency, pages (50 at a
+  time, `loadMore()`), and filters (All/People/Groups/Unread/Favourites/
+  Invites plus fuzzy name search). Diffs become `RoomSummary` rows, which
+  already carry `isDirect` and `heroIds` for contact merging to key on.
+- `ConversationTimeline` wraps the SDK `Timeline`: streamed diffs mapped to
+  Nectar's own `TimelineEntry` model, back-pagination, Markdown text sending,
+  reactions, delete, read receipts, and image/video/file upload. Sending uses
+  the SDK send queue, so messages show immediately as local echoes and retry
+  after going offline.
+- Both lists stream eyeball-im style diffs; `ListDiff` applies them and is
+  unit-tested without the FFI.
+- Media is fetched through the SDK (authenticated media, E2EE decryption,
+  disk cache) and decoded into a small in-memory bitmap cache; no image
+  library yet.
+- Send-later hooks in at `ConversationTimeline`: add a `schedule(text, at)`
+  next to `sendText`, and a `TimelineEntry` kind for scheduled bubbles.
+
+Not yet: replies/threads, edits, typing notifications, opening attachments
+full-screen, accepting invites, notifications/push.
 
 ## Key features
 

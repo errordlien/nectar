@@ -15,7 +15,6 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -39,7 +38,13 @@ import app.nectar.SessionController
 @Composable
 fun NectarApp(controller: SessionController) {
     val state by controller.state.collectAsStateWithLifecycle()
+    val session by controller.session.collectAsStateWithLifecycle()
     Surface(Modifier.fillMaxSize()) {
+        (state as? AppState.LoggedIn)?.let {
+            // Signed-in screens use Scaffold, which handles insets itself.
+            SignedInRoot(it, session, onLogout = controller::logout)
+            return@Surface
+        }
         Box(
             Modifier
                 .safeDrawingPadding()
@@ -49,7 +54,7 @@ fun NectarApp(controller: SessionController) {
             when (val s = state) {
                 AppState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 is AppState.LoggedOut -> LoginScreen(s, onLogin = controller::login)
-                is AppState.LoggedIn -> SignedInScreen(s, onLogout = controller::logout)
+                is AppState.LoggedIn -> Unit
             }
         }
     }
@@ -109,19 +114,6 @@ fun LoginScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             if (state.busy) CircularProgressIndicator(Modifier.padding(2.dp)) else Text("Sign in")
-        }
-    }
-}
-
-@Composable
-fun SignedInScreen(state: AppState.LoggedIn, onLogout: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Signed in", style = MaterialTheme.typography.headlineMedium)
-        Text(state.userId, style = MaterialTheme.typography.titleMedium)
-        Text(state.homeserver, style = MaterialTheme.typography.bodyMedium)
-        Text("Sync: ${state.syncState?.name?.lowercase() ?: "starting"}")
-        OutlinedButton(onClick = onLogout, enabled = !state.signingOut) {
-            Text(if (state.signingOut) "Signing out…" else "Sign out")
         }
     }
 }
