@@ -37,7 +37,9 @@ object ChatListGrouping {
         val items = ArrayList<ChatListItem>(rooms.size)
         val indexByPerson = HashMap<String, Int>()
         rooms.forEach { room ->
-            val person = if (room.isOneToOne) contacts.personForRoom(room.roomId) else null
+            // Contacts only hold one-to-one rooms, including heroless ones the
+            // directory resolved from the member list.
+            val person = if (!room.isInvite) contacts.personForRoom(room.roomId) else null
             if (person == null) {
                 items += ChatListItem(room.roomId, listOf(room), null)
                 return@forEach

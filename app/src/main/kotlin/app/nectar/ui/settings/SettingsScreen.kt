@@ -1,5 +1,6 @@
 package app.nectar.ui.settings
 
+import app.nectar.ui.components.readableWidth
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -195,6 +196,7 @@ fun SettingsScreen(
             Modifier
                 .padding(padding)
                 .fillMaxSize()
+                .readableWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
             // Profile card.

@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.contacts
 
+import app.nectar.core.matrix.rooms.RoomHero
 import app.nectar.core.matrix.rooms.RoomListRepository
 import app.nectar.core.matrix.rooms.RoomSummary
 import java.util.concurrent.ConcurrentHashMap
@@ -62,6 +63,13 @@ class ContactDirectory internal constructor(
      */
     private val dmRooms = MutableStateFlow<Map<String, RoomSummary>>(emptyMap())
 
+    /**
+     * The other person in rooms sync gave no heroes for, from the member
+     * list. A null value means "looked, not one-to-one".
+     */
+    private val memberPartners = MutableStateFlow<Map<String, RoomHero?>>(emptyMap())
+    private val ownUserId = ownUserId
+
     private val profiles = MutableStateFlow<Map<String, GhostProfile>>(emptyMap())
     private val bridges = MutableStateFlow<Map<String, RoomBridge>>(emptyMap())
 
@@ -84,10 +92,16 @@ class ContactDirectory internal constructor(
         }
         scope.launch {
             rooms.state.collect { list ->
-                val (dms, others) = list.rooms.partition { it.dmPartner != null }
+                // Heroless rooms stay in as candidates until the member lookup
+                // (in enrich) says who they're with, or that they're a group.
+                val (dms, others) = list.rooms.partition { it.dmPartner != null || it.needsMemberLookup }
                 // Rooms missing from a filtered list are kept; rooms present but
                 // no longer a one-to-one DM (someone joined) are dropped.
                 val gone = others.mapTo(HashSet()) { it.roomId }
+                if (gone.isNotEmpty()) {
+                    memberPartners.update { it - gone }
+                    settled.removeAll(gone)
+                }
                 dmRooms.update { (it - gone) + dms.associateBy(RoomSummary::roomId) }
                 dms.filter { it.roomId !in settled }.forEach { lookups.trySend(it) }
             }
@@ -113,9 +127,9 @@ class ContactDirectory internal constructor(
             }
         }
         scope.launch {
-            combine(dmRooms, profiles, bridges, decisions) { dms, profiles, bridges, decisions ->
+            combine(dmRooms, profiles, bridges, decisions, memberPartners) { dms, profiles, bridges, decisions, partners ->
                 if (decisions == null) return@combine ContactsState(loaded = false)
-                ContactGraph.build(identities(dms.values, profiles, bridges), decisions)
+                ContactGraph.build(identities(dms.values, profiles, bridges, partners), decisions)
             }
                 .debounce(REBUILD_DEBOUNCE_MS)
                 .collect { _state.value = it }
@@ -197,10 +211,11 @@ class ContactDirectory internal constructor(
         dms: Collection<RoomSummary>,
         profiles: Map<String, GhostProfile>,
         bridges: Map<String, RoomBridge>,
+        partners: Map<String, RoomHero?>,
     ): List<Identity> = dms
         .sortedByDescending { it.lastMessageTimestampMillis ?: 0L }
         .mapNotNull { room ->
-            val partner = room.dmPartner ?: return@mapNotNull null
+            val partner = room.dmPartner ?: partners[room.roomId] ?: return@mapNotNull null
             val profile = profiles[partner.userId]
             if (profile?.isBot == true) return@mapNotNull null
             val bridge = bridges[room.roomId]
@@ -220,8 +235,37 @@ class ContactDirectory internal constructor(
             )
         }
 
+    /**
+     * Who a heroless room is with, from its members: the one joined human
+     * besides us, bridge bots and service members aside. Null if it's a
+     * group; throws if the lookup failed (retried later).
+     */
+    private suspend fun partnerFromMembers(room: RoomSummary): RoomHero? {
+        memberPartners.value[room.roomId]?.let { return it }
+        if (room.roomId in memberPartners.value) return null
+        val people = rooms.otherJoinedMembers(room.roomId, ownUserId)
+            .filter { !it.isService && !looksLikeBridgeBot(it.hero.userId) }
+        val partner = people.singleOrNull()?.hero
+        memberPartners.update { it + (room.roomId to partner) }
+        return partner
+    }
+
     private suspend fun enrich(room: RoomSummary) {
-        val partner = room.dmPartner ?: return
+        val partner = room.dmPartner ?: if (room.needsMemberLookup) {
+            try {
+                partnerFromMembers(room)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return // not settled: retried with the other failed lookups
+            }
+        } else {
+            null
+        }
+        if (partner == null) {
+            settled += room.roomId
+            return
+        }
         // Ghosts always live on our own homeserver; don't query the world.
         if (splitUserId(partner.userId)?.second != ownServer) {
             settled += room.roomId

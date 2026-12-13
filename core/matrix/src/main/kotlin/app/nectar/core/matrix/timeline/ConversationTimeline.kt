@@ -13,12 +13,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.matrix.rustcomponents.sdk.AssetType
+import org.matrix.rustcomponents.sdk.AudioInfo
 import org.matrix.rustcomponents.sdk.EditedContent
 import org.matrix.rustcomponents.sdk.EventOrTransactionId
 import org.matrix.rustcomponents.sdk.TypingNotificationsListener
 import org.matrix.rustcomponents.sdk.FileInfo
 import org.matrix.rustcomponents.sdk.ImageInfo
 import org.matrix.rustcomponents.sdk.PaginationStatusListener
+import org.matrix.rustcomponents.sdk.PollKind
 import org.matrix.rustcomponents.sdk.ReceiptType
 import org.matrix.rustcomponents.sdk.Room
 import org.matrix.rustcomponents.sdk.RoomInfo
@@ -164,6 +167,83 @@ class ConversationTimeline internal constructor(
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         timeline.sendReply(messageEventContentFromMarkdown(trimmed), eventId)
+    }
+
+    /**
+     * Shares a location. [isSenderLocation] marks it as "where I am" rather
+     * than a dropped pin. The text fallback carries an OpenStreetMap link, so
+     * bridges and clients without map support still get something useful.
+     */
+    suspend fun sendLocation(
+        point: GeoPoint,
+        description: String? = null,
+        isSenderLocation: Boolean = true,
+        inReplyTo: String? = null,
+    ) {
+        val label = description?.trim()?.takeIf { it.isNotEmpty() }
+        timeline.sendLocation(
+            body = point.fallbackText(label),
+            geoUri = point.toGeoUri(),
+            description = label,
+            zoomLevel = 15.toUByte(),
+            assetType = if (isSenderLocation) AssetType.SENDER else AssetType.PIN,
+            repliedToEventId = inReplyTo,
+        )
+    }
+
+    /**
+     * Starts an MSC3381 poll. [maxSelections] 1 is single choice; anonymous
+     * polls hide results until they end.
+     */
+    suspend fun createPoll(question: String, answers: List<String>, maxSelections: Int, anonymous: Boolean) {
+        val q = question.trim()
+        val options = answers.map { it.trim() }.filter { it.isNotEmpty() }
+        require(q.isNotEmpty() && options.size >= 2) { "A poll needs a question and at least two answers" }
+        timeline.createPoll(
+            question = q,
+            answers = options,
+            maxSelections = maxSelections.coerceIn(1, options.size).toUByte(),
+            pollKind = if (anonymous) PollKind.UNDISCLOSED else PollKind.DISCLOSED,
+        )
+    }
+
+    /** Votes in a poll; [answerIds] replaces your previous vote (empty withdraws it). */
+    suspend fun vote(pollEventId: String, answerIds: List<String>) {
+        timeline.sendPollResponse(pollEventId, answerIds)
+    }
+
+    /** Closes a poll you started. Everyone sees the final results. */
+    suspend fun endPoll(pollEventId: String, question: String) {
+        timeline.endPoll(pollEventId, "The poll \"$question\" has ended.")
+    }
+
+    /**
+     * Uploads a recorded voice message. [waveform] is loudness 0..1; it's
+     * resampled to the ~100 points other clients expect.
+     */
+    suspend fun sendVoice(
+        file: File,
+        mimetype: String,
+        durationMillis: Long,
+        waveform: List<Float>,
+        inReplyTo: String? = null,
+    ) = withContext(Dispatchers.IO) {
+        val params = UploadParameters(
+            source = UploadSource.File(file.path),
+            caption = null,
+            formattedCaption = null,
+            mentions = null,
+            inReplyTo = inReplyTo,
+        )
+        timeline.sendVoiceMessage(
+            params = params,
+            audioInfo = AudioInfo(
+                duration = java.time.Duration.ofMillis(durationMillis),
+                size = file.length().toULong(),
+                mimetype = mimetype,
+            ),
+            waveform = Waveform.resample(waveform, Waveform.SEND_POINTS),
+        ).join()
     }
 
     /** Replaces the text of your own message [target]. */

@@ -1,5 +1,10 @@
 package app.nectar.ui.conversation
 
+import app.nectar.ui.components.readableWidth
+import app.nectar.ui.components.ScrollingSheet
+import app.nectar.ui.components.isWideWindow
+import androidx.compose.foundation.layout.consumeWindowInsets
+import app.nectar.ui.components.ConversationWidth
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -27,6 +32,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
@@ -53,8 +59,12 @@ import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.outlined.AddReaction
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Poll
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -131,6 +141,16 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.scheduling.ScheduledMessage
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.compose.runtime.DisposableEffect
+import androidx.core.content.ContextCompat
+import app.nectar.calls.ChatCallOption
+import app.nectar.voice.VoiceRecorder
+import app.nectar.voice.VoiceRecording
+import app.nectar.ui.location.LocationPickerDialog
+import app.nectar.ui.location.OsmMap
+import app.nectar.ui.location.openLocation
 import app.nectar.core.matrix.timeline.AttachmentKind
 import app.nectar.core.matrix.timeline.EventRef
 import app.nectar.core.matrix.timeline.MemberInfo
@@ -173,6 +193,8 @@ fun ConversationScreen(
     onOpenScheduled: () -> Unit,
     onOpenDetails: () -> Unit,
     onOpenUser: (String) -> Unit,
+    /** Ways to call this chat's person; computed on tap so contact links are current. */
+    callOptions: () -> List<ChatCallOption> = { emptyList() },
 ) {
     val entries by viewModel.entries.collectAsStateWithLifecycle()
     val info by viewModel.info.collectAsStateWithLifecycle()
@@ -195,6 +217,9 @@ fun ConversationScreen(
     var pickingEmojiFor by remember { mutableStateOf<TimelineEntry.Message?>(null) }
     var viewingImage by remember { mutableStateOf<MessageBody.Attachment?>(null) }
     var confirmDelete by remember { mutableStateOf<TimelineEntry.Message?>(null) }
+    var callPicker by remember { mutableStateOf<List<ChatCallOption>?>(null) }
+    var pickingLocation by remember { mutableStateOf(false) }
+    var creatingPoll by remember { mutableStateOf(false) }
 
     LaunchedEffect(error) {
         error?.let {
@@ -260,6 +285,33 @@ fun ConversationScreen(
             onViewSender = { onOpenUser(entry.senderId) },
         )
     }
+    if (pickingLocation) {
+        LocationPickerDialog(
+            onSend = { point, mine, label ->
+                pickingLocation = false
+                viewModel.sendLocation(point, mine, label, (replyingTo?.id as? EventRef.Remote)?.eventId)
+                replyingTo = null
+            },
+            onDismiss = { pickingLocation = false },
+        )
+    }
+    if (creatingPoll) {
+        CreatePollDialog(
+            onCreate = { question, answers, multiple, anonymous ->
+                viewModel.createPoll(question, answers, multiple, anonymous) { creatingPoll = false }
+            },
+            onDismiss = { creatingPoll = false },
+        )
+    }
+    callPicker?.let { options ->
+        CallPickerSheet(
+            context = context,
+            name = info?.name ?: "",
+            options = options,
+            onError = ::toast,
+            onDismiss = { callPicker = null },
+        )
+    }
     pickingEmojiFor?.let { entry ->
         EmojiPickerSheet(onPick = { viewModel.toggleReaction(entry.id, it) }, onDismiss = { pickingEmojiFor = null })
     }
@@ -310,6 +362,10 @@ fun ConversationScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = {
+                        val options = callOptions()
+                        if (!placeCallDirectly(context, options)) callPicker = options
+                    }) { Icon(Icons.Outlined.Call, "Call") }
                     IconButton(onClick = onOpenScheduled) { Icon(Icons.Outlined.Schedule, "Scheduled messages") }
                     IconButton(onClick = onOpenDetails) { Icon(Icons.Outlined.Info, "Chat info") }
                 },
@@ -318,7 +374,7 @@ fun ConversationScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         modifier = Modifier.imePadding(),
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
+        Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize().readableWidth(ConversationWidth)) {
             Box(Modifier.weight(1f)) {
                 Timeline(
                     entries = entries,
@@ -378,6 +434,12 @@ fun ConversationScreen(
                     replyingTo = null
                 },
                 onTyping = viewModel::setTyping,
+                onPickLocation = { pickingLocation = true },
+                onCreatePoll = { creatingPoll = true },
+                onSendVoice = { recording ->
+                    viewModel.sendVoice(recording, (replyingTo?.id as? EventRef.Remote)?.eventId)
+                    replyingTo = null
+                },
             )
         }
     }
@@ -558,6 +620,8 @@ private fun MessageRow(
     onJumpToReply: (String) -> Unit,
 ) {
     val own = entry.isOwn
+    val context = LocalContext.current
+    var confirmEndPoll by remember { mutableStateOf(false) }
     val showAvatarColumn = !isDirect && !own
     val bubbleColor = if (own) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
     val textColor = if (own) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
@@ -627,6 +691,7 @@ private fun MessageRow(
                 Spacer(Modifier.width(48.dp))
             }
             Column(horizontalAlignment = if (own) Alignment.End else Alignment.Start, modifier = Modifier.weight(1f, fill = false)) {
+                val wide = isWideWindow()
                 val bigEmoji = (entry.body as? MessageBody.Text)?.let { isEmojiOnly(it.body) } == true && entry.inReplyTo == null
                 if (bigEmoji) {
                     Column(
@@ -643,10 +708,16 @@ private fun MessageRow(
                         contentColor = textColor,
                         shape = shape,
                         modifier = Modifier
-                            .widthIn(max = 320.dp)
+                            .widthIn(max = if (wide) 480.dp else 320.dp)
                             .clip(shape)
                             .combinedClickable(
-                                onClick = { (entry.body as? MessageBody.Attachment)?.let(onOpenAttachment) },
+                                onClick = {
+                                    when (val b = entry.body) {
+                                        is MessageBody.Attachment -> onOpenAttachment(b)
+                                        is MessageBody.Location -> b.point?.let { openLocation(context, it, b.description) }
+                                        else -> Unit
+                                    }
+                                },
                                 onLongClick = onLongPress,
                                 onLongClickLabel = "Message options",
                             ),
@@ -657,7 +728,42 @@ private fun MessageRow(
                                 ReplyQuote(reply, own, onLoad = { viewModel.loadReplyDetails(reply.eventId) }, onClick = { onJumpToReply(reply.eventId) })
                                 Spacer(Modifier.height(6.dp))
                             }
-                            MessageContent(entry.body, textColor)
+                            val poll = entry.body as? MessageBody.Poll
+                            val voice = entry.body as? MessageBody.Voice
+                            if (voice != null) {
+                                val playback by viewModel.voicePlayback.collectAsStateWithLifecycle()
+                                VoiceContent(
+                                    body = voice,
+                                    playback = playback?.takeIf { it.key == entry.key },
+                                    textColor = textColor,
+                                    onToggle = { viewModel.toggleVoice(entry.key, voice) },
+                                    onSeek = { viewModel.seekVoice(entry.key, voice, it) },
+                                )
+                            } else if (poll != null) {
+                                PollContent(
+                                    poll = poll,
+                                    textColor = textColor,
+                                    canVote = entry.id is EventRef.Remote,
+                                    onVote = { viewModel.vote(entry.id, it) },
+                                    onEnd = if (own) ({ confirmEndPoll = true }) else null,
+                                )
+                                if (confirmEndPoll) {
+                                    AlertDialog(
+                                        onDismissRequest = { confirmEndPoll = false },
+                                        title = { Text("End poll?") },
+                                        text = { Text("Voting closes and everyone sees the final results.") },
+                                        confirmButton = {
+                                            TextButton(onClick = {
+                                                confirmEndPoll = false
+                                                viewModel.endPoll(entry.id, poll.question)
+                                            }) { Text("End poll") }
+                                        },
+                                        dismissButton = { TextButton(onClick = { confirmEndPoll = false }) { Text("Cancel") } },
+                                    )
+                                }
+                            } else {
+                                MessageContent(entry.body, textColor)
+                            }
                             (entry.body as? MessageBody.Text)?.let { text ->
                                 LinkPreviewCard(text.body, viewModel)
                             }
@@ -839,6 +945,9 @@ private fun MessageContent(body: MessageBody, textColor: Color) {
             fontStyle = if (body.style == TextStyle.Emote) FontStyle.Italic else FontStyle.Normal,
         )
         is MessageBody.Attachment -> Attachment(body)
+        is MessageBody.Location -> LocationContent(body, textColor)
+        is MessageBody.Voice -> VoiceContent(body, null, textColor, onToggle = {}, onSeek = {})
+        is MessageBody.Poll -> PollContent(body, textColor, canVote = false, onVote = {}, onEnd = null)
         MessageBody.Redacted -> Text("Message deleted", fontStyle = FontStyle.Italic, color = textColor.copy(alpha = 0.7f))
         is MessageBody.UnableToDecrypt -> UnableToDecryptContent(body.reason)
         is MessageBody.Unsupported -> Text(body.description, fontStyle = FontStyle.Italic, color = textColor.copy(alpha = 0.7f))
@@ -950,7 +1059,7 @@ private fun MessageActionsSheet(
     fun act(block: () -> Unit) = { onDismiss(); block() }
     val sent = entry.sendState == SendState.Sent && entry.id is EventRef.Remote
     val live = entry.body != MessageBody.Redacted
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ScrollingSheet(onDismiss) {
         if (sent && live) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 QUICK_REACTIONS.forEach { emoji ->
@@ -1006,7 +1115,7 @@ private val EMOJI = (
 @Composable
 private fun EmojiPickerSheet(onPick: (String) -> Unit, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        LazyVerticalGrid(GridCells.Adaptive(48.dp), Modifier.fillMaxWidth().height(360.dp).padding(horizontal = 8.dp)) {
+        LazyVerticalGrid(GridCells.Adaptive(48.dp), Modifier.fillMaxWidth().heightIn(max = 360.dp).padding(horizontal = 8.dp)) {
             items(EMOJI) { emoji ->
                 Box(
                     Modifier.size(48.dp).clip(CircleShape).clickable {
@@ -1053,7 +1162,42 @@ private fun Composer(
     onSchedule: (text: String, atMillis: Long, onDone: () -> Unit) -> Unit,
     onAttach: (Uri) -> Unit,
     onTyping: (Boolean) -> Unit,
+    onPickLocation: () -> Unit,
+    onCreatePoll: () -> Unit,
+    onSendVoice: (VoiceRecording) -> Unit,
 ) {
+    val context = LocalContext.current
+    val composerScope = rememberCoroutineScope()
+    val recorder = remember { VoiceRecorder(context.applicationContext, composerScope) }
+    var isRecording by remember { mutableStateOf(false) }
+    var micError by remember { mutableStateOf<String?>(null) }
+    fun startRecording() {
+        try {
+            recorder.start()
+            isRecording = true
+        } catch (e: Exception) {
+            micError = "Couldn't start recording: ${e.message ?: e}"
+        }
+    }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startRecording() else micError = "Nectar needs microphone access to record voice messages."
+    }
+    fun requestRecording() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startRecording()
+        } else {
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    // Leaving the chat mid-recording throws it away.
+    DisposableEffect(Unit) { onDispose { recorder.cancel() } }
+    micError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { micError = null },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { micError = null }) { Text("OK") } },
+        )
+    }
     var text by rememberSaveable { mutableStateOf("") }
     var attachMenu by remember { mutableStateOf(false) }
     var scheduling by rememberSaveable { mutableStateOf(false) }
@@ -1110,6 +1254,9 @@ private fun Composer(
                         when (val b = context.body) {
                             is MessageBody.Text -> b.body
                             is MessageBody.Attachment -> b.filename
+                            is MessageBody.Location -> "📍 ${b.description ?: "Location"}"
+                            is MessageBody.Poll -> "📊 ${b.question}"
+                            is MessageBody.Voice -> "🎤 Voice message"
                             else -> "Message"
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -1123,7 +1270,20 @@ private fun Composer(
                 }) { Icon(Icons.Filled.Close, "Cancel") }
             }
         }
-        Row(
+        if (isRecording) {
+            RecordingBar(
+                recorder = recorder,
+                onCancel = {
+                    recorder.cancel()
+                    isRecording = false
+                },
+                onSend = {
+                    val recording = recorder.stop()
+                    isRecording = false
+                    if (recording != null) onSendVoice(recording) else micError = "Too short. Tap the mic, speak, then tap send."
+                },
+            )
+        } else Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
@@ -1144,6 +1304,22 @@ private fun Composer(
                         onClick = {
                             attachMenu = false
                             pickFile.launch(arrayOf("*/*"))
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Poll") },
+                        leadingIcon = { Icon(Icons.Outlined.Poll, null) },
+                        onClick = {
+                            attachMenu = false
+                            onCreatePoll()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Location") },
+                        leadingIcon = { Icon(Icons.Outlined.LocationOn, null) },
+                        onClick = {
+                            attachMenu = false
+                            onPickLocation()
                         },
                     )
                 }
@@ -1173,26 +1349,37 @@ private fun Composer(
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(6.dp))
+            // Empty box: the button records a voice message instead (as in Signal/WhatsApp).
+            val micMode = editing == null && text.isBlank()
             val canSend = enabled && text.isNotBlank()
+            val active = if (micMode) enabled else canSend
             Surface(
                 shape = CircleShape,
-                color = if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
                 modifier = Modifier
                     .padding(bottom = 4.dp)
                     .size(48.dp)
                     .clip(CircleShape)
                     .combinedClickable(
-                        enabled = canSend,
-                        onClick = ::send,
-                        onLongClick = { if (editing == null) scheduling = true },
-                        onLongClickLabel = "Send later",
+                        enabled = active,
+                        onClick = { if (micMode) requestRecording() else send() },
+                        onLongClick = { if (!micMode && editing == null) scheduling = true },
+                        onLongClickLabel = if (micMode) null else "Send later",
                     ),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        if (editing != null) Icons.Filled.Done else Icons.AutoMirrored.Filled.Send,
-                        if (editing != null) "Save edit" else "Send (hold to send later)",
-                        tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.outline,
+                        when {
+                            editing != null -> Icons.Filled.Done
+                            micMode -> Icons.Filled.Mic
+                            else -> Icons.AutoMirrored.Filled.Send
+                        },
+                        when {
+                            editing != null -> "Save edit"
+                            micMode -> "Record voice message"
+                            else -> "Send (hold to send later)"
+                        },
+                        tint = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.outline,
                     )
                 }
             }
@@ -1211,5 +1398,29 @@ private fun Composer(
                 onSchedule(scheduled, at) { if (text == scheduled) text = "" }
             },
         )
+    }
+}
+
+/** A location bubble: map preview with the pin, then its label. Tap opens a map app. */
+@Composable
+private fun LocationContent(body: MessageBody.Location, textColor: Color) {
+    Column {
+        val point = body.point
+        if (point != null) {
+            OsmMap(
+                center = point,
+                zoom = 15,
+                modifier = Modifier.size(width = 240.dp, height = 150.dp).clip(RoundedCornerShape(12.dp)),
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+        Text(
+            body.description ?: if (body.isSenderLocation) "Shared location" else "Pinned location",
+            style = MaterialTheme.typography.bodyLarge,
+            color = textColor,
+        )
+        if (point == null) {
+            Text(body.body, style = MaterialTheme.typography.bodySmall, color = textColor.copy(alpha = 0.7f))
+        }
     }
 }

@@ -1,5 +1,6 @@
 package app.nectar.ui.room
 
+import app.nectar.ui.components.readableWidth
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.AddToHomeScreen
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Lock
@@ -58,6 +60,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import app.nectar.shortcuts.ChatShortcuts
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -112,6 +116,7 @@ fun RoomDetailsScreen(
     val controller = rememberRoomController(session, roomId)
     val runner = rememberActionRunner()
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val people by session.contacts.state.collectAsStateWithLifecycle()
     val scheduled by session.scheduler.messages.collectAsStateWithLifecycle()
     val ignored by session.account.ignoredUsers.collectAsStateWithLifecycle()
@@ -277,7 +282,7 @@ fun RoomDetailsScreen(
             }
             return@Scaffold
         }
-        LazyColumn(Modifier.padding(padding).fillMaxSize()) {
+        LazyColumn(Modifier.padding(padding).fillMaxSize().readableWidth()) {
             item {
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
@@ -320,6 +325,19 @@ fun RoomDetailsScreen(
                         },
                     )
                     if (!d.isDirect) ActionTile(Icons.Outlined.PersonAdd, "Invite", onClick = { inviting = true })
+                    if (!d.isInvite) ActionTile(Icons.Outlined.AddToHomeScreen, "Home screen", onClick = {
+                        val target = ChatShortcuts.Target(
+                            roomId = roomId,
+                            name = person?.name ?: d.name,
+                            avatarUrl = person?.avatarUrl ?: d.avatarUrl,
+                            network = network,
+                        )
+                        runner.run("Couldn't add to home screen") {
+                            if (!ChatShortcuts.pin(context, session.media, target)) {
+                                runner.toast("Your launcher doesn't support adding chats to the home screen")
+                            }
+                        }
+                    })
                     ActionTile(Icons.Outlined.Share, "Copy link", onClick = {
                         runner.run("Couldn't get a link") {
                             val link = controller.permalink() ?: error("no link")
@@ -427,7 +445,7 @@ fun RoomDetailsScreen(
 private fun DetailsTopBar(title: String, onBack: () -> Unit) {
     TopAppBar(
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-        title = { Text(title) },
+        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
     )
 }
 

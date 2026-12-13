@@ -13,6 +13,11 @@ import kotlin.coroutines.cancellation.CancellationException
 import app.nectar.core.matrix.timeline.ConversationInfo
 import app.nectar.core.matrix.timeline.ConversationTimeline
 import app.nectar.core.matrix.timeline.EventRef
+import app.nectar.core.matrix.timeline.MessageBody
+import app.nectar.voice.VoicePlayback
+import app.nectar.voice.VoicePlayer
+import app.nectar.voice.VoiceRecording
+import app.nectar.core.matrix.timeline.GeoPoint
 import app.nectar.core.matrix.timeline.MemberInfo
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.prefs.AppPrefs
@@ -107,6 +112,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     }
 
     fun closeConversation() {
+        voicePlayer.stop()
         opening?.cancel()
         opening = null
         conversation.value?.close()
@@ -191,6 +197,85 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
             }
         }
         return true
+    }
+
+    /** Shares a location (your own position, or a dropped pin). */
+    fun sendLocation(point: GeoPoint, isSenderLocation: Boolean, description: String?, replyTo: String? = null) {
+        val c = conversation.value ?: return
+        viewModelScope.launch {
+            runCatching { c.sendLocation(point, description, isSenderLocation, replyTo) }
+                .onFailure { report("Couldn't send location", it) }
+        }
+    }
+
+    /** Starts a poll; [onDone] runs only if it was queued, so the dialog keeps its input otherwise. */
+    fun createPoll(question: String, answers: List<String>, multipleChoice: Boolean, anonymous: Boolean, onDone: () -> Unit) {
+        val c = conversation.value ?: return
+        viewModelScope.launch {
+            runCatching { c.createPoll(question, answers, if (multipleChoice) answers.size else 1, anonymous) }
+                .onSuccess { onDone() }
+                .onFailure { report("Couldn't start poll", it) }
+        }
+    }
+
+    fun vote(poll: EventRef, answerIds: List<String>) {
+        val id = (poll as? EventRef.Remote)?.eventId ?: return
+        val c = conversation.value ?: return
+        viewModelScope.launch {
+            runCatching { c.vote(id, answerIds) }.onFailure { report("Couldn't vote", it) }
+        }
+    }
+
+    fun endPoll(poll: EventRef, question: String) {
+        val id = (poll as? EventRef.Remote)?.eventId ?: return
+        val c = conversation.value ?: return
+        viewModelScope.launch {
+            runCatching { c.endPoll(id, question) }.onFailure { report("Couldn't end poll", it) }
+        }
+    }
+
+    private val voicePlayer = VoicePlayer(viewModelScope)
+    private val voiceFiles = java.util.concurrent.ConcurrentHashMap<String, File>()
+
+    /** The voice message playing (or paused) in this chat, if any. */
+    val voicePlayback: StateFlow<VoicePlayback?> = voicePlayer.state
+
+    /** Play/pause the voice message at timeline [key]. */
+    fun toggleVoice(key: String, body: MessageBody.Voice) {
+        val now = voicePlayer.state.value
+        if (voicePlayer.has(key)) {
+            if (now?.isPlaying == true) voicePlayer.pause() else voicePlayer.resume()
+            return
+        }
+        playVoice(key, body, 0f)
+    }
+
+    /** Jump to [fraction] of the way through; starts it if it isn't loaded. */
+    fun seekVoice(key: String, body: MessageBody.Voice, fraction: Float) {
+        if (voicePlayer.has(key)) voicePlayer.seek(fraction) else playVoice(key, body, fraction)
+    }
+
+    private fun playVoice(key: String, body: MessageBody.Voice, fraction: Float) {
+        voicePlayer.markLoading(key)
+        viewModelScope.launch {
+            runCatching {
+                val file = voiceFiles[body.media.value]?.takeIf { it.exists() }
+                    ?: downloadToCache(body.media, body.filename.ifBlank { "voice.ogg" }).also { voiceFiles[body.media.value] = it }
+                if (voicePlayer.state.value?.key == key) voicePlayer.play(key, file, fraction)
+            }.onFailure {
+                voicePlayer.stop()
+                if (it !is CancellationException) report("Couldn't play voice message", it)
+            }
+        }
+    }
+
+    /** Sends a finished recording. */
+    fun sendVoice(recording: VoiceRecording, replyTo: String? = null) {
+        val c = conversation.value ?: return
+        viewModelScope.launch {
+            runCatching { c.sendVoice(recording.file, recording.mimetype, recording.durationMillis, recording.waveform, replyTo) }
+                .onFailure { report("Couldn't send voice message", it) }
+        }
     }
 
     fun retrySend(target: EventRef) {

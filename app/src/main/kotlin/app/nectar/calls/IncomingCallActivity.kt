@@ -1,5 +1,11 @@
 package app.nectar.calls
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import app.nectar.ui.components.isShortWindow
+import app.nectar.ui.components.readableWidth
 import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -186,39 +192,46 @@ private fun CallScreen(
     onDismiss: () -> Unit,
 ) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Column(
-            Modifier
-                .safeDrawingPadding()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.height(48.dp))
-            Text(headline(call), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(12.dp))
-            Text(call.callerName, style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
-            if (!call.isDirect) {
-                Text("in ${call.roomName}", style = MaterialTheme.typography.bodyLarge)
-            }
-            if (call.network != CallNetwork.Matrix && call.phase == CallPhase.Ringing) {
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    "Bridges can't carry ${call.network.displayName} calls, so pick up in the app instead.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                targets.forEachIndexed { index, target ->
-                    val label = if (call.phase != CallPhase.Ringing) target.label.replace("Answer in", "Call back in") else target.label
-                    if (index == 0) {
-                        Button(onClick = { onPick(target) }, modifier = Modifier.fillMaxWidth()) { Text(label) }
-                    } else {
-                        OutlinedButton(onClick = { onPick(target) }, modifier = Modifier.fillMaxWidth()) { Text(label) }
-                    }
+        // Scrolls when it doesn't fit (landscape, large font size); otherwise the
+        // buttons sit at the bottom, within thumb reach.
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+            val minHeight = maxHeight
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .heightIn(min = minHeight)
+                    .readableWidth(480.dp)
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Spacer(Modifier.height(if (isShortWindow()) 8.dp else 48.dp))
+                Text(headline(call), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(12.dp))
+                Text(call.callerName, style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
+                if (!call.isDirect) {
+                    Text("in ${call.roomName}", style = MaterialTheme.typography.bodyLarge)
                 }
-                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (call.phase == CallPhase.Ringing) "Dismiss" else "Close")
+                if (call.network != CallNetwork.Matrix && call.phase == CallPhase.Ringing) {
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        "Bridges can't carry ${call.network.displayName} calls, so pick up in the app instead.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    targets.forEachIndexed { index, target ->
+                        val label = if (call.phase != CallPhase.Ringing) target.label.replace("Answer in", "Call back in") else target.label
+                        if (index == 0) {
+                            Button(onClick = { onPick(target) }, modifier = Modifier.fillMaxWidth()) { Text(label) }
+                        } else {
+                            OutlinedButton(onClick = { onPick(target) }, modifier = Modifier.fillMaxWidth()) { Text(label) }
+                        }
+                    }
+                    TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (call.phase == CallPhase.Ringing) "Dismiss" else "Close")
+                    }
                 }
             }
         }

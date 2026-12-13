@@ -2,6 +2,8 @@ package app.nectar.core.matrix.timeline
 
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.util.ListDiff
+import org.matrix.rustcomponents.sdk.AssetType
+import org.matrix.rustcomponents.sdk.AudioMessageContent
 import org.matrix.rustcomponents.sdk.EmbeddedEventDetails
 import org.matrix.rustcomponents.sdk.EventOrTransactionId
 import org.matrix.rustcomponents.sdk.FormattedBody
@@ -13,6 +15,7 @@ import org.matrix.rustcomponents.sdk.MembershipChange
 import org.matrix.rustcomponents.sdk.MessageContent
 import org.matrix.rustcomponents.sdk.MessageType
 import org.matrix.rustcomponents.sdk.MsgLikeKind
+import org.matrix.rustcomponents.sdk.PollKind
 import org.matrix.rustcomponents.sdk.ProfileDetails
 import org.matrix.rustcomponents.sdk.TimelineDiff
 import org.matrix.rustcomponents.sdk.TimelineItem
@@ -69,7 +72,7 @@ internal object TimelineMapper {
                 width = kind.info.width?.toInt(),
                 height = kind.info.height?.toInt(),
             ) to false
-            is MsgLikeKind.Poll -> MessageBody.Unsupported("Poll: ${kind.question}") to kind.hasBeenEdited
+            is MsgLikeKind.Poll -> pollBody(kind, ownUserId) to kind.hasBeenEdited
             is MsgLikeKind.Redacted -> MessageBody.Redacted to false
             is MsgLikeKind.UnableToDecrypt -> MessageBody.UnableToDecrypt(utdReason(kind.msg)) to false
             else -> MessageBody.Unsupported("Unsupported message") to false
@@ -106,6 +109,30 @@ internal object TimelineMapper {
                 .sortedByDescending { it.value.timestamp?.toLong() ?: 0L }
                 .map { it.key },
             inThread = msgLike.threadRoot != null,
+        )
+    }
+
+    private fun voiceBody(audio: AudioMessageContent) = MessageBody.Voice(
+        media = MediaRef.fromSourceJson(audio.source.toJson()),
+        filename = audio.filename,
+        mimetype = audio.info?.mimetype,
+        sizeBytes = audio.info?.size?.toLong(),
+        durationMillis = (audio.audio?.duration ?: audio.info?.duration)?.toMillis(),
+        waveform = Waveform.normalise(audio.audio?.waveform?.map { it.toInt() }.orEmpty()),
+    )
+
+    private fun pollBody(poll: MsgLikeKind.Poll, ownUserId: String): MessageBody.Poll {
+        val voters = poll.votes.values.flatten().toSet()
+        return MessageBody.Poll(
+            question = poll.question,
+            isAnonymous = poll.kind == PollKind.UNDISCLOSED,
+            maxSelections = poll.maxSelections.toInt().coerceAtLeast(1),
+            options = poll.answers.map { answer ->
+                val who = poll.votes[answer.id].orEmpty()
+                PollOption(answer.id, answer.text, who.size, ownUserId in who)
+            },
+            voterCount = voters.size,
+            isEnded = poll.endTime != null,
         )
     }
 
@@ -158,7 +185,7 @@ internal object TimelineMapper {
                 height = it.info?.height?.toInt(),
             )
         }
-        is MessageType.Audio -> type.content.let {
+        is MessageType.Audio -> if (type.content.voice != null) voiceBody(type.content) else type.content.let {
             MessageBody.Attachment(
                 kind = AttachmentKind.Audio,
                 filename = it.filename,
@@ -184,7 +211,16 @@ internal object TimelineMapper {
                 height = null,
             )
         }
-        // Location, galleries and custom msgtypes: show the fallback body.
+        is MessageType.Location -> type.content.let {
+            MessageBody.Location(
+                body = it.body,
+                geoUri = it.geoUri,
+                point = GeoPoint.parse(it.geoUri),
+                description = it.description?.takeIf { d -> d.isNotBlank() },
+                isSenderLocation = it.asset == AssetType.SENDER,
+            )
+        }
+        // Galleries and custom msgtypes: show the fallback body.
         else -> MessageBody.Text(content.body)
     }
 
@@ -194,12 +230,13 @@ internal object TimelineMapper {
             is MsgLikeKind.Message -> when (val type = kind.content.msgType) {
                 is MessageType.Image -> "📷 ${type.content.caption ?: "Photo"}"
                 is MessageType.Video -> "🎬 ${type.content.caption ?: "Video"}"
-                is MessageType.Audio -> "🎵 ${type.content.caption ?: "Audio"}"
+                is MessageType.Audio -> if (type.content.voice != null) "🎤 Voice message" else "🎵 ${type.content.caption ?: "Audio"}"
                 is MessageType.File -> "📎 ${type.content.filename}"
+                is MessageType.Location -> "📍 ${type.content.description?.takeIf { it.isNotBlank() } ?: "Location"}"
                 else -> kind.content.body
             }
             is MsgLikeKind.Sticker -> "Sticker"
-            is MsgLikeKind.Poll -> "Poll: ${kind.question}"
+            is MsgLikeKind.Poll -> "📊 ${kind.question}"
             is MsgLikeKind.Redacted -> "Message deleted"
             is MsgLikeKind.UnableToDecrypt -> "Waiting for this message"
             else -> null

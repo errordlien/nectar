@@ -1,5 +1,6 @@
 package app.nectar.ui.scheduled
 
+import app.nectar.ui.components.readableWidth
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -105,7 +106,7 @@ fun ScheduledScreen(scheduler: MessageScheduler, roomId: String?, onBack: (() ->
             return@Scaffold
         }
         LazyColumn(
-            Modifier.padding(padding).fillMaxSize(),
+            Modifier.padding(padding).fillMaxSize().readableWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (messages.any { it.delivery is ScheduledMessage.Delivery.Device }) {

@@ -1,5 +1,6 @@
 package app.nectar.ui.rooms
 
+import app.nectar.ui.components.readableWidth
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.AddToHomeScreen
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Link
@@ -45,7 +47,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -72,10 +73,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.contacts.ChatListGrouping
 import app.nectar.core.matrix.contacts.ChatListItem
+import app.nectar.shortcuts.ChatShortcuts
 import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.rooms.NotificationLevel
 import app.nectar.core.matrix.rooms.RoomFilter
 import app.nectar.core.matrix.rooms.RoomSummary
+import app.nectar.ui.components.ScrollingSheet
 import app.nectar.ui.components.ActionRunner
 import app.nectar.ui.components.BadgedAvatar
 import app.nectar.ui.components.SettingsRow
@@ -224,7 +227,7 @@ fun RoomListScreen(
         },
         snackbarHost = { SnackbarHost(runner.snackbar) },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
+        Column(Modifier.padding(padding).fillMaxSize().readableWidth()) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -502,7 +505,7 @@ private fun ChatActionsSheet(
             item.rooms.forEach { r -> session.roomController(r.roomId).use { block(it) } }
         }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ScrollingSheet(onDismiss) {
         Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             BadgedAvatar(item.name, item.avatarUrl, itemNetworks(item, session.userId), size = 40.dp)
             Spacer(Modifier.width(16.dp))
@@ -549,6 +552,23 @@ private fun ChatActionsSheet(
                     onManageContact()
                 },
             )
+        }
+        if (!room.isInvite) {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            SettingsRow(Icons.Outlined.AddToHomeScreen, "Add to home screen", onClick = {
+                onDismiss()
+                val target = ChatShortcuts.Target(
+                    roomId = room.roomId,
+                    name = item.name,
+                    avatarUrl = item.avatarUrl,
+                    network = item.network(room.roomId) ?: Network.forRoom(room, session.userId),
+                )
+                runner.run("Couldn't add to home screen") {
+                    if (!ChatShortcuts.pin(context, session.media, target)) {
+                        runner.toast("Your launcher doesn't support adding chats to the home screen")
+                    }
+                }
+            })
         }
         SettingsRow(Icons.Outlined.Info, if (room.isDirect) "Chat info" else "Room info", onClick = {
             onDismiss()

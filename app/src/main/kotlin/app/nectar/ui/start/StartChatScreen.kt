@@ -1,5 +1,7 @@
 package app.nectar.ui.start
 
+import app.nectar.ui.components.readableWidth
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -95,7 +97,7 @@ fun StartChatScreen(session: MatrixSession, onBack: () -> Unit, onOpenRoom: (Str
         snackbarHost = { SnackbarHost(runner.snackbar) },
         modifier = Modifier.imePadding(),
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
+        Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize().readableWidth()) {
             if (busy) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {
                     CircularProgressIndicator(Modifier.size(28.dp))
