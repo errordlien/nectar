@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MarkChatRead
 import androidx.compose.material.icons.outlined.MarkChatUnread
 import androidx.compose.material.icons.outlined.NotificationsOff
@@ -114,6 +115,8 @@ fun RoomListScreen(
 
     var pickingFor by remember { mutableStateOf<String?>(null) }
     var managing by rememberSaveable { mutableStateOf<String?>(null) }
+    /** Open [managing] straight on the "Link with…" picker. */
+    var linking by rememberSaveable { mutableStateOf(false) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
     var actionsFor by remember { mutableStateOf<ChatListItem?>(null) }
     var confirmLeave by remember { mutableStateOf<RoomSummary?>(null) }
@@ -127,6 +130,7 @@ fun RoomListScreen(
             },
             onManage = {
                 pickingFor = null
+                linking = false
                 managing = item.person?.key
             },
             onDismiss = { pickingFor = null },
@@ -144,8 +148,10 @@ fun RoomListScreen(
                 onMerge = { a, b ->
                     contacts.merge(a, b)
                     managing = null
+                    runner.toast("Linked ${a.name} and ${b.name}")
                 },
                 onDismiss = { managing = null },
+                startLinking = linking,
             )
         }
     }
@@ -163,7 +169,18 @@ fun RoomListScreen(
             session = session,
             runner = runner,
             onOpenDetails = { onOpenDetails(item.primary.roomId) },
-            onManageContact = item.person?.let { p -> { managing = p.key } },
+            onLinkContact = item.person?.let { p ->
+                {
+                    linking = true
+                    managing = p.key
+                }
+            },
+            onManageContact = item.person?.takeIf { it.identities.size > 1 }?.let { p ->
+                {
+                    linking = false
+                    managing = p.key
+                }
+            },
             onLeave = { confirmLeave = item.primary },
             onDismiss = { actionsFor = null },
         )
@@ -292,7 +309,7 @@ private fun SuggestionsBanner(count: Int, onReview: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    "Merge contacts",
+                    "Link contacts",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
@@ -469,6 +486,9 @@ private fun ChatActionsSheet(
     session: MatrixSession,
     runner: ActionRunner,
     onOpenDetails: () -> Unit,
+    /** Null when this isn't a one-to-one chat (nobody to link). */
+    onLinkContact: (() -> Unit)?,
+    /** Null unless this person already has linked accounts. */
     onManageContact: (() -> Unit)?,
     onLeave: () -> Unit,
     onDismiss: () -> Unit,
@@ -508,11 +528,22 @@ private fun ChatActionsSheet(
         } else {
             SettingsRow(Icons.Outlined.NotificationsOff, "Mute", onClick = { act("Couldn't mute") { it.setNotificationLevel(NotificationLevel.Mute) } })
         }
+        if (onLinkContact != null) {
+            SettingsRow(
+                Icons.Outlined.Link,
+                "Link contact",
+                subtitle = "Same person on another network? Show them as one",
+                onClick = {
+                    onDismiss()
+                    onLinkContact()
+                },
+            )
+        }
         if (onManageContact != null) {
             SettingsRow(
                 Icons.Outlined.People,
-                "Merge or unmerge contact",
-                subtitle = "Link this person's other networks",
+                "Linked accounts",
+                subtitle = "${networksLabel(item.person?.networks.orEmpty())} · tap to unlink one",
                 onClick = {
                     onDismiss()
                     onManageContact()

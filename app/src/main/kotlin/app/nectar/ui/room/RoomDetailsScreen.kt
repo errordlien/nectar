@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
@@ -135,6 +136,7 @@ fun RoomDetailsScreen(
     var inviting by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<String?>(null) }
     var managingPerson by remember { mutableStateOf(false) }
+    var linkingPerson by remember { mutableStateOf(false) }
 
     val d = details
     val ownId = session.userId
@@ -146,6 +148,7 @@ fun RoomDetailsScreen(
             heroes = info.heroes, serviceMemberIds = info.serviceMemberIds,
             lastMessage = null, lastMessageSender = null, lastMessageTimestampMillis = null,
             unreadMessages = 0, unreadMentions = 0, isMarkedUnread = false,
+            joinedMembers = info.joinedMembers,
         )
     }
     // For a DM: the other human, ignoring bridge bots.
@@ -173,6 +176,7 @@ fun RoomDetailsScreen(
             onUnmerge = { p, userId -> session.contacts.unmerge(p, userId) },
             onMerge = { a, b -> session.contacts.merge(a, b) },
             onDismiss = { managingPerson = false },
+            startLinking = linkingPerson,
             onOpenRoom = {
                 managingPerson = false
                 onOpenRoom(it)
@@ -331,11 +335,25 @@ fun RoomDetailsScreen(
                 item {
                     SectionHeader("Contact")
                     SettingsRow(
-                        Icons.Outlined.People,
-                        if (person.identities.size > 1) "${person.name} · ${person.identities.size} linked accounts" else "Merge with other accounts",
-                        subtitle = person.networks.joinToString(" · ") { it.label },
-                        onClick = { managingPerson = true },
+                        Icons.Outlined.Link,
+                        "Link contact",
+                        subtitle = "Same person on another network? Show them as one",
+                        onClick = {
+                            linkingPerson = true
+                            managingPerson = true
+                        },
                     )
+                    if (person.identities.size > 1) {
+                        SettingsRow(
+                            Icons.Outlined.People,
+                            "${person.identities.size} linked accounts",
+                            subtitle = person.networks.joinToString(" · ") { it.label },
+                            onClick = {
+                                linkingPerson = false
+                                managingPerson = true
+                            },
+                        )
+                    }
                 }
             }
 

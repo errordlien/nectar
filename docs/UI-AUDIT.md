@@ -32,6 +32,7 @@ Legend: ✅ had it, 🟡 partial, ❌ missing. "PR A" / "PR B" is where the gap 
 | Area | Nectar before | Plan |
 |---|---|---|
 | Find merging | Hidden behind long-press on a chat row and a banner that only shows with suggestions | ❌ → PR A: Contacts tab listing every person with network chips, multi-select Merge, tap to see accounts and Unmerge, "How it works", suggestions card, badge on the tab |
+| Find linking (follow-up) | Contacts tab existed but stayed empty when bridges didn't flag DMs as direct, and "merge" wasn't the word people looked for | ✅ Chats of you + one person (+ bridge bot) count as one-to-one; "Link contact" on the chat long-press sheet, chat info and profiles; Link button + FAB on Contacts; UI says link/unlink |
 | Find scheduled messages | 🕒 text button in the top bar | 🟡 → PR A: Scheduled tab with a count badge, room info row; PR B: long-press Send to schedule |
 
 ## Conversation (timeline)
