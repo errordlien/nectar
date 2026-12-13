@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.matrix.rustcomponents.sdk.LatestEventValue
 import org.matrix.rustcomponents.sdk.Membership
+import org.matrix.rustcomponents.sdk.MembershipState
 import org.matrix.rustcomponents.sdk.ProfileDetails
 import org.matrix.rustcomponents.sdk.RoomNotificationMode
 import uniffi.matrix_sdk_base.EncryptionState
@@ -103,6 +104,27 @@ class RoomListRepository internal constructor(
 
     /** Looks up a room the list already knows about. */
     internal fun room(roomId: String): Room = roomListService.room(roomId)
+
+    /**
+     * Joined members other than [ownUserId], fetched from the server if the
+     * store doesn't have them. For rooms whose sync carried no heroes (Synapse
+     * only sends heroes for rooms without a name, and bridges name their DMs).
+     */
+    internal suspend fun otherJoinedMembers(roomId: String, ownUserId: String): List<MemberHero> =
+        room(roomId).use { room ->
+            room.members().use { iterator ->
+                val out = ArrayList<MemberHero>()
+                while (true) {
+                    val chunk = iterator.nextChunk(50u) ?: break
+                    chunk.forEach { m ->
+                        if (m.membership == MembershipState.Join && m.userId != ownUserId) {
+                            out += MemberHero(RoomHero(m.userId, m.displayName, m.avatarUrl), m.isServiceMember)
+                        }
+                    }
+                }
+                out
+            }
+        }
 
     /** Tells sliding sync to keep full state for [roomIds] (e.g. the open conversation). */
     internal suspend fun subscribe(roomIds: List<String>) {

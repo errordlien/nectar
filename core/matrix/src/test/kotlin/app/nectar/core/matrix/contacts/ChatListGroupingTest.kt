@@ -80,4 +80,18 @@ class ChatListGroupingTest {
         )
         assertEquals(listOf("person:${sig.userId}"), ChatListGrouping.group(rooms, contacts).map { it.key })
     }
+
+    @Test fun `named bridged DMs with no heroes need a member lookup`() {
+        // Synapse sends no heroes for named rooms: just the count.
+        val named = room("!wa", null, direct = true).copy(joinedMembers = 3)
+        assertNull(named.dmPartner)
+        assertEquals(true, named.needsMemberLookup)
+        // Heroes that are only the bridge bot don't count as knowing the partner.
+        val botOnly = named.copy(heroes = listOf(RoomHero("@whatsappbot:hs", null, null)))
+        assertEquals(true, botOnly.needsMemberLookup)
+        // Partner known from heroes, or a big room: no lookup.
+        assertEquals(false, room("!sig", sig.userId).copy(joinedMembers = 2).needsMemberLookup)
+        assertEquals(false, room("!big", null, direct = false).copy(joinedMembers = 40).needsMemberLookup)
+        assertEquals(false, named.copy(isInvite = true).needsMemberLookup)
+    }
 }

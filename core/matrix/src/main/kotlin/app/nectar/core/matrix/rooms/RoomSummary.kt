@@ -60,11 +60,24 @@ data class RoomSummary(
     /** True for a chat with exactly one other person (see [dmPartner]). */
     val isOneToOne: Boolean get() = dmPartner != null
 
+    /**
+     * Could be one-to-one, but sync didn't name the other person: Synapse's
+     * sliding sync only sends heroes for rooms without a name, and bridges
+     * usually name their DM portals. Contacts then look at the member list.
+     */
+    val needsMemberLookup: Boolean
+        get() = !isInvite && dmPartner == null &&
+            heroes.none { it.userId !in serviceMemberIds && !looksLikeBridgeBot(it.userId) } &&
+            (joinedMembers in 2..MAX_ONE_TO_ONE_MEMBERS || (isDirect && joinedMembers == 0L))
+
     private companion object {
         /** You, the other person and a bridge bot. */
         const val MAX_ONE_TO_ONE_MEMBERS = 3L
     }
 }
+
+/** A joined member, for working out who a heroless one-to-one chat is with. */
+internal data class MemberHero(val hero: RoomHero, val isService: Boolean)
 
 /** Server-side filters the SDK applies to the room list. */
 enum class RoomFilter { All, People, Groups, Unread, Favourites, Invites }
