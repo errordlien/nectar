@@ -6,7 +6,13 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import app.nectar.core.matrix.auth.DiscoveryAttempt
+import app.nectar.core.matrix.auth.HomeserverDiscovery
+import app.nectar.core.matrix.auth.HomeserverNotFoundException
+import app.nectar.core.matrix.auth.IdentityProvider
+import kotlinx.coroutines.CancellationException
 import org.matrix.rustcomponents.sdk.Client
+import org.matrix.rustcomponents.sdk.ClientBuildException
 import org.matrix.rustcomponents.sdk.ClientBuilder
 import org.matrix.rustcomponents.sdk.ClientSessionDelegate
 import org.matrix.rustcomponents.sdk.OAuthConfiguration
@@ -15,6 +21,7 @@ import org.matrix.rustcomponents.sdk.Session
 import org.matrix.rustcomponents.sdk.SlidingSyncVersion
 import org.matrix.rustcomponents.sdk.SlidingSyncVersionBuilder
 import org.matrix.rustcomponents.sdk.SqliteStoreBuilder
+import org.matrix.rustcomponents.sdk.SsoHandler
 import uniffi.matrix_sdk.BackupDownloadStrategy
 import uniffi.matrix_sdk.OAuthAuthorizationData
 import uniffi.matrix_sdk_crypto.CollectStrategy
@@ -29,7 +36,7 @@ class StaleOauthCallbackException : Exception("OAuth callback is for an earlier 
 
 /**
  * A login in progress against one homeserver. Created by
- * [MatrixSessionManager.discover]; finish it with password or OAuth login, or
+ * [MatrixSessionManager.discover]; finish it with password, OAuth or SSO login, or
  * throw it away with [MatrixSessionManager.abandon].
  *
  * It holds a live [Client] (and its store directories) because the OAuth
@@ -44,8 +51,17 @@ class PendingLogin internal constructor(
     val homeserver: String,
     val supportsPassword: Boolean,
     val supportsOauth: Boolean,
+    /**
+     * Legacy Matrix SSO (`m.login.sso`, e.g. Synapse `oidc_providers`, SAML or
+     * CAS) without Matrix Authentication Service. False when [supportsOauth],
+     * because MAS also advertises a compatibility SSO flow and OAuth is better.
+     */
+    val supportsSso: Boolean,
+    /** Providers to offer as buttons; empty means one generic SSO button. */
+    val identityProviders: List<IdentityProvider>,
 ) {
     internal var oauthData: OAuthAuthorizationData? = null
+    internal var ssoHandler: SsoHandler? = null
 }
 
 /**
@@ -59,6 +75,8 @@ class PendingLogin internal constructor(
 class MatrixSessionManager(
     private val context: Context,
     private val oauthConfiguration: OAuthConfiguration,
+    /** Where the homeserver sends the browser back after legacy SSO (an app-scheme URI). */
+    private val ssoRedirectUri: String,
     private val sessionStore: SessionStore = SessionStore(context),
 ) {
 
@@ -75,36 +93,92 @@ class MatrixSessionManager(
     }
 
     /**
-     * Resolves [server] (a server name like "example.org", resolved via
-     * .well-known, or a full homeserver URL) and finds out which login flows
-     * it offers.
+     * Resolves [server] (a server name like "example.org", a full Matrix ID,
+     * or a homeserver URL) and finds out which login flows it offers.
+     *
+     * First the SDK's own discovery (`.well-known/matrix/client`, falling back
+     * to treating the input as the homeserver URL), as Element X does. If that
+     * fails, Nectar reads the well-known file itself, more leniently, and tries
+     * its `base_url` and `https://matrix.<host>`. If nothing works, the
+     * [HomeserverNotFoundException] lists what every attempt returned.
      */
     suspend fun discover(server: String): PendingLogin = withContext(Dispatchers.IO) {
+        val input = HomeserverDiscovery.normalizeInput(server)
+        val attempts = mutableListOf<DiscoveryAttempt>()
+        tryServer(input, attempts)?.let { return@withContext it }
+
+        val wellKnown = HomeserverDiscovery.fetchWellKnown(input)
+        val baseUrl = (wellKnown as? HomeserverDiscovery.WellKnown.Found)?.baseUrl
+        attempts += DiscoveryAttempt(
+            HomeserverDiscovery.wellKnownUrl(input),
+            when (wellKnown) {
+                is HomeserverDiscovery.WellKnown.Found -> "points to ${wellKnown.baseUrl}"
+                is HomeserverDiscovery.WellKnown.Problem -> wellKnown.description
+            },
+        )
+        for (candidate in HomeserverDiscovery.fallbackCandidates(input, baseUrl)) {
+            tryServer(candidate, attempts)?.let { return@withContext it }
+        }
+        throw HomeserverNotFoundException(input, attempts)
+    }
+
+    /**
+     * Builds a client for [target] and reads its login details. Returns null
+     * (recording why in [attempts]) if [target] isn't a reachable homeserver.
+     * Throws when it found a homeserver that Nectar can't use, since trying
+     * other addresses wouldn't help.
+     */
+    private suspend fun tryServer(target: String, attempts: MutableList<DiscoveryAttempt>): PendingLogin? {
         val dirs = newSessionDirs()
-        try {
-            val client = newBuilder(dirs.data.path, dirs.cache.path)
-                .serverNameOrHomeserverUrl(server.trim())
+        val client = try {
+            newBuilder(dirs.data.path, dirs.cache.path)
+                .serverNameOrHomeserverUrl(target)
                 .build()
+        } catch (e: CancellationException) {
+            dirs.delete()
+            throw e
+        } catch (e: ClientBuildException) {
+            dirs.delete()
+            // Found a homeserver, but it lacks sliding sync: report that as is.
+            if (e is ClientBuildException.SlidingSyncVersion || e is ClientBuildException.SlidingSync) throw e
+            attempts += DiscoveryAttempt(target, e.short())
+            return null
+        } catch (e: Exception) {
+            dirs.delete()
+            attempts += DiscoveryAttempt(target, e.short())
+            return null
+        }
+        try {
             val details = client.homeserverLoginDetails()
+            val url = details.url()
+            val oauth = details.supportsOauthLogin()
+            val flows = HomeserverDiscovery.loginFlows(url)
+            val sso = !oauth && (details.supportsSsoLogin() || flows?.sso == true)
             val pending = PendingLogin(
                 client = client,
                 dataDir = dirs.data,
                 cacheDir = dirs.cache,
-                homeserver = details.url(),
+                homeserver = url,
                 supportsPassword = details.supportsPasswordLogin(),
-                supportsOauth = details.supportsOauthLogin(),
+                supportsOauth = oauth,
+                supportsSso = sso,
+                identityProviders = if (sso) flows?.identityProviders.orEmpty() else emptyList(),
             )
-            if (!pending.supportsPassword && !pending.supportsOauth) {
+            if (!pending.supportsPassword && !pending.supportsOauth && !pending.supportsSso) {
                 throw UnsupportedLoginException(
-                    "This server offers neither password nor OAuth login, so Nectar can't sign in to it.",
+                    "$url offers no login method Nectar supports (password, OAuth or single sign-on).",
                 )
             }
-            pending
+            return pending
         } catch (t: Throwable) {
+            client.close()
             dirs.delete()
             throw t
         }
     }
+
+    private fun Throwable.short(): String =
+        (message ?: javaClass.simpleName).lineSequence().first().take(240)
 
     /** Password login. On failure [pending] stays usable for another attempt. */
     suspend fun loginWithPassword(
@@ -141,6 +215,29 @@ class MatrixSessionManager(
         data.loginUrl()
     }
 
+    /**
+     * Starts legacy SSO login (optionally straight to identity provider
+     * [idpId]) and returns the URL to open in a browser. The homeserver
+     * redirects back to [ssoRedirectUri] with a login token; pass that URL to
+     * [finishSso].
+     */
+    suspend fun startSso(pending: PendingLogin, idpId: String?): String = withContext(Dispatchers.IO) {
+        check(pending.supportsSso) { "Server doesn't offer single sign-on" }
+        pending.ssoHandler?.close()
+        val handler = pending.client.startSsoLogin(redirectUrl = ssoRedirectUri, idpId = idpId)
+        pending.ssoHandler = handler
+        handler.url()
+    }
+
+    /** Completes SSO login with the redirect URL (carrying `loginToken`) the browser sent back. */
+    suspend fun finishSso(pending: PendingLogin, callbackUrl: String): Client = withContext(Dispatchers.IO) {
+        val handler = checkNotNull(pending.ssoHandler) { "No single sign-on in progress" }
+        handler.finish(callbackUrl)
+        handler.close()
+        pending.ssoHandler = null
+        persist(pending)
+    }
+
     /** Completes OAuth login with the redirect URL the browser sent back. */
     suspend fun finishOauth(pending: PendingLogin, callbackUrl: String): Client = withContext(Dispatchers.IO) {
         val data = checkNotNull(pending.oauthData) { "No OAuth login in progress" }
@@ -165,8 +262,15 @@ class MatrixSessionManager(
         pending.oauthData = null
     }
 
+    /** Forgets an SSO attempt in progress, keeping [pending] usable. */
+    fun cancelSso(pending: PendingLogin) {
+        pending.ssoHandler?.close()
+        pending.ssoHandler = null
+    }
+
     /** Throws away a login that won't be finished, deleting its store. */
     suspend fun abandon(pending: PendingLogin) = withContext(Dispatchers.IO) {
+        cancelSso(pending)
         pending.oauthData?.let { abortQuietly(pending, it) }
         pending.oauthData = null
         pending.client.close()

@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
     private fun handleOauthRedirect(intent: Intent?) {
         val uri = intent?.dataString
         if (intent?.action == Intent.ACTION_VIEW && OAuthClient.isCallback(uri)) {
-            controller.onOauthCallback(uri!!)
+            controller.onBrowserCallback(uri!!)
             // Don't hand the one-time code back to anything that reads getIntent() later.
             setIntent(Intent(this, MainActivity::class.java))
         }
