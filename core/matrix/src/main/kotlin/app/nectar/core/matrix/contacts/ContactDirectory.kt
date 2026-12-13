@@ -53,6 +53,9 @@ class ContactDirectory internal constructor(
     /** Our writes the local store hasn't echoed back yet. Guarded by [writeLock]. */
     private val pending = PendingDecisions()
 
+    /** How many shard events the stored copy uses, so shrinking can blank the rest. Guarded by [writeLock]. */
+    private var storedShards = 0
+
     /**
      * DM rooms seen this session, by room id. Kept when the chat list is
      * filtered or searched so the contact list doesn't shrink with it.
@@ -137,21 +140,50 @@ class ContactDirectory internal constructor(
      */
     private suspend fun update(change: (MergeDecisions) -> MergeDecisions) = writeLock.withLock {
         // The store only changes when sync echoes our write, so earlier
-        // writes still in flight are replayed on top of it.
-        val current = pending.effective(MergeDecisionsCodec.decode(client.accountData(MergeDecisions.EVENT_TYPE)))
+        // writes still in flight are replayed on top of it. If another
+        // device's sharded write is half-synced, build on what we last had.
+        val stored = when (val read = readStored()) {
+            is MergeDecisionsCodec.Decoded.Ok -> read.decisions.also { storedShards = read.shardCount }
+            MergeDecisionsCodec.Decoded.Inconsistent -> decisions.value ?: MergeDecisions()
+        }
+        val current = pending.effective(stored)
         val next = change(current)
         if (next != current) {
-            client.setAccountData(MergeDecisions.EVENT_TYPE, MergeDecisionsCodec.encode(next))
+            write(next)
             pending.add(change)
         }
         decisions.value = next
     }
 
+    private suspend fun readStored(): MergeDecisionsCodec.Decoded =
+        MergeDecisionsCodec.decodeAll(client.accountData(MergeDecisions.EVENT_TYPE)) { i ->
+            client.accountData(MergeDecisionsCodec.shardType(i))
+        }
+
+    /** Shards first, then the index that points at them; then blank leftovers. */
+    private suspend fun write(next: MergeDecisions) {
+        val encoded = MergeDecisionsCodec.encodeSharded(next)
+        encoded.shards.forEachIndexed { i, shard -> client.setAccountData(MergeDecisionsCodec.shardType(i), shard) }
+        client.setAccountData(MergeDecisions.EVENT_TYPE, encoded.index)
+        // Account data can't be deleted, only emptied.
+        for (i in encoded.shards.size until storedShards) {
+            runCatching { client.setAccountData(MergeDecisionsCodec.shardType(i), "{}") }
+        }
+        storedShards = encoded.shards.size
+    }
+
     private suspend fun reloadDecisions() {
         try {
             writeLock.withLock {
-                val stored = MergeDecisionsCodec.decode(client.accountData(MergeDecisions.EVENT_TYPE))
-                decisions.value = pending.effective(stored)
+                when (val read = readStored()) {
+                    is MergeDecisionsCodec.Decoded.Ok -> {
+                        storedShards = read.shardCount
+                        decisions.value = pending.effective(read.decisions)
+                    }
+                    // Mid-sync: keep what we have; the next refresh catches up.
+                    MergeDecisionsCodec.Decoded.Inconsistent ->
+                        if (decisions.value == null) decisions.value = MergeDecisions()
+                }
             }
         } catch (e: CancellationException) {
             throw e

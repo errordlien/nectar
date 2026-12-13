@@ -109,6 +109,8 @@ object ContactGraph {
             for (x in entries.indices) for (y in x + 1 until entries.size) {
                 val (p, a) = entries[x]
                 val (q, b) = entries[y]
+                // Same network (including two Matrix accounts) is never
+                // suggested; merging them by hand still works.
                 if (p.key == q.key || a.network == b.network) continue
                 // Someone with two accounts on the same network is rarer than
                 // two different people sharing a name.
