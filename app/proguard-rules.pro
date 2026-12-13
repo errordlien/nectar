@@ -3,3 +3,5 @@
 -keep class uniffi.** { *; }
 -keep class com.sun.jna.** { *; }
 -dontwarn java.awt.**
+-keep class org.matrix.rustsdk.** { *; }
+-keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }

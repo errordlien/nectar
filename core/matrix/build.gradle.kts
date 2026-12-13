@@ -22,6 +22,7 @@ android {
 dependencies {
     // `api` so :app can see Client/Session types without re-declaring the SDK.
     api(libs.matrix.rust.sdk)
+    implementation(libs.rustls.platform.verifier)
     implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)

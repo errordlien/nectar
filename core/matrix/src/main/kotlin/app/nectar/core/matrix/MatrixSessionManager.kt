@@ -9,6 +9,7 @@ import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientBuilder
 import org.matrix.rustcomponents.sdk.ClientSessionDelegate
 import org.matrix.rustcomponents.sdk.Session
+import org.matrix.rustcomponents.sdk.SlidingSyncVersion
 import org.matrix.rustcomponents.sdk.SlidingSyncVersionBuilder
 import org.matrix.rustcomponents.sdk.SqliteStoreBuilder
 
@@ -30,7 +31,9 @@ class MatrixSessionManager(
     /** Restores the last session, or returns null if there isn't one. */
     suspend fun restore(): Client? = withContext(Dispatchers.IO) {
         val stored = sessionStore.load() ?: return@withContext null
-        val client = newBuilder(stored.dataPath, stored.cachePath)
+        // Use the stored sliding sync version rather than discovering it, so
+        // restoring doesn't need the network and works offline.
+        val client = newBuilder(stored.dataPath, stored.cachePath, stored.session.slidingSyncVersion.toBuilder())
             .homeserverUrl(stored.session.homeserverUrl)
             .build()
         client.restoreSession(stored.session)
@@ -92,10 +95,14 @@ class MatrixSessionManager(
         }
     }
 
-    private fun newBuilder(dataPath: String, cachePath: String): ClientBuilder =
+    private fun newBuilder(
+        dataPath: String,
+        cachePath: String,
+        slidingSync: SlidingSyncVersionBuilder = SlidingSyncVersionBuilder.DISCOVER_STABLE,
+    ): ClientBuilder =
         ClientBuilder()
             .sqliteStore(SqliteStoreBuilder(dataPath = dataPath, cachePath = cachePath))
-            .slidingSyncVersionBuilder(SlidingSyncVersionBuilder.DISCOVER_STABLE)
+            .slidingSyncVersionBuilder(slidingSync)
             .setSessionDelegate(sessionDelegate)
             .autoEnableCrossSigning(true)
 
@@ -109,6 +116,12 @@ class MatrixSessionManager(
             val current = sessionStore.load() ?: return
             sessionStore.save(current.copy(session = session))
         }
+    }
+
+    private fun SlidingSyncVersion.toBuilder(): SlidingSyncVersionBuilder = when (this) {
+        SlidingSyncVersion.NONE -> SlidingSyncVersionBuilder.NONE
+        SlidingSyncVersion.UNSTABLE -> SlidingSyncVersionBuilder.UNSTABLE
+        SlidingSyncVersion.STABLE -> SlidingSyncVersionBuilder.STABLE
     }
 
     private data class SessionDirs(val data: File, val cache: File)

@@ -8,6 +8,9 @@ lifecycle = "2.11.0"
 coreKtx = "1.19.1"
 coroutines = "1.11.0"
 matrixRustSdk = "26.12.02"
+# Must match the rustls-platform-verifier-android version linked into the SDK
+# (sdk-android 26.12.02 uses rustls-platform-verifier 0.7.1 -> android ^0.2.0).
+rustlsPlatformVerifier = "0.2.0"
 junit = "4.13.2"
 
 [libraries]
@@ -22,6 +25,7 @@ compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview"
 compose-material3 = { module = "androidx.compose.material3:material3" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 matrix-rust-sdk = { module = "org.matrix.rustcomponents:sdk-android", version.ref = "matrixRustSdk" }
+rustls-platform-verifier = { module = "rustls:rustls-platform-verifier", version.ref = "rustlsPlatformVerifier" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]

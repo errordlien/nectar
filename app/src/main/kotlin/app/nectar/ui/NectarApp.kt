@@ -1,6 +1,8 @@
 package app.nectar.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,7 +11,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,11 +34,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.AppState
-import app.nectar.AppViewModel
+import app.nectar.SessionController
 
 @Composable
-fun NectarApp(viewModel: AppViewModel) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+fun NectarApp(controller: SessionController) {
+    val state by controller.state.collectAsStateWithLifecycle()
     Surface(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -45,8 +48,8 @@ fun NectarApp(viewModel: AppViewModel) {
         ) {
             when (val s = state) {
                 AppState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                is AppState.LoggedOut -> LoginScreen(s, onLogin = viewModel::login)
-                is AppState.LoggedIn -> SignedInScreen(s, onLogout = viewModel::logout)
+                is AppState.LoggedOut -> LoginScreen(s, onLogin = controller::login)
+                is AppState.LoggedIn -> SignedInScreen(s, onLogout = controller::logout)
             }
         }
     }
@@ -59,10 +62,13 @@ fun LoginScreen(
 ) {
     var server by rememberSaveable { mutableStateOf("") }
     var username by rememberSaveable { mutableStateOf("") }
-    val password = rememberTextFieldState()
+    // Deliberately not saveable: keeps the password out of the saved-state Bundle.
+    val password = remember { TextFieldState() }
 
     Column(
-        Modifier.fillMaxWidth(),
+        Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Nectar", style = MaterialTheme.typography.displaySmall)
@@ -114,7 +120,9 @@ fun SignedInScreen(state: AppState.LoggedIn, onLogout: () -> Unit) {
         Text(state.userId, style = MaterialTheme.typography.titleMedium)
         Text(state.homeserver, style = MaterialTheme.typography.bodyMedium)
         Text("Sync: ${state.syncState?.name?.lowercase() ?: "starting"}")
-        OutlinedButton(onClick = onLogout) { Text("Sign out") }
+        OutlinedButton(onClick = onLogout, enabled = !state.signingOut) {
+            Text(if (state.signingOut) "Signing out…" else "Sign out")
+        }
     }
 }
 

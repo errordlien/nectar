@@ -17,6 +17,12 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // Kotlin half of rustls-platform-verifier, used by matrix-rust-sdk for TLS.
+        // Only published as a Maven repo on a GitHub branch.
+        maven("https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/") {
+            content { includeGroup("rustls") }
+            metadataSources { artifact() }
+        }
     }
 }
 

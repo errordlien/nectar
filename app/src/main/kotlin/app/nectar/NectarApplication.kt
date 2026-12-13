@@ -1,9 +1,26 @@
 package app.nectar
 
 import android.app.Application
+import android.content.pm.ApplicationInfo
+import app.nectar.core.matrix.MatrixPlatform
 import app.nectar.core.matrix.MatrixSessionManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class NectarApplication : Application() {
+
+    /** Lives as long as the process; owns work that must outlive any screen. */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     // Manual DI for now; swap for Metro/Hilt once there's more than one graph node.
-    val sessionManager by lazy { MatrixSessionManager(this) }
+    lateinit var sessionController: SessionController
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        MatrixPlatform.init(this, debug = debuggable)
+        sessionController = SessionController(MatrixSessionManager(this), appScope)
+    }
 }

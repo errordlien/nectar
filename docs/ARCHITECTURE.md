@@ -62,7 +62,14 @@ churn (it does, weekly) without rippling through the UI.
 - `SessionStore` keeps the `Session` encrypted with an Android Keystore
   AES-GCM key in `noBackupFilesDir`, and stays current via the SDK's
   `ClientSessionDelegate` when tokens refresh.
-- On launch the session is restored and `SyncService` is started.
+- `MatrixPlatform.init` runs once in `Application.onCreate`: it calls the
+  SDK's JNI `org.matrix.rustsdk.Android.init` (sets up rustls-platform-verifier
+  so TLS uses the Android trust store) and `initPlatform` for logging.
+- `SessionController` (app-scoped, not a ViewModel) owns the one `Client` and
+  its `SyncService` per process, serialising restore/login/logout behind a
+  mutex. Sync runs in offline mode so it recovers by itself after outages.
+- Restore uses the stored sliding sync version instead of re-discovering, so
+  the app opens offline.
 
 Known gap: servers that have moved to OAuth via Matrix Authentication Service
 (matrix.org, most new Synapse/MAS deployments) don't offer password login.
