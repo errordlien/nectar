@@ -1,0 +1,44 @@
+package app.nectar.ui
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+private val timeFormat = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+private val dateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+private val dayMonthFormat = DateTimeFormatter.ofPattern("d MMM")
+private val weekdayFormat = DateTimeFormatter.ofPattern("EEE")
+
+/** Room-list style: time today, weekday this week, otherwise day and month. */
+fun formatListTimestamp(millis: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    val dateTime = Instant.ofEpochMilli(millis).atZone(zone)
+    val today = LocalDate.now(zone)
+    val date = dateTime.toLocalDate()
+    return when {
+        date == today -> dateTime.format(timeFormat)
+        date.isAfter(today.minusDays(7)) -> dateTime.format(weekdayFormat)
+        else -> dateTime.format(dayMonthFormat)
+    }
+}
+
+fun formatTime(millis: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+    Instant.ofEpochMilli(millis).atZone(zone).format(timeFormat)
+
+/** Timeline day divider: "Today", "Yesterday" or a full date. */
+fun formatDay(millis: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    val date = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
+    val today = LocalDate.now(zone)
+    return when (date) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> date.format(dateFormat)
+    }
+}
+
+fun formatFileSize(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+    else -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+}

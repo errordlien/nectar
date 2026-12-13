@@ -1,0 +1,258 @@
+package app.nectar.core.matrix.timeline
+
+import app.nectar.core.matrix.util.apply
+import java.io.File
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.matrix.rustcomponents.sdk.EventOrTransactionId
+import org.matrix.rustcomponents.sdk.FileInfo
+import org.matrix.rustcomponents.sdk.ImageInfo
+import org.matrix.rustcomponents.sdk.PaginationStatusListener
+import org.matrix.rustcomponents.sdk.ReceiptType
+import org.matrix.rustcomponents.sdk.Room
+import org.matrix.rustcomponents.sdk.RoomInfo
+import org.matrix.rustcomponents.sdk.RoomInfoListener
+import org.matrix.rustcomponents.sdk.SendTarget
+import org.matrix.rustcomponents.sdk.TaskHandle
+import org.matrix.rustcomponents.sdk.Timeline
+import org.matrix.rustcomponents.sdk.TimelineDiff
+import org.matrix.rustcomponents.sdk.TimelineListener
+import org.matrix.rustcomponents.sdk.UploadParameters
+import org.matrix.rustcomponents.sdk.UploadSource
+import org.matrix.rustcomponents.sdk.VideoInfo
+import org.matrix.rustcomponents.sdk.messageEventContentFromMarkdown
+import uniffi.matrix_sdk.PaginationStatus
+
+/** Header details for an open conversation. */
+data class ConversationInfo(
+    val roomId: String,
+    val name: String,
+    val avatarUrl: String?,
+    val isDirect: Boolean,
+    val memberCount: Long,
+)
+
+/**
+ * A live view of one room's timeline: the items, back-pagination, and the
+ * actions the composer needs. Wraps the SDK [Timeline]; close it when the
+ * screen goes away.
+ *
+ * Sending goes through the SDK's send queue, so a message shows up straight
+ * away as a local echo ([SendState.Sending]) and survives going offline.
+ * Send-later will add a scheduled path next to [sendText] rather than
+ * replacing it.
+ */
+class ConversationTimeline internal constructor(
+    private val room: Room,
+    private val timeline: Timeline,
+    private val ownUserId: String,
+    private val onClosed: (ConversationTimeline) -> Unit,
+) : AutoCloseable {
+
+    private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val handles = mutableListOf<TaskHandle>()
+
+    private val _entries = MutableStateFlow<List<TimelineEntry>>(emptyList())
+    val entries: StateFlow<List<TimelineEntry>> = _entries.asStateFlow()
+
+    private val _paginating = MutableStateFlow(false)
+    val paginating: StateFlow<Boolean> = _paginating.asStateFlow()
+
+    private val _reachedStart = MutableStateFlow(false)
+    val reachedStart: StateFlow<Boolean> = _reachedStart.asStateFlow()
+
+    private val _info = MutableStateFlow(
+        ConversationInfo(room.id(), room.displayName() ?: room.id(), room.avatarUrl(), false, 0),
+    )
+    val info: StateFlow<ConversationInfo> = _info.asStateFlow()
+
+    // Rust calls listeners on its own threads; funnel diffs through a channel
+    // so they're applied in order on one coroutine.
+    private val diffs = Channel<List<TimelineDiff>>(Channel.UNLIMITED)
+
+    internal suspend fun start() {
+        scope.launch {
+            val items = mutableListOf<TimelineEntry>()
+            for (batch in diffs) {
+                batch.forEach { items.apply(TimelineMapper.diff(it, ownUserId)) }
+                _entries.value = items.toList()
+            }
+        }
+        handles += timeline.addListener(object : TimelineListener {
+            override fun onUpdate(diff: List<TimelineDiff>) {
+                diffs.trySend(diff)
+            }
+        })
+        handles += timeline.subscribeToBackPaginationStatus(object : PaginationStatusListener {
+            override fun onUpdate(status: PaginationStatus) {
+                when (status) {
+                    is PaginationStatus.Idle -> {
+                        _paginating.value = false
+                        _reachedStart.value = status.hitTimelineStart
+                    }
+                    is PaginationStatus.Paginating -> _paginating.value = true
+                }
+            }
+        })
+        handles += room.subscribeToRoomInfoUpdates(object : RoomInfoListener {
+            override fun call(roomInfo: RoomInfo) {
+                _info.value = roomInfo.toConversationInfo()
+            }
+        })
+        try {
+            _info.value = room.roomInfo().toConversationInfo()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best effort: the RoomInfo subscription fills it in on the next update.
+        }
+    }
+
+    /** Loads older history. Safe to call repeatedly; the SDK de-duplicates. */
+    fun paginateBackwards(count: Int = 30) {
+        if (_reachedStart.value) return
+        scope.launch {
+            try {
+                timeline.paginateBackwards(count.toUShort())
+            } catch (_: Exception) {
+                // Status listener goes back to idle; the user can scroll to try again.
+            }
+        }
+    }
+
+    /** Sends [text] as Markdown (rendered to HTML when it has formatting). */
+    suspend fun sendText(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        timeline.send(messageEventContentFromMarkdown(trimmed))
+    }
+
+    suspend fun toggleReaction(target: EventRef, key: String) {
+        timeline.toggleReaction(target.toFfi(), key)
+    }
+
+    suspend fun redact(target: EventRef) {
+        timeline.redactEvent(target.toFfi(), reason = null)
+    }
+
+    /** Best effort; a failed receipt is retried next time the user reaches the bottom. */
+    suspend fun markAsRead() {
+        try {
+            timeline.markAsRead(ReceiptType.READ)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Retries a message that failed to send. Re-enables the room's send queue
+     * first, since a failure disables it; recoverable failures then go out by
+     * themselves and unrecoverable ones are explicitly retried.
+     */
+    suspend fun retrySend(target: EventRef) {
+        room.enableSendQueue(true)
+        timeline.retrySend(target.toFfi(), SendTarget.Event)
+    }
+
+    /** Drops a message that hasn't been sent yet. */
+    suspend fun cancelSend(target: EventRef) {
+        timeline.abortSend(target.toFfi(), SendTarget.Event)
+    }
+
+    /**
+     * Uploads [file] and posts it. Images and videos get their dimensions so
+     * other clients can lay them out before downloading. Returns once the SDK
+     * has queued the upload; the local echo shows progress in the timeline.
+     */
+    suspend fun sendAttachment(
+        file: File,
+        mimetype: String?,
+        caption: String? = null,
+        width: Int? = null,
+        height: Int? = null,
+    ) = withContext(Dispatchers.IO) {
+        val params = UploadParameters(
+            source = UploadSource.File(file.path),
+            caption = caption?.takeIf { it.isNotBlank() },
+            formattedCaption = null,
+            mentions = null,
+            inReplyTo = null,
+        )
+        val size = file.length().toULong()
+        val handle = when {
+            mimetype?.startsWith("image/") == true -> timeline.sendImage(
+                params = params,
+                thumbnailSource = null,
+                imageInfo = ImageInfo(
+                    height = height?.toULong(),
+                    width = width?.toULong(),
+                    mimetype = mimetype,
+                    size = size,
+                    thumbnailInfo = null,
+                    thumbnailSource = null,
+                    blurhash = null,
+                    isAnimated = mimetype == "image/gif",
+                ),
+            )
+            mimetype?.startsWith("video/") == true -> timeline.sendVideo(
+                params = params,
+                thumbnailSource = null,
+                videoInfo = VideoInfo(
+                    duration = null,
+                    height = height?.toULong(),
+                    width = width?.toULong(),
+                    mimetype = mimetype,
+                    size = size,
+                    thumbnailInfo = null,
+                    thumbnailSource = null,
+                    blurhash = null,
+                ),
+            )
+            else -> timeline.sendFile(
+                params = params,
+                fileInfo = FileInfo(
+                    mimetype = mimetype,
+                    size = size,
+                    thumbnailInfo = null,
+                    thumbnailSource = null,
+                ),
+            )
+        }
+        handle.join()
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        onClosed(this)
+        handles.forEach { it.cancel() }
+        handles.clear()
+        diffs.close()
+        scope.cancel()
+        timeline.destroy()
+    }
+
+    private fun EventRef.toFfi(): EventOrTransactionId = when (this) {
+        is EventRef.Remote -> EventOrTransactionId.EventId(eventId)
+        is EventRef.Local -> EventOrTransactionId.TransactionId(transactionId)
+    }
+
+    private fun RoomInfo.toConversationInfo() = ConversationInfo(
+        roomId = id,
+        name = displayName ?: id,
+        avatarUrl = avatarUrl,
+        isDirect = isDirect,
+        memberCount = joinedMembersCount.toLong(),
+    )
+}

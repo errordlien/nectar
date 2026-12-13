@@ -1,0 +1,103 @@
+package app.nectar.core.matrix
+
+import app.nectar.core.matrix.media.MediaLoader
+import app.nectar.core.matrix.rooms.RoomListRepository
+import app.nectar.core.matrix.timeline.ConversationTimeline
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.matrix.rustcomponents.sdk.Client
+import org.matrix.rustcomponents.sdk.ClientException
+import org.matrix.rustcomponents.sdk.SendQueueRoomErrorListener
+import org.matrix.rustcomponents.sdk.SyncService
+import org.matrix.rustcomponents.sdk.TaskHandle
+
+/**
+ * Everything the signed-in UI needs from one account: the chat list, opening
+ * conversations, and media. Built once sync has been set up, closed on logout.
+ *
+ * This is the seam the UI depends on, so the FFI types stay in :core:matrix.
+ */
+class MatrixSession private constructor(
+    private val client: Client,
+    val rooms: RoomListRepository,
+) : AutoCloseable {
+
+    val userId: String = client.userId()
+    val media = MediaLoader(client)
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var sendQueueHandle: TaskHandle? = null
+    private val pendingReenables = ConcurrentHashMap<String, Job>()
+
+    // Closed with the session so no timeline outlives a logout.
+    private val conversations = Collections.newSetFromMap(ConcurrentHashMap<ConversationTimeline, Boolean>())
+
+    /** Opens the live timeline for [roomId]. The caller must close it. */
+    suspend fun openConversation(roomId: String): ConversationTimeline {
+        rooms.subscribe(listOf(roomId))
+        val room = rooms.room(roomId)
+        val conversation = ConversationTimeline(room, room.timeline(), userId) { conversations.remove(it) }
+        conversations += conversation
+        try {
+            conversation.start()
+        } catch (t: Throwable) {
+            // Includes cancellation: nobody else holds a reference to close it.
+            conversation.close()
+            throw t
+        }
+        return conversation
+    }
+
+    /**
+     * When sending fails (usually the network), the SDK disables that room's
+     * send queue and leaves messages parked. Re-enable it after a pause so
+     * they go out by themselves once we're back online; if it fails again the
+     * SDK reports again and we wait again.
+     */
+    private fun watchSendQueues() {
+        sendQueueHandle = client.subscribeToSendQueueStatus(object : SendQueueRoomErrorListener {
+            override fun onError(roomId: String, error: ClientException) {
+                pendingReenables[roomId]?.cancel()
+                pendingReenables[roomId] = scope.launch {
+                    delay(SEND_QUEUE_RETRY_DELAY_MS)
+                    try {
+                        rooms.room(roomId).enableSendQueue(true)
+                    } catch (_: Exception) {
+                        // Room gone (left/forgotten): nothing to re-enable.
+                    }
+                    pendingReenables.remove(roomId)
+                }
+            }
+        })
+    }
+
+    override fun close() {
+        sendQueueHandle?.cancel()
+        sendQueueHandle = null
+        scope.cancel()
+        conversations.toList().forEach { it.close() }
+        rooms.close()
+    }
+
+    companion object {
+        private const val SEND_QUEUE_RETRY_DELAY_MS = 10_000L
+
+        suspend fun start(client: Client, syncService: SyncService): MatrixSession {
+            val rooms = RoomListRepository(syncService.roomListService())
+            try {
+                rooms.start()
+            } catch (t: Throwable) {
+                rooms.close()
+                throw t
+            }
+            return MatrixSession(client, rooms).also { it.watchSendQueues() }
+        }
+    }
+}

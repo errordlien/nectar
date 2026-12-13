@@ -1,5 +1,6 @@
 package app.nectar
 
+import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.core.matrix.PendingLogin
 import app.nectar.core.matrix.StaleOauthCallbackException
@@ -79,6 +80,11 @@ class SessionController(
 
     /** Authorization URLs the UI should open in a browser (Custom Tab). */
     val browserRequests: Flow<String> = _browserRequests.receiveAsFlow()
+
+    private val _session = MutableStateFlow<MatrixSession?>(null)
+
+    /** Chat list, conversations and media for the signed-in account; null while signed out or starting. */
+    val session: StateFlow<MatrixSession?> = _session.asStateFlow()
 
     init {
         scope.launch {
@@ -272,6 +278,7 @@ class SessionController(
                 }
             })
             service.start()
+            _session.value = MatrixSession.start(client, service)
         } catch (e: Exception) {
             _state.update { s -> if (s is AppState.LoggedIn) s.copy(syncState = SyncServiceState.ERROR) else s }
         }
@@ -279,6 +286,8 @@ class SessionController(
 
     /** Called with [mutex] held. */
     private suspend fun stopSync() {
+        _session.value?.close()
+        _session.value = null
         syncStateHandle?.cancel()
         syncStateHandle = null
         try {
