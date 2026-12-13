@@ -9,7 +9,7 @@ Jetpack Compose. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
 
 ## Status
 
-Foundation: password login to a homeserver, encrypted session storage, sync.
+Foundation: OAuth (Matrix Authentication Service) or password login to a homeserver, encrypted session storage, sync.
 
 ## Building
 
