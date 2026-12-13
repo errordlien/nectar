@@ -213,6 +213,7 @@ internal suspend fun Room.toSummary(): RoomSummary {
         isMuted = info.cachedUserDefinedNotificationMode == RoomNotificationMode.MUTE,
         isLowPriority = info.isLowPriority,
         isEncrypted = info.encryptionState == EncryptionState.ENCRYPTED,
+        joinedMembers = info.joinedMembersCount.toLong(),
     )
 }
 

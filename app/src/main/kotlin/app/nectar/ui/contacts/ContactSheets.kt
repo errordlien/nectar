@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -64,7 +68,7 @@ fun NetworkPickerSheet(
                 Avatar(item.name, item.avatarUrl, size = 40.dp)
                 Spacer(Modifier.width(16.dp))
                 Text(item.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                TextButton(onClick = onManage) { Text("Manage") }
+                TextButton(onClick = onManage) { Text("Linked accounts") }
             }
             item.rooms.forEach { room ->
                 Row(
@@ -105,8 +109,10 @@ fun NetworkPickerSheet(
 }
 
 /**
- * One person's accounts across networks, with unmerge per account and
- * "Merge with…" to pull in someone Nectar didn't match.
+ * One person's accounts across networks, with "Unlink" per account and
+ * "Link another contact…" to pull in someone Nectar didn't match.
+ * [startLinking] opens straight on the contact picker, for the "Link
+ * contact" shortcuts on the chat list, chat info and profiles.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,10 +124,11 @@ fun PersonSheet(
     onDismiss: () -> Unit,
     /** Opens a chat with one of this person's accounts; null hides the buttons. */
     onOpenRoom: ((String) -> Unit)? = null,
+    startLinking: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
-    var picking by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(startLinking) }
     fun run(action: suspend () -> Unit) {
         scope.launch {
             error = try {
@@ -178,7 +185,7 @@ fun PersonSheet(
                         TextButton(onClick = { onOpenRoom(room) }) { Text("Chat") }
                     }
                     if (person.identities.size > 1) {
-                        TextButton(onClick = { run { onUnmerge(person, identity.userId) } }) { Text("Unmerge") }
+                        TextButton(onClick = { run { onUnmerge(person, identity.userId) } }) { Text("Unlink") }
                     }
                 }
             }
@@ -188,9 +195,14 @@ fun PersonSheet(
             OutlinedButton(
                 onClick = { picking = true },
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-            ) { Text("Merge with another contact…") }
+            ) {
+                Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Link another contact…")
+            }
             Text(
-                "Merges sync to your other devices through your homeserver.",
+                "Linked accounts show as one person with one row in your chat list. " +
+                    "Links sync to your other devices through your homeserver.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 24.dp),
@@ -199,20 +211,22 @@ fun PersonSheet(
     }
 
     if (picking) {
-        MergePickerDialog(
+        LinkContactDialog(
             exclude = person,
             people = contacts.people,
             onPick = { other ->
                 picking = false
                 run { onMerge(person, other) }
             },
-            onDismiss = { picking = false },
+            // Opened only to link: cancelling the picker closes the lot.
+            onDismiss = { if (startLinking) onDismiss() else picking = false },
         )
     }
 }
 
+/** Pick the contact that is the same person as [exclude]. */
 @Composable
-private fun MergePickerDialog(
+fun LinkContactDialog(
     exclude: Person,
     people: List<Person>,
     onPick: (Person) -> Unit,
@@ -233,9 +247,14 @@ private fun MergePickerDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Merge ${exclude.name} with…") },
+        title = { Text("Link ${exclude.name} with…") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Pick the same person on another network.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -324,7 +343,7 @@ fun SuggestionsSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { run(s, onAccept) }, enabled = busy == null) { Text("Merge") }
+                        TextButton(onClick = { run(s, onAccept) }, enabled = busy == null) { Text("Link") }
                         TextButton(onClick = { run(s, onDismissSuggestion) }, enabled = busy == null) { Text("Not the same") }
                     }
                 }

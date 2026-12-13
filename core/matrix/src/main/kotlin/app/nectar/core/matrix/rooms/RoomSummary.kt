@@ -32,19 +32,38 @@ data class RoomSummary(
     val isMuted: Boolean = false,
     val isLowPriority: Boolean = false,
     val isEncrypted: Boolean = false,
+    /** Joined members including you; 0 when the SDK doesn't know yet. */
+    val joinedMembers: Long = 0,
 ) {
     val hasUnread: Boolean get() = unreadMessages > 0 || unreadMentions > 0 || isMarkedUnread
 
     /**
-     * The one other human in a DM, ignoring bridge bots. Null for groups, or
-     * when the SDK hasn't told us who's in the room yet.
+     * The one other human in a one-to-one chat, ignoring bridge bots. Null for
+     * groups, or when the SDK hasn't told us who's in the room yet.
+     *
+     * Bridges don't always flag their DM portals as direct (`m.direct` is only
+     * set with double puppeting), so a room of just you, one person and maybe
+     * the bridge bot counts too. Otherwise those chats could never be linked.
      */
     val dmPartner: RoomHero?
         get() {
-            if (!isDirect || isInvite) return null
+            if (isInvite) return null
             val people = heroes.filter { it.userId !in serviceMemberIds && !looksLikeBridgeBot(it.userId) }
-            return people.singleOrNull()
+            val partner = people.singleOrNull() ?: return null
+            return when {
+                isDirect -> partner
+                joinedMembers in 2..MAX_ONE_TO_ONE_MEMBERS && heroes.size.toLong() <= joinedMembers - 1 -> partner
+                else -> null
+            }
         }
+
+    /** True for a chat with exactly one other person (see [dmPartner]). */
+    val isOneToOne: Boolean get() = dmPartner != null
+
+    private companion object {
+        /** You, the other person and a bridge bot. */
+        const val MAX_ONE_TO_ONE_MEMBERS = 3L
+    }
 }
 
 /** Server-side filters the SDK applies to the room list. */

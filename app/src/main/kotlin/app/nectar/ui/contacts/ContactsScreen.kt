@@ -1,5 +1,6 @@
 package app.nectar.ui.contacts
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.CallMerge
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
@@ -61,8 +63,9 @@ import app.nectar.ui.rooms.EmptyState
 
 /**
  * Everyone you chat with, one entry per human across WhatsApp, Signal,
- * Telegram and the rest. Tap to see and unmerge their accounts; long-press
- * (or "Select") to pick two or more and merge them.
+ * Telegram and the rest. Tap to see and unlink their accounts; "Link
+ * contacts" (or a long-press) picks two or more and links them.
+ * (Called "merging" in code; "link" in the UI, which is what people search for.)
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -78,7 +81,14 @@ fun ContactsScreen(
     var confirmMerge by remember { mutableStateOf(false) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
     val runner = rememberActionRunner()
-    val selecting = selected.isNotEmpty()
+    // Link mode can be on with nothing picked yet (from the Link button).
+    var linkMode by rememberSaveable { mutableStateOf(false) }
+    val selecting = linkMode || selected.isNotEmpty()
+    fun endSelection() {
+        selected = emptyList()
+        linkMode = false
+    }
+    BackHandler(enabled = selecting) { endSelection() }
 
     val people = remember(state.people, query) {
         val q = query.trim()
@@ -124,24 +134,24 @@ fun ContactsScreen(
         val chosen = selected.mapNotNull { state.person(it) }
         AlertDialog(
             onDismissRequest = { confirmMerge = false },
-            title = { Text("Merge ${chosen.size} contacts?") },
+            title = { Text("Link ${chosen.size} contacts?") },
             text = {
                 Text(
                     "${chosen.joinToString(", ") { it.name }} will show as one person, with one row in your chat list. " +
-                        "You can unmerge any account later.",
+                        "You can unlink any account later.",
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirmMerge = false
                     val first = chosen.firstOrNull() ?: return@TextButton
-                    runner.run("Couldn't merge", onSuccess = {
-                        selected = emptyList()
-                        runner.toast("Merged into ${first.name}")
+                    runner.run("Couldn't link", onSuccess = {
+                        endSelection()
+                        runner.toast("Linked into ${first.name}")
                     }) {
                         chosen.drop(1).forEach { contacts.merge(first, it) }
                     }
-                }) { Text("Merge") }
+                }) { Text("Link") }
             },
             dismissButton = { TextButton(onClick = { confirmMerge = false }) { Text("Cancel") } },
         )
@@ -149,14 +159,15 @@ fun ContactsScreen(
     if (showHelp) {
         AlertDialog(
             onDismissRequest = { showHelp = false },
-            title = { Text("How contact merging works") },
+            title = { Text("How linking contacts works") },
             text = {
                 Text(
                     "Nectar groups the same person's accounts across bridges (WhatsApp, Signal, Telegram, Meta and more) " +
-                        "into one contact. It merges automatically when bridges share a phone number or email, and suggests " +
-                        "merges when names match.\n\nTo merge by hand: long-press a contact, pick the others, then tap Merge. " +
-                        "To split one off: tap the contact, then Unmerge.\n\nMerges are stored in your Matrix account, " +
-                        "so they follow you to other devices.",
+                        "into one contact. It links them automatically when bridges share a phone number or email, and " +
+                        "suggests links when names match.\n\nTo link by hand: tap Link contacts (or long-press a contact), " +
+                        "pick everyone who is the same person, then tap Link. You can also long-press a chat, or open a " +
+                        "chat's info, and pick Link contact.\n\nTo split one off: tap the contact, then Unlink.\n\n" +
+                        "Links are stored in your Matrix account, so they follow you to other devices.",
                 )
             },
             confirmButton = { TextButton(onClick = { showHelp = false }) { Text("Got it") } },
@@ -168,18 +179,23 @@ fun ContactsScreen(
             if (selecting) {
                 TopAppBar(
                     navigationIcon = {
-                        IconButton(onClick = { selected = emptyList() }) { Icon(Icons.Filled.Close, "Cancel selection") }
+                        IconButton(onClick = { endSelection() }) { Icon(Icons.Filled.Close, "Cancel selection") }
                     },
-                    title = { Text("${selected.size} selected") },
+                    title = { Text(if (selected.isEmpty()) "Link contacts" else "${selected.size} selected") },
                     actions = {
-                        TextButton(onClick = { confirmMerge = true }, enabled = selected.size >= 2) { Text("Merge") }
+                        TextButton(onClick = { confirmMerge = true }, enabled = selected.size >= 2) { Text("Link") }
                     },
                 )
             } else {
                 TopAppBar(
                     title = { Text("Contacts", fontWeight = FontWeight.SemiBold) },
                     actions = {
-                        TextButton(onClick = { showHelp = true }) { Text("How it works") }
+                        if (state.people.size >= 2) {
+                            IconButton(onClick = { linkMode = true }) {
+                                Icon(Icons.Outlined.Link, "Link contacts")
+                            }
+                        }
+                        IconButton(onClick = { showHelp = true }) { Icon(Icons.AutoMirrored.Outlined.HelpOutline, "How linking works") }
                     },
                 )
             }
@@ -187,9 +203,9 @@ fun ContactsScreen(
         floatingActionButton = {
             if (!selecting && state.people.size >= 2) {
                 ExtendedFloatingActionButton(
-                    onClick = { people.firstOrNull()?.let { selected = listOf(it.key) } },
-                    icon = { Icon(Icons.Outlined.CallMerge, null) },
-                    text = { Text("Merge contacts") },
+                    onClick = { linkMode = true },
+                    icon = { Icon(Icons.Outlined.Link, null) },
+                    text = { Text("Link contacts") },
                 )
             }
         },
@@ -212,7 +228,7 @@ fun ContactsScreen(
             )
             if (selecting) {
                 Text(
-                    "Pick everyone who is the same person, then tap Merge.",
+                    "Pick everyone who is the same person, then tap Link.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
@@ -228,7 +244,7 @@ fun ContactsScreen(
                         Icon(Icons.Outlined.People, null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            "${state.suggestions.size} suggested ${if (state.suggestions.size == 1) "merge" else "merges"}",
+                            "${state.suggestions.size} suggested ${if (state.suggestions.size == 1) "link" else "links"}",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.weight(1f),
@@ -241,7 +257,8 @@ fun ContactsScreen(
                 !state.loaded && state.people.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
                 people.isEmpty() -> EmptyState(
                     if (query.isBlank()) "No contacts yet" else "Nobody matches",
-                    if (query.isBlank()) "People you have direct chats with show up here, grouped across networks." else null,
+                    if (query.isBlank()) "People you have one-to-one chats with show up here, grouped across networks. " +
+                        "Once there are two or more, tap Link contacts to join the same person's accounts." else null,
                 )
                 else -> LazyColumn(Modifier.fillMaxSize()) {
                     items(people, key = { it.key }) { person ->
@@ -281,7 +298,7 @@ private fun PersonRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Select to merge")
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Select to link")
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

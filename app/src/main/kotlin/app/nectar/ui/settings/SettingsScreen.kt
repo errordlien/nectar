@@ -274,7 +274,7 @@ fun SettingsScreen(
             SectionHeader("Chats")
             SwitchRow(
                 Icons.Outlined.People,
-                "Merge contacts across networks",
+                "Group linked contacts in the chat list",
                 "One chat list row per person, with every network they're on",
                 prefs.mergeContactsInChatList,
             ) { v -> prefsStore.update { it.copy(mergeContactsInChatList = v) } }

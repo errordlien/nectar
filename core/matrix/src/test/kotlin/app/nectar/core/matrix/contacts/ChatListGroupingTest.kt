@@ -54,4 +54,30 @@ class ChatListGroupingTest {
         assertEquals("@a:hs", svc.dmPartner?.userId)
         assertNull(room("!g", null).dmPartner)
     }
+
+    @Test fun `bridged chats not flagged direct still count as one-to-one`() {
+        val portal = room("!wa", wa.userId, direct = false).copy(
+            heroes = listOf(RoomHero(wa.userId, null, null), RoomHero("@whatsappbot:hs", null, null)),
+            joinedMembers = 3,
+        )
+        assertEquals(wa.userId, portal.dmPartner?.userId)
+        // Unknown member count: don't guess.
+        assertNull(room("!wa", wa.userId, direct = false).dmPartner)
+        // A real group with two other people.
+        val group = room("!g", null, direct = false).copy(
+            heroes = listOf(RoomHero("@a:hs", null, null), RoomHero("@b:hs", null, null)),
+            joinedMembers = 3,
+        )
+        assertNull(group.dmPartner)
+        // Bigger rooms never count, even if heroes only name one person.
+        assertNull(room("!big", "@a:hs", direct = false).copy(joinedMembers = 12).dmPartner)
+    }
+
+    @Test fun `undirected bridged chats group into the person`() {
+        val rooms = listOf(
+            room("!sig", sig.userId, direct = false).copy(joinedMembers = 2),
+            room("!wa", wa.userId),
+        )
+        assertEquals(listOf("person:${sig.userId}"), ChatListGrouping.group(rooms, contacts).map { it.key })
+    }
 }

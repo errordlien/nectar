@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.VerifiedUser
 import app.nectar.ui.security.LocalSecurityActions
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,6 +39,7 @@ import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.account.UserProfile
 import app.nectar.core.matrix.contacts.Network
 import app.nectar.ui.components.ActionTile
+import app.nectar.ui.contacts.LinkContactDialog
 import app.nectar.ui.components.BadgedAvatar
 import app.nectar.ui.components.NetworkChip
 import app.nectar.ui.components.SettingsRow
@@ -65,6 +67,22 @@ fun UserProfileSheet(
     val network = person?.identities?.firstOrNull { it.userId == userId }?.network
         ?: Network.fromUserId(userId, session.userId.substringAfter(':', ""))
     val blocked = userId in ignored
+    var linking by remember { mutableStateOf(false) }
+
+    if (linking && person != null) {
+        LinkContactDialog(
+            exclude = person,
+            people = contacts.people,
+            onPick = { other ->
+                linking = false
+                runner.run("Couldn't link") {
+                    session.contacts.merge(person, other)
+                    runner.toast("Linked ${person.name} and ${other.name}")
+                }
+            },
+            onDismiss = { linking = false },
+        )
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -79,7 +97,7 @@ fun UserProfileSheet(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { networks.forEach { NetworkChip(it) } }
             if (person != null && person.identities.size > 1) {
                 Text(
-                    "Merged contact: ${person.identities.size} accounts",
+                    "Linked contact: ${person.identities.size} accounts",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -97,6 +115,9 @@ fun UserProfileSheet(
                     onDismiss()
                     security.verifyUser(userId)
                 })
+            }
+            if (person != null && userId != session.userId) {
+                ActionTile(Icons.Outlined.Link, "Link", onClick = { linking = true })
             }
             ActionTile(Icons.Outlined.ContentCopy, "Copy ID", onClick = {
                 clipboard.setText(AnnotatedString(userId))
