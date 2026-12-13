@@ -12,9 +12,6 @@ work = "2.12.0"
 matrixRustSdk = "26.12.02"
 # UnifiedPush connector (Maven Central). Push without Google services.
 unifiedpush = "3.3.6"
-# Vendored in third_party/maven. Must stay wire-compatible with the
-# rustls-platform-verifier linked into sdk-android; see third_party/README.md.
-rustlsPlatformVerifier = "0.1.1"
 junit = "4.13.2"
 orgJson = "20260814"
 
@@ -33,7 +30,6 @@ androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 unifiedpush-connector = { module = "org.unifiedpush.android:connector", version.ref = "unifiedpush" }
 matrix-rust-sdk = { module = "org.matrix.rustcomponents:sdk-android", version.ref = "matrixRustSdk" }
-rustls-platform-verifier = { module = "rustls:rustls-platform-verifier", version.ref = "rustlsPlatformVerifier" }
 junit = { module = "junit:junit", version.ref = "junit" }
 # Real org.json for JVM unit tests (android.jar only has stubs).
 org-json = { module = "org.json:json", version.ref = "orgJson" }

@@ -3,6 +3,7 @@ package app.nectar
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.core.matrix.PendingLogin
+import app.nectar.core.matrix.TlsDiagnostics
 import app.nectar.core.matrix.StaleOauthCallbackException
 import app.nectar.core.matrix.push.MatrixPush
 import app.nectar.core.matrix.scheduling.DeviceScheduler
@@ -278,7 +279,22 @@ class SessionController(
     private fun Throwable.userMessage(): String = when (this) {
         is OAuthException.Cancelled -> "Sign-in was cancelled."
         is OAuthException.NotSupported -> "This server doesn't support OAuth sign-in."
-        else -> message ?: toString()
+        else -> networkMessage(message ?: toString())
+    }
+
+    /**
+     * The SDK reports any connection problem as "error sending request for url
+     * (...)". Add the certificate reason when the TLS check refused it, or a
+     * hint otherwise.
+     */
+    private fun networkMessage(raw: String): String {
+        if (!raw.contains("error sending request", ignoreCase = true)) return raw
+        TlsDiagnostics.explain(raw)?.let { tls ->
+            return "Couldn't connect securely to ${tls.host}: ${tls.reason}." +
+                (tls.detail?.let { "\n\n$it" } ?: "")
+        }
+        return "Couldn't reach the server. Check the address, and that this phone can open it " +
+            "in a browser.\n\n$raw"
     }
 
 /**
