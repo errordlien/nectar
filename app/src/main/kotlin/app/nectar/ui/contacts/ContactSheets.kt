@@ -212,7 +212,16 @@ private fun MergePickerDialog(
 ) {
     var query by remember { mutableStateOf("") }
     val candidates = remember(people, query, exclude.key) {
-        people.filter { it.key != exclude.key && (query.isBlank() || it.name.contains(query.trim(), ignoreCase = true)) }
+        val q = query.trim()
+        // Any contact can be merged with any other, whatever network: match on
+        // name, Matrix id or network so two plain Matrix users are easy to find.
+        people.filter { p ->
+            p.key != exclude.key && (
+                q.isEmpty() ||
+                    p.name.contains(q, ignoreCase = true) ||
+                    p.identities.any { it.userId.contains(q, ignoreCase = true) || it.network.label.contains(q, ignoreCase = true) }
+                )
+        }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -222,7 +231,7 @@ private fun MergePickerDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Search contacts") },
+                    placeholder = { Text("Name, @user:server or network") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
