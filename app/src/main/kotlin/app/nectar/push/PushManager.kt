@@ -63,8 +63,8 @@ class PushManager(
     private val sessions: SessionController,
     private val calls: CallNotifier,
     private val messages: MessageNotifier,
-    /** The conversation on screen right now, which shouldn't notify. */
-    private val visibleRoomId: () -> String?,
+    /** True for rooms on screen right now (one chat, or a linked contact's merged chat), which shouldn't notify. */
+    private val isRoomVisible: (String) -> Boolean,
 ) {
     private val prefs = context.getSharedPreferences("push", Context.MODE_PRIVATE)
     private val mutex = Mutex()
@@ -205,7 +205,7 @@ class PushManager(
                 when (notification) {
                     is PushNotification.Call -> calls.onSignal(notification.signal)
                     is PushNotification.Message ->
-                        if (visibleRoomId() != roomId) messages.show(notification, push.userId)
+                        if (!isRoomVisible(roomId)) messages.show(notification, push.userId)
                     is PushNotification.Invite -> messages.showInvite(notification)
                 }
             } finally {

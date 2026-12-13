@@ -50,6 +50,16 @@ class RoomListRepository internal constructor(
     private var roomList: RoomList? = null
     private var entries: RoomListEntriesWithDynamicAdaptersResult? = null
     private var controller: RoomListDynamicEntriesController? = null
+    private var favouriteEntries: RoomListEntriesWithDynamicAdaptersResult? = null
+    private var favouriteController: RoomListDynamicEntriesController? = null
+
+    private val _favourites = MutableStateFlow<List<RoomSummary>>(emptyList())
+
+    /**
+     * Favourite chats, most recent first, independent of [setFilter] so the
+     * favourites row above the filter chips is always complete.
+     */
+    val favourites: StateFlow<List<RoomSummary>> = _favourites.asStateFlow()
 
     private val _state = MutableStateFlow(RoomListState())
     val state: StateFlow<RoomListState> = _state.asStateFlow()
@@ -58,6 +68,7 @@ class RoomListRepository internal constructor(
     private var query = ""
 
     private val updates = Channel<List<RoomListEntriesUpdate>>(Channel.UNLIMITED)
+    private val favouriteUpdates = Channel<List<RoomListEntriesUpdate>>(Channel.UNLIMITED)
 
     internal suspend fun start() {
         scope.launch {
@@ -88,6 +99,39 @@ class RoomListRepository internal constructor(
         controller = result.controller()
         // Nothing is emitted until a filter is set.
         applyFilter()
+        startFavourites(list)
+    }
+
+    /** A second stream over the same list, permanently filtered to favourites. */
+    private fun startFavourites(list: RoomList) {
+        scope.launch {
+            val rows = mutableListOf<RoomSummary>()
+            for (batch in favouriteUpdates) {
+                batch.forEach { rows.apply(it.toDiff()) }
+                _favourites.value = rows.toList()
+            }
+        }
+        val result = list.entriesWithDynamicAdapters(
+            FAVOURITES_PAGE_SIZE.toUInt(),
+            object : RoomListEntriesListener {
+                override fun onUpdate(roomEntriesUpdate: List<RoomListEntriesUpdate>) {
+                    favouriteUpdates.trySend(roomEntriesUpdate)
+                }
+            },
+        )
+        favouriteEntries = result
+        handles += result.entriesStream()
+        val favouriteFilter = result.controller().also { favouriteController = it }
+        favouriteFilter.setFilter(
+            RoomListEntriesDynamicFilterKind.All(
+                listOf(
+                    RoomListEntriesDynamicFilterKind.NonLeft,
+                    RoomListEntriesDynamicFilterKind.NonSpace,
+                    RoomListEntriesDynamicFilterKind.DeduplicateVersions,
+                    RoomListEntriesDynamicFilterKind.Favourite,
+                ),
+            ),
+        )
     }
 
     /** Narrows the list. [query] fuzzy-matches room names. */
@@ -180,8 +224,12 @@ class RoomListRepository internal constructor(
         handles.forEach { it.cancel() }
         handles.clear()
         updates.close()
+        favouriteUpdates.close()
         scope.cancel()
         entries?.destroy()
+        favouriteEntries?.destroy()
+        favouriteEntries = null
+        favouriteController = null
         roomList?.destroy()
         entries = null
         roomList = null
@@ -190,6 +238,7 @@ class RoomListRepository internal constructor(
 
     private companion object {
         const val PAGE_SIZE = 50
+        const val FAVOURITES_PAGE_SIZE = 100
     }
 }
 

@@ -5,6 +5,10 @@ import app.nectar.ui.components.ScrollingSheet
 import app.nectar.ui.components.isWideWindow
 import androidx.compose.foundation.layout.consumeWindowInsets
 import app.nectar.ui.components.ConversationWidth
+import app.nectar.ui.components.NetworkBadge
+import app.nectar.ui.components.NetworkChip
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -20,6 +24,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import app.nectar.ui.security.UnableToDecryptContent
+import app.nectar.calls.CallPermissions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -204,6 +209,8 @@ fun ConversationScreen(
     val scheduled by viewModel.scheduled.collectAsStateWithLifecycle()
     val ready by viewModel.ready.collectAsStateWithLifecycle()
     val typing by viewModel.typing.collectAsStateWithLifecycle()
+    val sendOptions by viewModel.sendOptions.collectAsStateWithLifecycle()
+    val sendRoom by viewModel.sendRoom.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -230,6 +237,13 @@ fun ConversationScreen(
     fun toast(message: String) {
         scope.launch { snackbar.showSnackbar(message) }
     }
+    fun startCall() {
+        val options = callOptions()
+        if (!placeCallDirectly(context, options)) callPicker = options
+    }
+    // Contacts (to find their "Voice call" row) and phone (Signal and Telegram
+    // guard their call screens with it). Either way, carry on with what we have.
+    val callPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { startCall() }
     fun openAttachment(body: MessageBody.Attachment, share: Boolean = false) {
         if (!share && (body.kind == AttachmentKind.Image || body.kind == AttachmentKind.Sticker)) {
             viewingImage = body
@@ -363,8 +377,12 @@ fun ConversationScreen(
                 },
                 actions = {
                     IconButton(onClick = {
-                        val options = callOptions()
-                        if (!placeCallDirectly(context, options)) callPicker = options
+                        val missing = CallPermissions.missing(context)
+                        if (missing.isNotEmpty() && CallPermissions.wouldHelp(callOptions())) {
+                            callPermissions.launch(missing)
+                        } else {
+                            startCall()
+                        }
                     }) { Icon(Icons.Outlined.Call, "Call") }
                     IconButton(onClick = onOpenScheduled) { Icon(Icons.Outlined.Schedule, "Scheduled messages") }
                     IconButton(onClick = onOpenDetails) { Icon(Icons.Outlined.Info, "Chat info") }
@@ -408,6 +426,21 @@ fun ConversationScreen(
             if (typing.isNotEmpty()) TypingRow(typing)
             if (scheduled.isNotEmpty()) ScheduledStrip(scheduled, onOpenScheduled)
             HorizontalDivider()
+            if (sendOptions.size > 1 && editing == null) {
+                // A reply has to stay in the room of the message it quotes.
+                val replyRoom = replyingTo?.roomId
+                val replyNetwork = replyingTo?.network
+                NetworkSwitcher(
+                    options = sendOptions,
+                    current = if (replyRoom != null && replyNetwork != null) {
+                        ComposerTarget(replyRoom, replyNetwork, automatic = false)
+                    } else {
+                        sendRoom
+                    },
+                    lockedByReply = replyRoom != null,
+                    onChoose = viewModel::chooseSendRoom,
+                )
+            }
             Composer(
                 enabled = ready,
                 replyingTo = replyingTo,
@@ -815,6 +848,10 @@ private fun SenderName(entry: TimelineEntry.Message) {
 @Composable
 private fun MetaLine(entry: TimelineEntry.Message, isRead: Boolean, color: Color, modifier: Modifier = Modifier) {
     Row(modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        entry.network?.let {
+            NetworkBadge(it, size = 14.dp)
+            Spacer(Modifier.width(4.dp))
+        }
         Text(
             buildString {
                 if (entry.isEdited) append("edited · ")
@@ -1421,6 +1458,79 @@ private fun LocationContent(body: MessageBody.Location, textColor: Color) {
         )
         if (point == null) {
             Text(body.body, style = MaterialTheme.typography.bodySmall, color = textColor.copy(alpha = 0.7f))
+        }
+    }
+}
+
+/**
+ * "Send via" for a linked contact's merged chat. Follows the network they
+ * last wrote on until you pick one; a reply always goes to the quoted
+ * message's network.
+ */
+@Composable
+private fun NetworkSwitcher(
+    options: List<SendOption>,
+    current: ComposerTarget?,
+    lockedByReply: Boolean,
+    onChoose: (String?) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (lockedByReply) "Replying on" else "Sending on",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(8.dp))
+        Box {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(enabled = !lockedByReply, onClickLabel = "Change network") { open = true },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                current?.let { NetworkChip(it.network) }
+                if (!lockedByReply) Icon(Icons.Filled.ArrowDropDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text("Automatic")
+                            Text(
+                                "Where they last messaged you",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    trailingIcon = { if (current?.automatic == true) Icon(Icons.Filled.Check, "Selected") },
+                    onClick = {
+                        open = false
+                        onChoose(null)
+                    },
+                )
+                options.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.network.label) },
+                        leadingIcon = { NetworkBadge(option.network, size = 20.dp) },
+                        trailingIcon = {
+                            if (current?.automatic == false && current.roomId == option.roomId) Icon(Icons.Filled.Check, "Selected")
+                        },
+                        onClick = {
+                            open = false
+                            onChoose(option.roomId)
+                        },
+                    )
+                }
+            }
+        }
+        if (current?.automatic == true && !lockedByReply) {
+            Spacer(Modifier.width(6.dp))
+            Text("auto", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
         }
     }
 }

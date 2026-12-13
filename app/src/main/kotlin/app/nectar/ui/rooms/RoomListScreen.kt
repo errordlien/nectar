@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -83,7 +87,6 @@ import app.nectar.ui.components.ActionRunner
 import app.nectar.ui.components.BadgedAvatar
 import app.nectar.ui.components.SettingsRow
 import app.nectar.ui.components.rememberActionRunner
-import app.nectar.ui.contacts.NetworkPickerSheet
 import app.nectar.ui.contacts.PersonSheet
 import app.nectar.ui.contacts.SuggestionsSheet
 import app.nectar.ui.contacts.networksLabel
@@ -109,14 +112,26 @@ fun RoomListScreen(
     val contacts = session.contacts
     val state by rooms.state.collectAsStateWithLifecycle()
     val profile by session.account.profile.collectAsStateWithLifecycle()
+    // Favourites have their own row now, so an old saved "Favourites" filter falls back to All.
     var filter by rememberSaveable { mutableStateOf(RoomFilter.All) }
+    if (filter == RoomFilter.Favourites) filter = RoomFilter.All
     var query by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(filter, query) { rooms.setFilter(filter, query) }
     val people by contacts.state.collectAsStateWithLifecycle()
-    val items = remember(state.rooms, people, mergeContacts) { ChatListGrouping.group(state.rooms, people, mergeContacts) }
+    val favouriteRooms by rooms.favourites.collectAsStateWithLifecycle()
+    val favourites = remember(favouriteRooms, people, mergeContacts) {
+        ChatListGrouping.group(favouriteRooms, people, mergeContacts)
+    }
+    // While not searching, favourites live in the row above the filters instead of the list.
+    val showFavouritesRow = query.isBlank() && favourites.isNotEmpty()
+    val items = remember(state.rooms, people, mergeContacts, showFavouritesRow) {
+        val grouped = ChatListGrouping.group(state.rooms, people, mergeContacts)
+        if (showFavouritesRow) grouped.filterNot { item -> item.rooms.any { it.isFavourite } } else grouped
+    }
+    // A linked contact opens as one chat that merges all their networks.
+    val openItem: (ChatListItem) -> Unit = { item -> onOpenRoom(item.primary.roomId) }
     val runner = rememberActionRunner()
 
-    var pickingFor by remember { mutableStateOf<String?>(null) }
     var managing by rememberSaveable { mutableStateOf<String?>(null) }
     /** Open [managing] straight on the "Link with…" picker. */
     var linking by rememberSaveable { mutableStateOf(false) }
@@ -124,21 +139,6 @@ fun RoomListScreen(
     var actionsFor by remember { mutableStateOf<ChatListItem?>(null) }
     var confirmLeave by remember { mutableStateOf<RoomSummary?>(null) }
 
-    items.firstOrNull { it.key == pickingFor }?.let { item ->
-        NetworkPickerSheet(
-            item = item,
-            onOpenRoom = {
-                pickingFor = null
-                onOpenRoom(it)
-            },
-            onManage = {
-                pickingFor = null
-                linking = false
-                managing = item.person?.key
-            },
-            onDismiss = { pickingFor = null },
-        )
-    }
     managing?.let { key ->
         val person = people.person(key)
         if (person == null) {
@@ -249,13 +249,21 @@ fun RoomListScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
             )
+            if (showFavouritesRow) {
+                FavouritesRow(
+                    favourites = favourites,
+                    ownUserId = session.userId,
+                    onOpen = openItem,
+                    onLongPress = { actionsFor = it },
+                )
+            }
             Row(
                 Modifier
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                RoomFilter.entries.filter { it != RoomFilter.All }.forEach { option ->
+                RoomFilter.entries.filter { it != RoomFilter.All && it != RoomFilter.Favourites }.forEach { option ->
                     FilterChip(
                         selected = filter == option,
                         onClick = { filter = if (filter == option) RoomFilter.All else option },
@@ -279,9 +287,7 @@ fun RoomListScreen(
                     loadedRooms = state.rooms.size,
                     ownUserId = session.userId,
                     listState = listState,
-                    onOpen = { item ->
-                        if (item.rooms.size == 1) onOpenRoom(item.primary.roomId) else pickingFor = item.key
-                    },
+                    onOpen = openItem,
                     onLongPress = { actionsFor = it },
                     onAccept = { room ->
                         runner.run("Couldn't join", onSuccess = { onOpenRoom(room.roomId) }) {
@@ -343,6 +349,66 @@ fun EmptyState(title: String, body: String?) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
+        }
+    }
+}
+
+/**
+ * Favourite chats as a scrolling row of avatars above the filter chips, like
+ * pinned chats in Signal or Beeper. Tap opens, long-press shows chat options.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FavouritesRow(
+    favourites: List<ChatListItem>,
+    ownUserId: String,
+    onOpen: (ChatListItem) -> Unit,
+    onLongPress: (ChatListItem) -> Unit,
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp),
+    ) {
+        items(favourites, key = { it.key }) { item ->
+            Column(
+                Modifier
+                    .width(76.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .combinedClickable(
+                        onClick = { onOpen(item) },
+                        onLongClick = { onLongPress(item) },
+                        onLongClickLabel = "Chat options",
+                    )
+                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box {
+                    BadgedAvatar(item.name, item.avatarUrl, itemNetworks(item, ownUserId), size = 56.dp)
+                    val muted = item.rooms.all { it.isMuted }
+                    val badge = Modifier.align(Alignment.TopEnd)
+                    when {
+                        item.unreadMentions > 0 -> Badge(badge, containerColor = MaterialTheme.colorScheme.error) { Text("@") }
+                        item.unreadMessages > 0 -> Badge(
+                            badge,
+                            containerColor = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ) { Text(if (item.unreadMessages > 99) "99+" else item.unreadMessages.toString()) }
+                        item.isMarkedUnread -> Badge(badge, containerColor = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                Spacer(Modifier.size(4.dp))
+                Text(
+                    item.name.substringBefore(' ').ifBlank { item.name },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (item.hasUnread) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }

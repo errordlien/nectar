@@ -157,6 +157,11 @@ fun SignedInRoot(
         (app as NectarApplication).visibleRoomId = openRoomId
         onPauseOrDispose { (app as NectarApplication).visibleRoomId = null }
     }
+    val linkedRoomIds by conversations.openRoomIds.collectAsStateWithLifecycle()
+    LifecycleResumeEffect(linkedRoomIds) {
+        (app as NectarApplication).visibleLinkedRoomIds = linkedRoomIds.toSet()
+        onPauseOrDispose { (app as NectarApplication).visibleLinkedRoomIds = emptySet() }
+    }
     LaunchedEffect(session, openRoomId) {
         if (openRoomId != null) conversations.open(session, openRoomId) else conversations.closeConversation()
     }
