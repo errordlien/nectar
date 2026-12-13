@@ -4,6 +4,7 @@ import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.core.matrix.PendingLogin
 import app.nectar.core.matrix.StaleOauthCallbackException
+import app.nectar.core.matrix.push.MatrixPush
 import app.nectar.core.matrix.scheduling.DeviceScheduler
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -12,11 +13,14 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.OAuthException
 import org.matrix.rustcomponents.sdk.SyncService
@@ -91,6 +95,29 @@ class SessionController(
 
     /** Chat list, conversations and media for the signed-in account; null while signed out or starting. */
     val session: StateFlow<MatrixSession?> = _session.asStateFlow()
+
+    private val _push = MutableStateFlow<MatrixPush?>(null)
+
+    /** Push (pusher registration, fetching pushed events) for the signed-in account. */
+    val push: StateFlow<MatrixPush?> = _push.asStateFlow()
+
+    /**
+     * Waits for the stored session to be restored and sync to be set up, which
+     * is what happens when a push starts the app from cold. Null if nobody is
+     * signed in or start-up doesn't finish within [timeoutMillis].
+     */
+    suspend fun awaitPush(timeoutMillis: Long = 20_000): MatrixPush? = withTimeoutOrNull(timeoutMillis) {
+        combine(_state, _push) { state, push ->
+            when {
+                push != null -> Ready(push)
+                state is AppState.LoggedOut -> Ready(null)
+                state is AppState.LoggedIn && state.syncState == SyncServiceState.ERROR -> Ready(null)
+                else -> null
+            }
+        }.first { it != null }?.push
+    }
+
+    private class Ready(val push: MatrixPush?)
 
     init {
         scope.launch {
@@ -298,6 +325,7 @@ class SessionController(
             // back, instead of stopping in ERROR and needing a manual restart.
             val service = client.syncService().withOfflineMode().finish()
             syncService = service
+            _push.value = MatrixPush(client, service)
             syncStateHandle = service.state(object : SyncServiceStateObserver {
                 override fun onUpdate(state: SyncServiceState) {
                     _state.update { s -> if (s is AppState.LoggedIn) s.copy(syncState = state) else s }
@@ -312,6 +340,8 @@ class SessionController(
 
     /** Called with [mutex] held. */
     private suspend fun stopSync() {
+        _push.value?.close()
+        _push.value = null
         _session.value?.close()
         _session.value = null
         syncStateHandle?.cancel()

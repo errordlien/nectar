@@ -1,0 +1,281 @@
+package app.nectar.push
+
+import android.app.Activity
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.PowerManager
+import app.nectar.SessionController
+import app.nectar.calls.CallNotifier
+import app.nectar.core.matrix.push.PushGateway
+import app.nectar.core.matrix.push.PushNotification
+import app.nectar.core.matrix.push.PushPayload
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.unifiedpush.android.connector.FailedReason
+import org.unifiedpush.android.connector.UnifiedPush
+import org.unifiedpush.android.connector.data.ResolvedDistributor
+
+/** Where push stands, for the Notifications screen. */
+sealed interface PushStatus {
+    /** Signed out, or not looked at yet. */
+    data object Idle : PushStatus
+
+    /** The user switched push off in Nectar. */
+    data object Off : PushStatus
+
+    /** No UnifiedPush distributor app is installed. */
+    data object NoDistributor : PushStatus
+
+    /** Distributors are installed but the user hasn't picked one. */
+    data object NotChosen : PushStatus
+
+    data class Registering(val distributor: String) : PushStatus
+
+    data class Active(val distributor: String, val gateway: String) : PushStatus
+
+    data class Failed(val distributor: String?, val message: String) : PushStatus
+}
+
+/**
+ * UnifiedPush for Nectar: picks the distributor, registers the Matrix pusher
+ * with the homeserver, and turns pushes into notifications.
+ *
+ * Flow: [UnifiedPush.register] → distributor calls back with an endpoint →
+ * we find the Matrix gateway for it → `set_pusher` on the homeserver. Later
+ * the homeserver pushes `{room_id, event_id}` through the gateway; we fetch and
+ * decrypt that event with the SDK and show it (or ring, for calls).
+ */
+class PushManager(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val sessions: SessionController,
+    private val calls: CallNotifier,
+    private val messages: MessageNotifier,
+    /** The conversation on screen right now, which shouldn't notify. */
+    private val visibleRoomId: () -> String?,
+) {
+    private val prefs = context.getSharedPreferences("push", Context.MODE_PRIVATE)
+    private val mutex = Mutex()
+
+    private val _status = MutableStateFlow<PushStatus>(PushStatus.Idle)
+    val status: StateFlow<PushStatus> = _status.asStateFlow()
+
+    /** Called once the account's session is up (sign-in, or app start). */
+    fun onSignedIn() {
+        if (prefs.getBoolean(KEY_OFF, false)) {
+            _status.value = PushStatus.Off
+            return
+        }
+        val saved = UnifiedPush.getAckDistributor(context)
+        if (saved != null) {
+            // Re-register every start: the distributor re-sends the endpoint and
+            // we re-set the pusher, which repairs one the server dropped.
+            register(saved)
+            return
+        }
+        when (val resolved = UnifiedPush.resolveDefaultDistributor(context)) {
+            is ResolvedDistributor.Found -> {
+                UnifiedPush.saveDistributor(context, resolved.packageName)
+                register(resolved.packageName)
+            }
+            // Asking means an OS chooser; leave that to the Notifications screen.
+            ResolvedDistributor.ToSelect -> _status.value = PushStatus.NotChosen
+            ResolvedDistributor.NoneAvailable -> _status.value = PushStatus.NoDistributor
+        }
+    }
+
+    /** Signed out: the server dropped our pushers with the device; drop the registration too. */
+    fun onSignedOut() {
+        runCatching { UnifiedPush.unregister(context) }
+        prefs.edit().remove(KEY_ENDPOINT).remove(KEY_GATEWAY).apply()
+        messages.clearAll()
+        _status.value = PushStatus.Idle
+    }
+
+    /** "Choose push service": the user's default distributor, or the OS chooser. */
+    fun choose(activity: Activity) {
+        prefs.edit().putBoolean(KEY_OFF, false).apply()
+        UnifiedPush.tryUseCurrentOrDefaultDistributor(activity) { ok ->
+            val distributor = UnifiedPush.getAckDistributor(context) ?: UnifiedPush.getSavedDistributor(context)
+            if (ok && distributor != null) register(distributor) else refreshIdleStatus()
+        }
+    }
+
+    /** "Change push service": always offers the choice again. */
+    fun change(activity: Activity) {
+        prefs.edit().putBoolean(KEY_OFF, false).apply()
+        UnifiedPush.tryPickDistributor(activity) { ok ->
+            val distributor = UnifiedPush.getSavedDistributor(context)
+            if (ok && distributor != null) register(distributor) else refreshIdleStatus()
+        }
+    }
+
+    /** Stops push for this device: removes the pusher, then the registration. */
+    fun turnOff() {
+        prefs.edit().putBoolean(KEY_OFF, true).apply()
+        _status.value = PushStatus.Off
+        scope.launch {
+            mutex.withLock {
+                removeCurrentPusher()
+                runCatching { UnifiedPush.unregister(context) }
+            }
+        }
+    }
+
+    // ---- From NectarPushService -------------------------------------------------
+
+    fun onNewEndpoint(endpoint: String) {
+        scope.launch {
+            mutex.withLock {
+                if (prefs.getBoolean(KEY_OFF, false)) return@withLock
+                val distributor = UnifiedPush.getAckDistributor(context)
+                val push = sessions.awaitPush() ?: return@withLock
+                try {
+                    val gateway = discoverGateway(endpoint)
+                    push.registerPusher(endpoint, gateway, deviceName(), Locale.getDefault().toLanguageTag())
+                    val old = prefs.getString(KEY_ENDPOINT, null)
+                    if (old != null && old != endpoint) runCatching { push.removePusher(old) }
+                    prefs.edit().putString(KEY_ENDPOINT, endpoint).putString(KEY_GATEWAY, gateway).apply()
+                    _status.value = PushStatus.Active(label(distributor), gateway)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _status.value = PushStatus.Failed(
+                        distributor?.let(::label),
+                        "Your homeserver didn't accept the push registration: ${e.message ?: e}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun onRegistrationFailed(reason: FailedReason) {
+        val distributor = UnifiedPush.getSavedDistributor(context)?.let(::label)
+        _status.value = PushStatus.Failed(
+            distributor,
+            when (reason) {
+                FailedReason.NETWORK -> "The push service couldn't be reached. Nectar will try again next time it starts."
+                FailedReason.ACTION_REQUIRED -> "Open ${distributor ?: "your push app"} and finish setting it up, then try again."
+                FailedReason.VAPID_REQUIRED -> "This push service needs a VAPID key, which Matrix pushers don't use. Pick another one."
+                else -> "The push service refused the registration."
+            },
+        )
+    }
+
+    fun onUnregistered() {
+        scope.launch {
+            mutex.withLock {
+                removeCurrentPusher()
+                if (!prefs.getBoolean(KEY_OFF, false)) refreshIdleStatus()
+            }
+        }
+    }
+
+    /** A push arrived. Runs the fetch under a wake lock; the connector only holds one for 10 s. */
+    fun onMessage(content: ByteArray) {
+        val payload = PushPayload.parse(content.decodeToString()) ?: return
+        if (payload.isBadgeOnly) {
+            // Everything was read elsewhere: clear what we're showing.
+            if (payload.unread == 0) messages.clearAll()
+            return
+        }
+        val roomId = payload.roomId ?: return
+        val eventId = payload.eventId ?: return
+        val wakeLock = (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nectar:push")
+            .apply { acquire(FETCH_WAKE_MS) }
+        scope.launch {
+            try {
+                val push = sessions.awaitPush() ?: return@launch
+                val notification = withContext(Dispatchers.IO) {
+                    runCatching { push.fetch(roomId, eventId) }.getOrNull()
+                } ?: return@launch
+                when (notification) {
+                    is PushNotification.Call -> calls.onSignal(notification.signal)
+                    is PushNotification.Message ->
+                        if (visibleRoomId() != roomId) messages.show(notification, push.userId)
+                    is PushNotification.Invite -> messages.showInvite(notification)
+                }
+            } finally {
+                if (wakeLock.isHeld) wakeLock.release()
+            }
+        }
+    }
+
+    // ---- Helpers ------------------------------------------------------------------
+
+    private fun register(distributor: String) {
+        _status.value = PushStatus.Registering(label(distributor))
+        UnifiedPush.register(context, messageForDistributor = "Nectar")
+    }
+
+    private fun refreshIdleStatus() {
+        _status.value = when (UnifiedPush.resolveDefaultDistributor(context)) {
+            ResolvedDistributor.NoneAvailable -> PushStatus.NoDistributor
+            else -> PushStatus.NotChosen
+        }
+    }
+
+    /** Called with [mutex] held. */
+    private suspend fun removeCurrentPusher() {
+        val endpoint = prefs.getString(KEY_ENDPOINT, null) ?: return
+        sessions.push.value?.let { push -> runCatching { push.removePusher(endpoint) } }
+        prefs.edit().remove(KEY_ENDPOINT).remove(KEY_GATEWAY).apply()
+    }
+
+    /** The push server's own Matrix gateway if it has one, else UnifiedPush's public one. */
+    private suspend fun discoverGateway(endpoint: String): String = withContext(Dispatchers.IO) {
+        val url = PushGateway.discoveryUrl(endpoint) ?: return@withContext PushGateway.FALLBACK
+        val body = try {
+            val connection = URL(url).openConnection() as HttpURLConnection
+            try {
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 10_000
+                if (connection.responseCode == 200) connection.inputStream.bufferedReader().use { it.readText() } else null
+            } finally {
+                connection.disconnect()
+            }
+        } catch (_: Exception) {
+            null
+        }
+        if (PushGateway.isMatrixGateway(body)) url else PushGateway.FALLBACK
+    }
+
+    private fun label(packageName: String?): String {
+        if (packageName == null) return "push service"
+        if (packageName == context.packageName) return "Nectar"
+        return try {
+            val pm = context.packageManager
+            val info = if (Build.VERSION.SDK_INT >= 33) {
+                pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationInfo(packageName, 0)
+            }
+            pm.getApplicationLabel(info).toString()
+        } catch (_: Exception) {
+            packageName
+        }
+    }
+
+    private fun deviceName() = "Nectar on ${Build.MANUFACTURER} ${Build.MODEL}".trim()
+
+    private companion object {
+        const val KEY_ENDPOINT = "endpoint"
+        const val KEY_GATEWAY = "gateway"
+        const val KEY_OFF = "off"
+        const val FETCH_WAKE_MS = 60_000L
+    }
+}

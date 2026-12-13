@@ -1,0 +1,40 @@
+package app.nectar.core.matrix.push
+
+import app.nectar.core.matrix.calls.CallSignal
+
+/** What a push turned out to be, once the event was fetched and decrypted. */
+sealed interface PushNotification {
+    val roomId: String
+    val eventId: String
+
+    /** A call (bridged notice or MatrixRTC ring): goes to call redirect. */
+    data class Call(val signal: CallSignal) : PushNotification {
+        override val roomId get() = signal.roomId
+        override val eventId get() = signal.eventId
+    }
+
+    data class Message(
+        override val roomId: String,
+        override val eventId: String,
+        val roomName: String,
+        val roomAvatarUrl: String?,
+        val isDirect: Boolean,
+        val senderId: String,
+        val senderName: String,
+        val senderAvatarUrl: String?,
+        /** A short, plain-text preview ("Sent a photo" for media). */
+        val body: String,
+        val timestampMillis: Long,
+        /** False when push rules say "notify silently". */
+        val isNoisy: Boolean,
+        val mentionsMe: Boolean,
+    ) : PushNotification
+
+    data class Invite(
+        override val roomId: String,
+        override val eventId: String,
+        val roomName: String,
+        val isDirect: Boolean,
+        val inviterName: String,
+    ) : PushNotification
+}
