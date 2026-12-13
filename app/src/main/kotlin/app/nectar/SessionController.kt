@@ -2,23 +2,46 @@ package app.nectar
 
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.MatrixSessionManager
+import app.nectar.core.matrix.PendingLogin
+import app.nectar.core.matrix.StaleOauthCallbackException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.matrix.rustcomponents.sdk.Client
+import org.matrix.rustcomponents.sdk.OAuthException
 import org.matrix.rustcomponents.sdk.SyncService
 import org.matrix.rustcomponents.sdk.SyncServiceState
 import org.matrix.rustcomponents.sdk.SyncServiceStateObserver
 import org.matrix.rustcomponents.sdk.TaskHandle
 
+/** Where the user is in the sign-in flow. */
+sealed interface LoginStep {
+    /** Asking which homeserver to use. */
+    data object ChooseServer : LoginStep
+
+    /** Server found; showing the login methods it offers. */
+    data class ChooseMethod(
+        val homeserver: String,
+        val password: Boolean,
+        val oauth: Boolean,
+    ) : LoginStep
+
+    /** OAuth page opened in the browser; waiting for it to redirect back. */
+    data class AwaitingBrowser(val homeserver: String) : LoginStep
+}
+
 sealed interface AppState {
     data object Loading : AppState
     data class LoggedOut(
+        val step: LoginStep = LoginStep.ChooseServer,
         val busy: Boolean = false,
         val error: String? = null,
     ) : AppState
@@ -35,8 +58,10 @@ sealed interface AppState {
  * [NectarApplication] (not a ViewModel) so there's exactly one client per
  * process, whatever happens to activities.
  *
- * Login, restore and logout run one at a time under [mutex], so a logout can't
- * interleave with sync start-up or with a later login.
+ * Discovery, login (password or OAuth), restore and logout run one at a time
+ * under [mutex], so a logout can't interleave with sync start-up or with a
+ * later login. A login in progress keeps its [PendingLogin] here, because the
+ * OAuth redirect must be completed on the client that started it.
  */
 class SessionController(
     private val sessionManager: MatrixSessionManager,
@@ -49,6 +74,12 @@ class SessionController(
     private var client: Client? = null
     private var syncService: SyncService? = null
     private var syncStateHandle: TaskHandle? = null
+    private var pending: PendingLogin? = null
+
+    private val _browserRequests = Channel<String>(Channel.BUFFERED)
+
+    /** Authorization URLs the UI should open in a browser (Custom Tab). */
+    val browserRequests: Flow<String> = _browserRequests.receiveAsFlow()
 
     private val _session = MutableStateFlow<MatrixSession?>(null)
 
@@ -64,21 +95,157 @@ class SessionController(
         }
     }
 
-    fun login(server: String, username: String, password: String) {
-        val current = _state.value
-        if (current !is AppState.LoggedOut || current.busy) return
-        if (server.isBlank() || username.isBlank() || password.isEmpty()) {
-            _state.value = AppState.LoggedOut(error = "Server, username and password are all required.")
+    /** Step 1: resolve the homeserver and find its login methods. */
+    fun discover(server: String) {
+        val current = loggedOutIdle() ?: return
+        if (server.isBlank()) {
+            _state.value = current.copy(error = "Enter your homeserver.")
             return
         }
+        _state.value = current.copy(busy = true, error = null)
+        scope.launch {
+            mutex.withLock {
+                pending?.let { sessionManager.abandon(it) }
+                pending = null
+                runCatching { sessionManager.discover(server) }
+                    .onSuccess {
+                        pending = it
+                        _state.value = AppState.LoggedOut(step = it.methodStep())
+                    }
+                    .onFailure { _state.value = AppState.LoggedOut(error = it.userMessage()) }
+            }
+        }
+    }
+
+    /** Back from choosing a method to choosing a server. */
+    fun changeServer() {
+        loggedOutIdle() ?: return
         _state.value = AppState.LoggedOut(busy = true)
         scope.launch {
             mutex.withLock {
-                runCatching { sessionManager.loginWithPassword(server, username, password) }
-                    .onSuccess { startSession(it) }
-                    .onFailure { _state.value = AppState.LoggedOut(error = it.message ?: it.toString()) }
+                pending?.let { sessionManager.abandon(it) }
+                pending = null
+                _state.value = AppState.LoggedOut()
             }
         }
+    }
+
+    fun loginWithPassword(username: String, password: String) {
+        val current = loggedOutIdle() ?: return
+        if (current.step !is LoginStep.ChooseMethod) return
+        if (username.isBlank() || password.isEmpty()) {
+            _state.value = current.copy(error = "Username and password are both required.")
+            return
+        }
+        _state.value = current.copy(busy = true, error = null)
+        scope.launch {
+            mutex.withLock {
+                val login = pending ?: return@withLock restartLogin()
+                runCatching { sessionManager.loginWithPassword(login, username, password) }
+                    .onSuccess {
+                        pending = null
+                        startSession(it)
+                    }
+                    .onFailure { _state.value = current.copy(busy = false, error = it.userMessage()) }
+            }
+        }
+    }
+
+    /**
+     * Starts OAuth login: builds the authorization URL and asks the UI (via
+     * [browserRequests]) to open it in a Custom Tab.
+     */
+    fun startOauth() {
+        val current = loggedOutIdle() ?: return
+        val homeserver = when (val step = current.step) {
+            is LoginStep.ChooseMethod -> step.homeserver
+            is LoginStep.AwaitingBrowser -> step.homeserver
+            LoginStep.ChooseServer -> return
+        }
+        _state.value = current.copy(busy = true, error = null)
+        scope.launch {
+            mutex.withLock {
+                val login = pending ?: return@withLock restartLogin()
+                runCatching { sessionManager.startOauth(login) }
+                    .onSuccess { url ->
+                        _state.value = AppState.LoggedOut(step = LoginStep.AwaitingBrowser(homeserver))
+                        _browserRequests.send(url)
+                    }
+                    .onFailure {
+                        _state.value = AppState.LoggedOut(step = login.methodStep(), error = it.userMessage())
+                    }
+            }
+        }
+    }
+
+    /** The browser redirected back to the app with [callbackUrl]. */
+    fun onOauthCallback(callbackUrl: String) {
+        scope.launch {
+            mutex.withLock {
+                val current = _state.value as? AppState.LoggedOut ?: return@withLock
+                val login = pending
+                if (login == null || current.step !is LoginStep.AwaitingBrowser) {
+                    // Usually the process was killed while the browser was open,
+                    // which loses the in-memory login state the callback needs.
+                    _state.value = current.copy(
+                        busy = false,
+                        error = "That sign-in didn't finish in time. Please try again.",
+                    )
+                    return@withLock
+                }
+                _state.value = current.copy(busy = true, error = null)
+                runCatching { sessionManager.finishOauth(login, callbackUrl) }
+                    .onSuccess {
+                        pending = null
+                        startSession(it)
+                    }
+                    .onFailure {
+                        _state.value = if (it is StaleOauthCallbackException) {
+                            // Leftover tab from a replaced attempt: keep waiting for the current one.
+                            current.copy(busy = false)
+                        } else {
+                            AppState.LoggedOut(step = login.methodStep(), error = it.userMessage())
+                        }
+                    }
+            }
+        }
+    }
+
+    /** User gave up on the browser step. */
+    fun cancelOauth() {
+        val current = loggedOutIdle() ?: return
+        if (current.step !is LoginStep.AwaitingBrowser) return
+        _state.value = current.copy(busy = true)
+        scope.launch {
+            mutex.withLock {
+                val login = pending ?: return@withLock restartLogin()
+                sessionManager.cancelOauth(login)
+                _state.value = AppState.LoggedOut(step = login.methodStep())
+            }
+        }
+    }
+
+    /** The UI couldn't open a browser for the OAuth step. */
+    fun onBrowserUnavailable() {
+        val current = _state.value as? AppState.LoggedOut ?: return
+        _state.value = current.copy(error = "No web browser is installed, which OAuth sign-in needs.")
+    }
+
+    private fun loggedOutIdle(): AppState.LoggedOut? =
+        (_state.value as? AppState.LoggedOut)?.takeUnless { it.busy }
+
+    /** Called with [mutex] held, when the pending login vanished unexpectedly. */
+    private fun restartLogin() {
+        _state.value = AppState.LoggedOut(error = "Sign-in was interrupted. Please start again.")
+    }
+
+    private fun PendingLogin.methodStep() =
+        LoginStep.ChooseMethod(homeserver, password = supportsPassword, oauth = supportsOauth)
+
+    private fun Throwable.userMessage(): String = when (this) {
+        is OAuthException.Cancelled -> "Sign-in was cancelled."
+        is OAuthException.NotSupported -> "This server doesn't support OAuth sign-in."
+        else -> message ?: toString()
     }
 
     fun logout() {
