@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.outlined.AddReaction
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Call
@@ -139,7 +140,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.scheduling.ScheduledMessage
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.compose.runtime.DisposableEffect
+import androidx.core.content.ContextCompat
 import app.nectar.calls.ChatCallOption
+import app.nectar.voice.VoiceRecorder
+import app.nectar.voice.VoiceRecording
 import app.nectar.ui.location.LocationPickerDialog
 import app.nectar.ui.location.OsmMap
 import app.nectar.ui.location.openLocation
@@ -428,6 +435,10 @@ fun ConversationScreen(
                 onTyping = viewModel::setTyping,
                 onPickLocation = { pickingLocation = true },
                 onCreatePoll = { creatingPoll = true },
+                onSendVoice = { recording ->
+                    viewModel.sendVoice(recording, (replyingTo?.id as? EventRef.Remote)?.eventId)
+                    replyingTo = null
+                },
             )
         }
     }
@@ -717,7 +728,17 @@ private fun MessageRow(
                                 Spacer(Modifier.height(6.dp))
                             }
                             val poll = entry.body as? MessageBody.Poll
-                            if (poll != null) {
+                            val voice = entry.body as? MessageBody.Voice
+                            if (voice != null) {
+                                val playback by viewModel.voicePlayback.collectAsStateWithLifecycle()
+                                VoiceContent(
+                                    body = voice,
+                                    playback = playback?.takeIf { it.key == entry.key },
+                                    textColor = textColor,
+                                    onToggle = { viewModel.toggleVoice(entry.key, voice) },
+                                    onSeek = { viewModel.seekVoice(entry.key, voice, it) },
+                                )
+                            } else if (poll != null) {
                                 PollContent(
                                     poll = poll,
                                     textColor = textColor,
@@ -924,6 +945,7 @@ private fun MessageContent(body: MessageBody, textColor: Color) {
         )
         is MessageBody.Attachment -> Attachment(body)
         is MessageBody.Location -> LocationContent(body, textColor)
+        is MessageBody.Voice -> VoiceContent(body, null, textColor, onToggle = {}, onSeek = {})
         is MessageBody.Poll -> PollContent(body, textColor, canVote = false, onVote = {}, onEnd = null)
         MessageBody.Redacted -> Text("Message deleted", fontStyle = FontStyle.Italic, color = textColor.copy(alpha = 0.7f))
         is MessageBody.UnableToDecrypt -> UnableToDecryptContent(body.reason)
@@ -1141,7 +1163,40 @@ private fun Composer(
     onTyping: (Boolean) -> Unit,
     onPickLocation: () -> Unit,
     onCreatePoll: () -> Unit,
+    onSendVoice: (VoiceRecording) -> Unit,
 ) {
+    val context = LocalContext.current
+    val composerScope = rememberCoroutineScope()
+    val recorder = remember { VoiceRecorder(context.applicationContext, composerScope) }
+    var isRecording by remember { mutableStateOf(false) }
+    var micError by remember { mutableStateOf<String?>(null) }
+    fun startRecording() {
+        try {
+            recorder.start()
+            isRecording = true
+        } catch (e: Exception) {
+            micError = "Couldn't start recording: ${e.message ?: e}"
+        }
+    }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startRecording() else micError = "Nectar needs microphone access to record voice messages."
+    }
+    fun requestRecording() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startRecording()
+        } else {
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    // Leaving the chat mid-recording throws it away.
+    DisposableEffect(Unit) { onDispose { recorder.cancel() } }
+    micError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { micError = null },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { micError = null }) { Text("OK") } },
+        )
+    }
     var text by rememberSaveable { mutableStateOf("") }
     var attachMenu by remember { mutableStateOf(false) }
     var scheduling by rememberSaveable { mutableStateOf(false) }
@@ -1200,6 +1255,7 @@ private fun Composer(
                             is MessageBody.Attachment -> b.filename
                             is MessageBody.Location -> "📍 ${b.description ?: "Location"}"
                             is MessageBody.Poll -> "📊 ${b.question}"
+                            is MessageBody.Voice -> "🎤 Voice message"
                             else -> "Message"
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -1213,7 +1269,20 @@ private fun Composer(
                 }) { Icon(Icons.Filled.Close, "Cancel") }
             }
         }
-        Row(
+        if (isRecording) {
+            RecordingBar(
+                recorder = recorder,
+                onCancel = {
+                    recorder.cancel()
+                    isRecording = false
+                },
+                onSend = {
+                    val recording = recorder.stop()
+                    isRecording = false
+                    if (recording != null) onSendVoice(recording) else micError = "Too short. Tap the mic, speak, then tap send."
+                },
+            )
+        } else Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
@@ -1279,26 +1348,37 @@ private fun Composer(
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(6.dp))
+            // Empty box: the button records a voice message instead (as in Signal/WhatsApp).
+            val micMode = editing == null && text.isBlank()
             val canSend = enabled && text.isNotBlank()
+            val active = if (micMode) enabled else canSend
             Surface(
                 shape = CircleShape,
-                color = if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
                 modifier = Modifier
                     .padding(bottom = 4.dp)
                     .size(48.dp)
                     .clip(CircleShape)
                     .combinedClickable(
-                        enabled = canSend,
-                        onClick = ::send,
-                        onLongClick = { if (editing == null) scheduling = true },
-                        onLongClickLabel = "Send later",
+                        enabled = active,
+                        onClick = { if (micMode) requestRecording() else send() },
+                        onLongClick = { if (!micMode && editing == null) scheduling = true },
+                        onLongClickLabel = if (micMode) null else "Send later",
                     ),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        if (editing != null) Icons.Filled.Done else Icons.AutoMirrored.Filled.Send,
-                        if (editing != null) "Save edit" else "Send (hold to send later)",
-                        tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.outline,
+                        when {
+                            editing != null -> Icons.Filled.Done
+                            micMode -> Icons.Filled.Mic
+                            else -> Icons.AutoMirrored.Filled.Send
+                        },
+                        when {
+                            editing != null -> "Save edit"
+                            micMode -> "Record voice message"
+                            else -> "Send (hold to send later)"
+                        },
+                        tint = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.outline,
                     )
                 }
             }

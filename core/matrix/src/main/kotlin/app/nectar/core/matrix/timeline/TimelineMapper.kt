@@ -3,6 +3,7 @@ package app.nectar.core.matrix.timeline
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.util.ListDiff
 import org.matrix.rustcomponents.sdk.AssetType
+import org.matrix.rustcomponents.sdk.AudioMessageContent
 import org.matrix.rustcomponents.sdk.EmbeddedEventDetails
 import org.matrix.rustcomponents.sdk.EventOrTransactionId
 import org.matrix.rustcomponents.sdk.FormattedBody
@@ -111,6 +112,15 @@ internal object TimelineMapper {
         )
     }
 
+    private fun voiceBody(audio: AudioMessageContent) = MessageBody.Voice(
+        media = MediaRef.fromSourceJson(audio.source.toJson()),
+        filename = audio.filename,
+        mimetype = audio.info?.mimetype,
+        sizeBytes = audio.info?.size?.toLong(),
+        durationMillis = (audio.audio?.duration ?: audio.info?.duration)?.toMillis(),
+        waveform = Waveform.normalise(audio.audio?.waveform?.map { it.toInt() }.orEmpty()),
+    )
+
     private fun pollBody(poll: MsgLikeKind.Poll, ownUserId: String): MessageBody.Poll {
         val voters = poll.votes.values.flatten().toSet()
         return MessageBody.Poll(
@@ -175,7 +185,7 @@ internal object TimelineMapper {
                 height = it.info?.height?.toInt(),
             )
         }
-        is MessageType.Audio -> type.content.let {
+        is MessageType.Audio -> if (type.content.voice != null) voiceBody(type.content) else type.content.let {
             MessageBody.Attachment(
                 kind = AttachmentKind.Audio,
                 filename = it.filename,
@@ -220,7 +230,7 @@ internal object TimelineMapper {
             is MsgLikeKind.Message -> when (val type = kind.content.msgType) {
                 is MessageType.Image -> "📷 ${type.content.caption ?: "Photo"}"
                 is MessageType.Video -> "🎬 ${type.content.caption ?: "Video"}"
-                is MessageType.Audio -> "🎵 ${type.content.caption ?: "Audio"}"
+                is MessageType.Audio -> if (type.content.voice != null) "🎤 Voice message" else "🎵 ${type.content.caption ?: "Audio"}"
                 is MessageType.File -> "📎 ${type.content.filename}"
                 is MessageType.Location -> "📍 ${type.content.description?.takeIf { it.isNotBlank() } ?: "Location"}"
                 else -> kind.content.body

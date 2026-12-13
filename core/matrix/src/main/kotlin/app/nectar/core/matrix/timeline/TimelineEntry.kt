@@ -82,6 +82,17 @@ sealed interface MessageBody {
         val width: Int?,
         val height: Int?,
     ) : MessageBody
+    /** A voice message (`m.audio` flagged as voice, MSC3245). */
+    data class Voice(
+        val media: MediaRef,
+        val filename: String,
+        val mimetype: String?,
+        val sizeBytes: Long?,
+        val durationMillis: Long?,
+        /** Loudness samples, 0..1, oldest first. Empty if the sender sent none. */
+        val waveform: List<Float>,
+    ) : MessageBody
+
     /** A shared location (`m.location`). [description] is the sender's label, if any. */
     data class Location(
         val body: String,

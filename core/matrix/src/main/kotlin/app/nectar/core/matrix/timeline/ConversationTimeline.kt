@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.matrix.rustcomponents.sdk.AssetType
+import org.matrix.rustcomponents.sdk.AudioInfo
 import org.matrix.rustcomponents.sdk.EditedContent
 import org.matrix.rustcomponents.sdk.EventOrTransactionId
 import org.matrix.rustcomponents.sdk.TypingNotificationsListener
@@ -214,6 +215,35 @@ class ConversationTimeline internal constructor(
     /** Closes a poll you started. Everyone sees the final results. */
     suspend fun endPoll(pollEventId: String, question: String) {
         timeline.endPoll(pollEventId, "The poll \"$question\" has ended.")
+    }
+
+    /**
+     * Uploads a recorded voice message. [waveform] is loudness 0..1; it's
+     * resampled to the ~100 points other clients expect.
+     */
+    suspend fun sendVoice(
+        file: File,
+        mimetype: String,
+        durationMillis: Long,
+        waveform: List<Float>,
+        inReplyTo: String? = null,
+    ) = withContext(Dispatchers.IO) {
+        val params = UploadParameters(
+            source = UploadSource.File(file.path),
+            caption = null,
+            formattedCaption = null,
+            mentions = null,
+            inReplyTo = inReplyTo,
+        )
+        timeline.sendVoiceMessage(
+            params = params,
+            audioInfo = AudioInfo(
+                duration = java.time.Duration.ofMillis(durationMillis),
+                size = file.length().toULong(),
+                mimetype = mimetype,
+            ),
+            waveform = Waveform.resample(waveform, Waveform.SEND_POINTS),
+        ).join()
     }
 
     /** Replaces the text of your own message [target]. */
