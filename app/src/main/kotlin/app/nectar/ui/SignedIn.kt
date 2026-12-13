@@ -65,7 +65,7 @@ fun SignedInRoot(
         )
     }
     if (session == null) {
-        StartingUp(state, onLogout)
+        StartingUp(state, onLogout = { onLogout(false) })
         return
     }
     var openRoomId by rememberSaveable { mutableStateOf<String?>(null) }
