@@ -288,6 +288,12 @@ class SessionController(
      * hint otherwise.
      */
     private fun networkMessage(raw: String): String {
+        if (raw.contains("simplified_msc3575")) {
+            return "This server doesn't offer simplified sliding sync, which Nectar needs. " +
+                "Synapse 1.114 or newer has it on by default (unless " +
+                "experimental_features: msc3575_enabled is false); conduwuit/continuwuity " +
+                "have it too.\n\n$raw"
+        }
         if (!raw.contains("error sending request", ignoreCase = true)) return raw
         TlsDiagnostics.explain(raw)?.let { tls ->
             return "Couldn't connect securely to ${tls.host}: ${tls.reason}." +
