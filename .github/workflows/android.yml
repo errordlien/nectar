@@ -22,8 +22,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Accept Android SDK licences
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-      - name: Build debug APK and run unit tests
-        run: ./gradlew assembleDebug testDebugUnitTest --stacktrace
+      # assembleRelease (unsigned here) catches R8/minify breakage before it
+      # reaches the published nightly.
+      - name: Build debug and release APKs and run unit tests
+        run: ./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: nectar-debug-apk

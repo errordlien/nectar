@@ -14,12 +14,31 @@ android {
         applicationId = "app.nectar"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI passes -Pnectar.versionCode / -Pnectar.versionName so every
+        // published APK installs over the previous one.
+        versionCode = providers.gradleProperty("nectar.versionCode").orNull?.toInt() ?: 1
+        versionName = providers.gradleProperty("nectar.versionName").orNull ?: "0.1.0"
+    }
+
+    // Release signing comes from the environment (CI secrets), never from the
+    // repo. Without it, assembleRelease still works but the APK is unsigned.
+    val keystoreFile = System.getenv("NECTAR_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+    signingConfigs {
+        if (keystoreFile != null) {
+            create("release") {
+                storeFile = file(keystoreFile)
+                storePassword = System.getenv("NECTAR_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("NECTAR_KEY_ALIAS")
+                keyPassword = System.getenv("NECTAR_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
+            if (keystoreFile != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
