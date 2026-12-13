@@ -15,7 +15,11 @@ import org.matrix.rustcomponents.sdk.Session
 import org.matrix.rustcomponents.sdk.SlidingSyncVersion
 import org.matrix.rustcomponents.sdk.SlidingSyncVersionBuilder
 import org.matrix.rustcomponents.sdk.SqliteStoreBuilder
+import uniffi.matrix_sdk.BackupDownloadStrategy
 import uniffi.matrix_sdk.OAuthAuthorizationData
+import uniffi.matrix_sdk_crypto.CollectStrategy
+import uniffi.matrix_sdk_crypto.DecryptionSettings
+import uniffi.matrix_sdk_crypto.TrustRequirement
 
 /** Thrown when the homeserver offers no login flow Nectar supports. */
 class UnsupportedLoginException(message: String) : Exception(message)
@@ -210,7 +214,17 @@ class MatrixSessionManager(
             .sqliteStore(SqliteStoreBuilder(dataPath = dataPath, cachePath = cachePath))
             .slidingSyncVersionBuilder(slidingSync)
             .setSessionDelegate(sessionDelegate)
+            // Encryption setup follows Element X (RustMatrixClientFactory): create
+            // cross-signing and key storage for new accounts, fetch missing room
+            // keys from key storage when a message fails to decrypt, decrypt
+            // from any device (MSC4153 exclude-insecure is opt-in there too),
+            // and share room history with people we invite (MSC3061-style).
             .autoEnableCrossSigning(true)
+            .autoEnableBackups(true)
+            .backupDownloadStrategy(BackupDownloadStrategy.AFTER_DECRYPTION_FAILURE)
+            .roomKeyRecipientStrategy(CollectStrategy.ERROR_ON_VERIFIED_USER_PROBLEM)
+            .decryptionSettings(DecryptionSettings(senderDeviceTrustRequirement = TrustRequirement.UNTRUSTED))
+            .enableShareHistoryOnInvite(true)
 
     /** Keeps the stored session current when the SDK refreshes tokens. */
     private val sessionDelegate = object : ClientSessionDelegate {

@@ -62,7 +62,8 @@ sealed interface MessageBody {
         val height: Int?,
     ) : MessageBody
     data object Redacted : MessageBody
-    data object UnableToDecrypt : MessageBody
+    /** Couldn't decrypt (yet). [reason] says why, and whether verifying this device would help. */
+    data class UnableToDecrypt(val reason: UtdReason) : MessageBody
     data class Unsupported(val description: String) : MessageBody
 }
 
@@ -72,3 +73,43 @@ enum class AttachmentKind { Image, Sticker, Video, Audio, File }
 data class ReactionGroup(val key: String, val count: Int, val reactedByMe: Boolean)
 
 enum class SendState { Sending, Sent, Failed }
+
+/**
+ * Why a message can't be decrypted, from the SDK's UTD cause. Wording follows
+ * the same causes Element X explains, in plain language.
+ */
+enum class UtdReason(
+    val explanation: String,
+    /** Verifying this device (or entering the recovery key) may unlock it. */
+    val fixedByVerifying: Boolean,
+) {
+    /** Keys haven't arrived; they may still come from the sender or from key storage. */
+    WaitingForKey(
+        "Waiting for the key to this message. Verify this device or enter your recovery key if it doesn't arrive.",
+        fixedByVerifying = true,
+    ),
+    SentBeforeJoined("Sent before you joined, so this device was never given the key.", fixedByVerifying = false),
+    HistoryNeedsVerification(
+        "Older message. Verify this device to read your history.",
+        fixedByVerifying = true,
+    ),
+    HistoryNeedsKeyStorage(
+        "Older message. Turn on key storage on a device that can read it to get history on new devices.",
+        fixedByVerifying = false,
+    ),
+    WithheldUnverifiedDevice(
+        "The sender only shares keys with verified devices. Verify this device to read new messages.",
+        fixedByVerifying = true,
+    ),
+    WithheldBySender("The sender chose not to share the key for this message with you.", fixedByVerifying = false),
+    IdentityChanged(
+        "Hidden because the sender's verified identity changed. Re-verify them to see their messages.",
+        fixedByVerifying = false,
+    ),
+    InsecureDevice(
+        "Sent from a device that its owner hasn't verified, or that no longer exists.",
+        fixedByVerifying = false,
+    ),
+    Malformed("This encrypted message is malformed and can't be read.", fixedByVerifying = false),
+    Unknown("This message can't be decrypted on this device.", fixedByVerifying = true),
+}

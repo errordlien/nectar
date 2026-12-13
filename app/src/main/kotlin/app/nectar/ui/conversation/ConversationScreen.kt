@@ -9,6 +9,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import app.nectar.ui.security.UnableToDecryptContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -356,7 +357,7 @@ private fun MessageContent(body: MessageBody) {
         )
         is MessageBody.Attachment -> Attachment(body)
         MessageBody.Redacted -> Text("Message deleted", fontStyle = FontStyle.Italic)
-        MessageBody.UnableToDecrypt -> Text("Waiting for this message (can't decrypt yet)", fontStyle = FontStyle.Italic)
+        is MessageBody.UnableToDecrypt -> UnableToDecryptContent(body.reason)
         is MessageBody.Unsupported -> Text(body.description, fontStyle = FontStyle.Italic)
     }
 }

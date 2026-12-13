@@ -6,6 +6,7 @@ import app.nectar.core.matrix.media.MediaLoader
 import app.nectar.core.matrix.rooms.RoomListRepository
 import app.nectar.core.matrix.scheduling.DeviceScheduler
 import app.nectar.core.matrix.scheduling.MessageScheduler
+import app.nectar.core.matrix.security.SecurityManager
 import app.nectar.core.matrix.timeline.ConversationTimeline
 import java.io.File
 import java.util.Collections
@@ -45,6 +46,9 @@ class MatrixSession private constructor(
 
     /** Incoming calls (bridged call notices and MatrixRTC rings), for call redirect. */
     val calls = CallWatcher(userId)
+
+    /** Device verification, recovery key and key storage: what makes encrypted messages decrypt. */
+    val security = SecurityManager(client)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var sendQueueHandle: TaskHandle? = null
@@ -93,6 +97,7 @@ class MatrixSession private constructor(
     }
 
     override fun close() {
+        security.close()
         calls.close()
         sendQueueHandle?.cancel()
         sendQueueHandle = null
@@ -126,6 +131,14 @@ class MatrixSession private constructor(
             val scheduler = MessageScheduler(client, scheduledDir, deviceScheduler)
             val session = MatrixSession(client, rooms, scheduler)
             session.watchSendQueues()
+            try {
+                session.security.start()
+            } catch (e: CancellationException) {
+                session.close()
+                throw e
+            } catch (_: Exception) {
+                // Verification prompts won't show; messages still sync.
+            }
             session.contacts.start()
             try {
                 session.calls.attach(client)
