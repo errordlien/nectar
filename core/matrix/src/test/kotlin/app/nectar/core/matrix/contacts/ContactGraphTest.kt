@@ -165,4 +165,39 @@ class ContactGraphTest {
         assertEquals(effective, pending.effective(effective))
         assertTrue(pending.isEmpty)
     }
+
+    @Test fun `any two contacts can be merged by hand, including two Matrix users`() {
+        val bob1 = Identity("@bob:matrix.org", Network.Matrix, "Bob", null, emptySet(), listOf("!b1:hs"))
+        val bob2 = Identity("@robert:example.com", Network.Matrix, "Robert", null, emptySet(), listOf("!b2:hs"))
+        val meta = Identity("@meta_100001:hs", Network.Messenger, "Rob J", null, emptySet(), listOf("!m:hs"))
+        val before = ContactGraph.build(listOf(bob1, bob2, meta), MergeDecisions())
+        assertEquals(3, before.people.size)
+        val decisions = MergeDecisions()
+            .merge(setOf(bob1.userId), setOf(bob2.userId))
+            .merge(setOf(bob1.userId, bob2.userId), setOf(meta.userId))
+        val after = ContactGraph.build(listOf(bob1, bob2, meta), decisions)
+        assertEquals(1, after.people.size)
+        assertEquals(listOf(Network.Matrix, Network.Messenger), after.people.single().networks)
+    }
+
+    @Test fun `same name on the same network is not suggested but can be merged by hand`() {
+        val a = Identity("@sam:matrix.org", Network.Matrix, "Sam Lee", null, emptySet(), listOf("!a:hs"))
+        val b = Identity("@sam:example.com", Network.Matrix, "Sam Lee", null, emptySet(), listOf("!b:hs"))
+        assertTrue(ContactGraph.build(listOf(a, b), MergeDecisions()).suggestions.isEmpty())
+        val merged = ContactGraph.build(listOf(a, b), MergeDecisions().merge(setOf(a.userId), setOf(b.userId)))
+        assertEquals(1, merged.people.size)
+    }
+
+    @Test fun `a merged contact can hold any number of accounts`() {
+        val many = (0 until 500).map { Identity("@u$it:hs", Network.entries[it % Network.entries.size], "P$it", null, emptySet(), listOf("!r$it:hs")) }
+        var d = MergeDecisions()
+        many.drop(1).forEach { d = d.merge(setOf(many.first().userId), setOf(it.userId)) }
+        assertEquals(500, ContactGraph.build(many, d).people.single().identities.size)
+    }
+
+    @Test fun `meta contacts are suggested against the same name elsewhere`() {
+        val meta = Identity("@meta_100001:hs", Network.Messenger, "Alex Chen", null, emptySet(), listOf("!m:hs"))
+        val state = ContactGraph.build(listOf(waAlex, meta), MergeDecisions())
+        assertEquals(MergeSuggestion.Reason.SameName, state.suggestions.single().reason)
+    }
 }

@@ -85,4 +85,14 @@ class IdentifiersTest {
         assertFalse(looksLikeBridgeBot("@abbot:example.org"))
         assertFalse(looksLikeBridgeBot("@whatsapp_61400:example.org"))
     }
+
+    @Test fun `mautrix-meta is recognised from ghost ids, profile and portal state`() {
+        assertEquals(Network.Messenger, Network.fromUserId("@meta_100001:example.org", "example.org"))
+        assertEquals(Network.Messenger, Network.fromBridgeId("facebookgo"))
+        assertEquals(Network.Messenger, Network.fromBridgeId("facebook"))
+        assertEquals(Network.Instagram, Network.fromUserId("@instagram_123:example.org", "example.org"))
+        assertTrue(looksLikeBridgeBot("@metabot:example.org"))
+        assertTrue(looksLikeBridgeBot("@facebookbot:example.org"))
+        assertTrue(looksLikeBridgeBot("@instagrambot:example.org"))
+    }
 }

@@ -187,8 +187,22 @@ can move out unchanged).
   name on different networks (ignoring "(WA)"-style tags, case and accents),
   or a display name that is someone else's phone number, is only a
   *suggestion*. Names shared by more than 4 people ("Mum") aren't suggested.
+- *Meta.* mautrix-meta is one bridge for Messenger and Instagram, and its
+  ghosts (`meta_<id>`), profile (`facebookgo` / `facebook`) and portal state
+  look the same for both, so those contacts are labelled "Meta". It exposes
+  no phone numbers, so Meta contacts merge by name suggestion or by hand.
+  Older Instagram-only bridges (`instagram_`) are labelled Instagram.
+- *No limits on merging.* Any two contacts can be merged by hand, whatever
+  network (two plain Matrix users included), and a person can hold any
+  number of accounts. Same-name matches on the *same* network are never
+  suggested (user's call), only merged by hand. The only cap is on
+  *suggestions*: names shared by more than 4 people aren't suggested.
 - *Decisions.* `MergeDecisions` is two sets of user-id pairs, links and
-  separations, stored in the global account data event `app.nectar.contacts`
+  separations, stored in the global account data event `app.nectar.contacts`.
+  When that would pass 48 KB (servers commonly cap events at 64 KiB) it is
+  split into `app.nectar.contacts.shard.N` events; the index carries a
+  generation id that every shard repeats, shards are written first, and a
+  reader that sees a mismatch (half-synced write) keeps its current copy
   (read-modify-write against the synced copy, re-read every 30 s so other
   devices' merges show up). Unmerge = separate from every other member and
   re-link the rest; "Not the same" on a suggestion = separate.

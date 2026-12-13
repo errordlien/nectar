@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MergeDecisionsCodecTest {
@@ -50,5 +51,40 @@ class MergeDecisionsCodecTest {
         assertEquals(Network.WhatsApp, bridge!!.network)
         assertEquals("61400123456@s.whatsapp.net", bridge.channelId)
         assertNull(BridgeLookup.parseRoomBridge(JSONArray("""[{"type":"m.bridge","content":{}}]""")))
+    }
+
+    private fun big(n: Int): MergeDecisions {
+        var d = MergeDecisions()
+        // One person with n accounts, plus n separations.
+        d = d.merge((0 until n).map { "@whatsapp_$it:example.org" }.take(1), (1 until n).map { "@signal_person_$it:example.org" })
+        d = d.copy(separations = (0 until n).map { MergeDecisions.pair("@telegram_$it:example.org", "@meta_$it:example.org") }.toSet())
+        return d
+    }
+
+    @Test fun `small decisions stay in one version 1 event`() {
+        val d = MergeDecisions().merge(setOf("@a:hs"), setOf("@b:hs"))
+        val encoded = MergeDecisionsCodec.encodeSharded(d)
+        assertEquals(0, encoded.shards.size)
+        assertEquals(d, MergeDecisionsCodec.decode(encoded.index))
+    }
+
+    @Test fun `large decisions shard under the size cap and round trip`() {
+        val d = big(5_000)
+        val encoded = MergeDecisionsCodec.encodeSharded(d, generation = "g1")
+        assertTrue(encoded.shards.size > 1)
+        encoded.shards.forEach { assertTrue(it.toByteArray().size <= MergeDecisionsCodec.MAX_EVENT_BYTES) }
+        assertTrue(encoded.index.toByteArray().size <= MergeDecisionsCodec.MAX_EVENT_BYTES)
+        val decoded = MergeDecisionsCodec.decodeAll(encoded.index) { encoded.shards.getOrNull(it) }
+        assertEquals(MergeDecisionsCodec.Decoded.Ok(d, encoded.shards.size), decoded)
+    }
+
+    @Test fun `a half-synced sharded write is detected, not read as data loss`() {
+        val old = MergeDecisionsCodec.encodeSharded(big(3_000), generation = "old")
+        val new = MergeDecisionsCodec.encodeSharded(big(4_000), generation = "new")
+        // New index arrived but shard 0 is still the old one.
+        val mixed = MergeDecisionsCodec.decodeAll(new.index) { i -> if (i == 0) old.shards[0] else new.shards.getOrNull(i) }
+        assertEquals(MergeDecisionsCodec.Decoded.Inconsistent, mixed)
+        // A shard that hasn't arrived at all.
+        assertEquals(MergeDecisionsCodec.Decoded.Inconsistent, MergeDecisionsCodec.decodeAll(new.index) { null })
     }
 }

@@ -18,7 +18,15 @@ enum class Network(
     WhatsApp("WhatsApp", listOf("whatsapp_"), listOf("whatsapp")),
     Signal("Signal", listOf("signal_"), listOf("signal")),
     Telegram("Telegram", listOf("telegram_"), listOf("telegram")),
-    Messenger("Messenger", listOf("meta_", "facebook_", "messenger_"), listOf("facebook", "facebookgo", "messenger", "meta")),
+    /**
+     * mautrix-meta: one bridge for both Messenger and Instagram. Its ghosts
+     * (`meta_<id>`), profile fields (service `facebookgo`, network `facebook`)
+     * and portal state look the same for either, so Nectar can't tell which
+     * app a contact is on and labels them "Meta".
+     */
+    Messenger("Meta", listOf("meta_", "facebook_", "messenger_"), listOf("facebook", "facebookgo", "messenger", "meta")),
+
+    /** The older Instagram-only bridges (mautrix-instagram), which used their own prefix. */
     Instagram("Instagram", listOf("instagram_", "instagramgo_"), listOf("instagram", "instagramgo")),
     GoogleMessages("SMS/RCS", listOf("gmessages_"), listOf("gmessages", "googlemessages")),
     GoogleVoice("Google Voice", listOf("gvoice_"), listOf("gvoice", "googlevoice")),
