@@ -82,7 +82,10 @@ class MatrixSession private constructor(
                 internalIdPrefix = null,
                 dateDividerMode = DateDividerMode.DAILY,
                 trackReadReceipts = TimelineReadReceiptTracking.MESSAGE_LIKE_EVENTS,
-                reportUtds = true,
+                // Only feeds a UTD analytics hook (Element X's Sentry/PostHog). Nectar has
+                // none, and the SDK refuses to build the timeline without one. The reason
+                // shown in the UI comes from each event's own UtdCause, so it still works.
+                reportUtds = false,
             ),
         )
         val conversation = ConversationTimeline(room, timeline, userId) { conversations.remove(it) }
