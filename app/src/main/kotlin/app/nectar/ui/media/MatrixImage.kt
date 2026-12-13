@@ -11,8 +11,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.nectar.core.matrix.media.MediaLoader
 import app.nectar.core.matrix.media.MediaRef
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -50,14 +52,20 @@ private object BitmapCache {
 fun rememberMatrixBitmap(ref: MediaRef?, widthPx: Int, heightPx: Int): ImageBitmap? {
     val loader = LocalMediaLoader.current
     val key = ref?.let { "${it.value}@${widthPx}x$heightPx" }
-    val bitmap by produceState(initialValue = key?.let(BitmapCache::get), key, loader) {
-        if (ref == null || loader == null || key == null || value != null) return@produceState
-        value = runCatching {
+    // Fresh state per media key, so a changed or removed avatar never shows the old image.
+    val state = remember(key, loader) { mutableStateOf(key?.let(BitmapCache::get)) }
+    LaunchedEffect(key, loader) {
+        if (ref == null || loader == null || key == null || state.value != null) return@LaunchedEffect
+        state.value = try {
             val bytes = loader.image(ref, widthPx, heightPx)
             withContext(Dispatchers.Default) { decodeSampled(bytes, widthPx, heightPx) }
-        }.getOrNull()?.also { BitmapCache.put(key, it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }?.also { BitmapCache.put(key, it) }
     }
-    return bitmap
+    return state.value
 }
 
 private fun decodeSampled(bytes: ByteArray, reqWidth: Int, reqHeight: Int): ImageBitmap? {

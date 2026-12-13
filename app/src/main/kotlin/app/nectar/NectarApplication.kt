@@ -29,7 +29,7 @@ class NectarApplication : Application() {
         MatrixPlatform.init(this, debug = debuggable)
         deviceScheduler = WorkDeviceScheduler(this)
         sessionController = SessionController(
-            sessionManager = MatrixSessionManager(this),
+            sessionManager = MatrixSessionManager(this, OAuthClient.configuration),
             scope = appScope,
             scheduledDir = File(filesDir, "scheduled"),
             deviceScheduler = deviceScheduler,

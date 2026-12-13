@@ -50,6 +50,11 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         .flatMapLatest { it?.entries ?: flowOf(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** True once the timeline is open and the composer can send. */
+    val ready: StateFlow<Boolean> = conversation
+        .map { it != null }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     val info: StateFlow<ConversationInfo?> = conversation
         .flatMapLatest { it?.info ?: flowOf(null) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -109,10 +114,32 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         viewModelScope.launch { c.markAsRead() }
     }
 
-    fun send(text: String) {
+    /**
+     * Queues [text]. Returns false (and sends nothing) if the chat isn't open
+     * yet; [onFailed] gets the text back if queueing fails, to restore the draft.
+     */
+    fun send(text: String, onFailed: (String) -> Unit): Boolean {
+        val c = conversation.value ?: return false
+        viewModelScope.launch {
+            runCatching { c.sendText(text) }.onFailure {
+                onFailed(text)
+                report("Couldn't send", it)
+            }
+        }
+        return true
+    }
+
+    fun retrySend(target: EventRef) {
         val c = conversation.value ?: return
         viewModelScope.launch {
-            runCatching { c.sendText(text) }.onFailure { report("Couldn't send", it) }
+            runCatching { c.retrySend(target) }.onFailure { report("Couldn't retry", it) }
+        }
+    }
+
+    fun cancelSend(target: EventRef) {
+        val c = conversation.value ?: return
+        viewModelScope.launch {
+            runCatching { c.cancelSend(target) }.onFailure { report("Couldn't cancel", it) }
         }
     }
 
@@ -188,15 +215,16 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
                 width = bounds.outWidth.takeIf { it > 0 }
                 height = bounds.outHeight.takeIf { it > 0 }
             }
-            mimetype?.startsWith("video/") == true -> runCatching {
-                MediaMetadataRetriever().apply {
-                    try {
-                        setDataSource(file.path)
-                        width = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
-                        height = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
-                    } finally {
-                        release()
-                    }
+            mimetype?.startsWith("video/") == true -> {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(file.path)
+                    width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+                    height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+                } catch (_: Exception) {
+                    // Dimensions are optional; send without them.
+                } finally {
+                    retriever.release()
                 }
             }
         }

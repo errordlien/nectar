@@ -10,15 +10,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +36,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.AppState
+import app.nectar.LoginStep
 import app.nectar.SessionController
 
 @Composable
@@ -58,7 +62,14 @@ fun NectarApp(controller: SessionController) {
         ) {
             when (val s = state) {
                 AppState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                is AppState.LoggedOut -> LoginScreen(s, onLogin = controller::login)
+                is AppState.LoggedOut -> LoginScreen(
+                    state = s,
+                    onDiscover = controller::discover,
+                    onChangeServer = controller::changeServer,
+                    onPasswordLogin = controller::loginWithPassword,
+                    onOauthLogin = controller::startOauth,
+                    onCancelOauth = controller::cancelOauth,
+                )
                 is AppState.LoggedIn -> Unit
             }
         }
@@ -68,13 +79,12 @@ fun NectarApp(controller: SessionController) {
 @Composable
 fun LoginScreen(
     state: AppState.LoggedOut,
-    onLogin: (server: String, username: String, password: String) -> Unit,
+    onDiscover: (server: String) -> Unit,
+    onChangeServer: () -> Unit,
+    onPasswordLogin: (username: String, password: String) -> Unit,
+    onOauthLogin: () -> Unit,
+    onCancelOauth: () -> Unit,
 ) {
-    var server by rememberSaveable { mutableStateOf("") }
-    var username by rememberSaveable { mutableStateOf("") }
-    // Deliberately not saveable: keeps the password out of the saved-state Bundle.
-    val password = remember { TextFieldState() }
-
     Column(
         Modifier
             .fillMaxWidth()
@@ -82,49 +92,119 @@ fun LoginScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Nectar", style = MaterialTheme.typography.displaySmall)
-        Text(
-            "Sign in to your Matrix homeserver.",
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        OutlinedTextField(
-            value = server,
-            onValueChange = { server = it },
-            label = { Text("Homeserver (e.g. matrix.example.com)") },
-            singleLine = true,
-            enabled = !state.busy,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-            modifier = Modifier.fillMaxWidth(),
-        )
+        when (val step = state.step) {
+            LoginStep.ChooseServer -> ServerStep(state.busy, onDiscover)
+            is LoginStep.ChooseMethod -> MethodStep(step, state.busy, onChangeServer, onPasswordLogin, onOauthLogin)
+            is LoginStep.AwaitingBrowser -> BrowserStep(step, state.busy, onOauthLogin, onCancelOauth)
+        }
+        state.error?.let {
+            Text(it, color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+@Composable
+private fun ServerStep(busy: Boolean, onDiscover: (String) -> Unit) {
+    var server by rememberSaveable { mutableStateOf("") }
+    Text("Which Matrix homeserver is your account on?", style = MaterialTheme.typography.bodyLarge)
+    OutlinedTextField(
+        value = server,
+        onValueChange = { server = it },
+        label = { Text("Homeserver (e.g. matrix.example.com)") },
+        singleLine = true,
+        enabled = !busy,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+        keyboardActions = KeyboardActions(onGo = { onDiscover(server) }),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    BusyButton("Continue", busy) { onDiscover(server) }
+}
+
+@Composable
+private fun MethodStep(
+    step: LoginStep.ChooseMethod,
+    busy: Boolean,
+    onChangeServer: () -> Unit,
+    onPasswordLogin: (String, String) -> Unit,
+    onOauthLogin: () -> Unit,
+) {
+    Text("Sign in to ${step.homeserver}", style = MaterialTheme.typography.bodyLarge)
+    if (step.oauth) {
+        // OAuth (MAS) first when offered: it's where Matrix is heading, and it
+        // supports SSO, passkeys and 2FA that password login can't.
+        BusyButton("Continue in browser", busy, onOauthLogin)
+    }
+    if (step.oauth && step.password) {
+        Text("or use a password", style = MaterialTheme.typography.labelLarge)
+    }
+    if (step.password) {
+        var username by rememberSaveable { mutableStateOf("") }
+        // Deliberately not saveable: keeps the password out of the saved-state Bundle.
+        val password = remember { TextFieldState() }
         OutlinedTextField(
             value = username,
             onValueChange = { username = it },
             label = { Text("Username") },
             singleLine = true,
-            enabled = !state.busy,
+            enabled = !busy,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedSecureTextField(
             state = password,
             label = { Text("Password") },
-            enabled = !state.busy,
+            enabled = !busy,
             modifier = Modifier.fillMaxWidth(),
         )
-        state.error?.let {
-            Text(it, color = MaterialTheme.colorScheme.error)
+        if (step.oauth) {
+            OutlinedButton(
+                onClick = { onPasswordLogin(username, password.text.toString()) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Sign in with password") }
+        } else {
+            BusyButton("Sign in", busy) { onPasswordLogin(username, password.text.toString()) }
         }
-        Button(
-            onClick = { onLogin(server, username, password.text.toString()) },
-            enabled = !state.busy,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            if (state.busy) CircularProgressIndicator(Modifier.padding(2.dp)) else Text("Sign in")
-        }
+    }
+    TextButton(onClick = onChangeServer, enabled = !busy) { Text("Use a different server") }
+}
+
+@Composable
+private fun BrowserStep(
+    step: LoginStep.AwaitingBrowser,
+    busy: Boolean,
+    onOpenAgain: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Text(
+        "Finish signing in to ${step.homeserver} in your browser. You'll come back here automatically.",
+        style = MaterialTheme.typography.bodyLarge,
+    )
+    if (busy) CircularProgressIndicator()
+    OutlinedButton(onClick = onOpenAgain, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        Text("Open browser again")
+    }
+    TextButton(onClick = onCancel, enabled = !busy) { Text("Cancel") }
+}
+
+@Composable
+private fun BusyButton(label: String, busy: Boolean, onClick: () -> Unit) {
+    Button(onClick = onClick, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        if (busy) CircularProgressIndicator(Modifier.padding(2.dp)) else Text(label)
     }
 }
 
 @Preview(showBackground = true)
 @Composable
 private fun LoginPreview() {
-    NectarTheme { LoginScreen(AppState.LoggedOut(), onLogin = { _, _, _ -> }) }
+    NectarTheme {
+        LoginScreen(
+            AppState.LoggedOut(step = LoginStep.ChooseMethod("https://matrix.example.org", password = true, oauth = true)),
+            onDiscover = {},
+            onChangeServer = {},
+            onPasswordLogin = { _, _ -> },
+            onOauthLogin = {},
+            onCancelOauth = {},
+        )
+    }
 }

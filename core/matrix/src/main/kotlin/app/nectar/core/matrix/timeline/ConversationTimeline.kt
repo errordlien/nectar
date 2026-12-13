@@ -2,6 +2,7 @@ package app.nectar.core.matrix.timeline
 
 import app.nectar.core.matrix.util.apply
 import java.io.File
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,6 +21,7 @@ import org.matrix.rustcomponents.sdk.ReceiptType
 import org.matrix.rustcomponents.sdk.Room
 import org.matrix.rustcomponents.sdk.RoomInfo
 import org.matrix.rustcomponents.sdk.RoomInfoListener
+import org.matrix.rustcomponents.sdk.SendTarget
 import org.matrix.rustcomponents.sdk.TaskHandle
 import org.matrix.rustcomponents.sdk.Timeline
 import org.matrix.rustcomponents.sdk.TimelineDiff
@@ -108,13 +110,25 @@ class ConversationTimeline internal constructor(
                 _info.value = roomInfo.toConversationInfo()
             }
         })
-        runCatching { room.roomInfo() }.onSuccess { _info.value = it.toConversationInfo() }
+        try {
+            _info.value = room.roomInfo().toConversationInfo()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best effort: the RoomInfo subscription fills it in on the next update.
+        }
     }
 
     /** Loads older history. Safe to call repeatedly; the SDK de-duplicates. */
     fun paginateBackwards(count: Int = 30) {
         if (_reachedStart.value) return
-        scope.launch { runCatching { timeline.paginateBackwards(count.toUShort()) } }
+        scope.launch {
+            try {
+                timeline.paginateBackwards(count.toUShort())
+            } catch (_: Exception) {
+                // Status listener goes back to idle; the user can scroll to try again.
+            }
+        }
     }
 
     /** Sends [text] as Markdown (rendered to HTML when it has formatting). */
@@ -132,8 +146,29 @@ class ConversationTimeline internal constructor(
         timeline.redactEvent(target.toFfi(), reason = null)
     }
 
+    /** Best effort; a failed receipt is retried next time the user reaches the bottom. */
     suspend fun markAsRead() {
-        runCatching { timeline.markAsRead(ReceiptType.READ) }
+        try {
+            timeline.markAsRead(ReceiptType.READ)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Retries a message that failed to send. Re-enables the room's send queue
+     * first, since a failure disables it; recoverable failures then go out by
+     * themselves and unrecoverable ones are explicitly retried.
+     */
+    suspend fun retrySend(target: EventRef) {
+        room.enableSendQueue(true)
+        timeline.retrySend(target.toFfi(), SendTarget.Event)
+    }
+
+    /** Drops a message that hasn't been sent yet. */
+    suspend fun cancelSend(target: EventRef) {
+        timeline.abortSend(target.toFfi(), SendTarget.Event)
     }
 
     /**
