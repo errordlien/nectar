@@ -8,7 +8,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,7 +86,12 @@ private val QUICK_REACTIONS = listOf("👍", "❤️", "😂", "😮", "😢", "
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ConversationScreen(viewModel: ConversationViewModel, onBack: () -> Unit, onOpenScheduled: () -> Unit) {
+fun ConversationScreen(
+    viewModel: ConversationViewModel,
+    onBack: () -> Unit,
+    onOpenScheduled: () -> Unit,
+    onOpenDetails: () -> Unit,
+) {
     val entries by viewModel.entries.collectAsStateWithLifecycle()
     val info by viewModel.info.collectAsStateWithLifecycle()
     val paginating by viewModel.paginating.collectAsStateWithLifecycle()
@@ -92,15 +103,30 @@ fun ConversationScreen(viewModel: ConversationViewModel, onBack: () -> Unit, onO
     Scaffold(
         topBar = {
             TopAppBar(
-                navigationIcon = { TextButton(onClick = onBack) { Text("←", style = MaterialTheme.typography.titleLarge) } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable(onClick = onOpenDetails),
+                    ) {
                         info?.let {
                             Avatar(it.name, it.avatarUrl, size = 36.dp)
                             Spacer(Modifier.width(12.dp))
-                            Text(it.name, maxLines = 1)
+                            Column {
+                                Text(it.name, maxLines = 1, style = MaterialTheme.typography.titleMedium)
+                                if (!it.isDirect && it.memberCount > 0) {
+                                    Text(
+                                        "${it.memberCount} members",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         }
                     }
+                },
+                actions = {
+                    IconButton(onClick = onOpenDetails) { Icon(Icons.Outlined.Info, "Chat info") }
                 },
             )
         },

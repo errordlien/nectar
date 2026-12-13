@@ -17,6 +17,8 @@ import kotlinx.coroutines.launch
 import org.matrix.rustcomponents.sdk.LatestEventValue
 import org.matrix.rustcomponents.sdk.Membership
 import org.matrix.rustcomponents.sdk.ProfileDetails
+import org.matrix.rustcomponents.sdk.RoomNotificationMode
+import uniffi.matrix_sdk_base.EncryptionState
 import org.matrix.rustcomponents.sdk.Room
 import org.matrix.rustcomponents.sdk.RoomList
 import org.matrix.rustcomponents.sdk.RoomListDynamicEntriesController
@@ -208,6 +210,9 @@ internal suspend fun Room.toSummary(): RoomSummary {
         unreadMessages = info.numUnreadMessages.toInt(),
         unreadMentions = info.numUnreadMentions.toInt(),
         isMarkedUnread = info.isMarkedUnread,
+        isMuted = info.cachedUserDefinedNotificationMode == RoomNotificationMode.MUTE,
+        isLowPriority = info.isLowPriority,
+        isEncrypted = info.encryptionState == EncryptionState.ENCRYPTED,
     )
 }
 

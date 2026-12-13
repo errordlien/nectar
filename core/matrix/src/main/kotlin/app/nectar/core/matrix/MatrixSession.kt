@@ -1,8 +1,10 @@
 package app.nectar.core.matrix
 
+import app.nectar.core.matrix.account.Account
 import app.nectar.core.matrix.calls.CallWatcher
 import app.nectar.core.matrix.contacts.ContactDirectory
 import app.nectar.core.matrix.media.MediaLoader
+import app.nectar.core.matrix.rooms.RoomController
 import app.nectar.core.matrix.rooms.RoomListRepository
 import app.nectar.core.matrix.scheduling.DeviceScheduler
 import app.nectar.core.matrix.scheduling.MessageScheduler
@@ -20,6 +22,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientException
+import org.matrix.rustcomponents.sdk.CreateRoomParameters
+import org.matrix.rustcomponents.sdk.RoomPreset
+import org.matrix.rustcomponents.sdk.RoomVisibility
 import org.matrix.rustcomponents.sdk.SendQueueRoomErrorListener
 import org.matrix.rustcomponents.sdk.SyncService
 import org.matrix.rustcomponents.sdk.TaskHandle
@@ -46,6 +51,9 @@ class MatrixSession private constructor(
     /** Incoming calls (bridged call notices and MatrixRTC rings), for call redirect. */
     val calls = CallWatcher(userId)
 
+    /** Your own profile, blocked users, and the user directory. */
+    val account = Account(client)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var sendQueueHandle: TaskHandle? = null
     private val pendingReenables = ConcurrentHashMap<String, Job>()
@@ -68,6 +76,62 @@ class MatrixSession private constructor(
         }
         return conversation
     }
+
+    /** Details, members and settings of [roomId]. The caller must close it. */
+    suspend fun roomController(roomId: String): RoomController {
+        val controller = RoomController(client, rooms.room(roomId))
+        controller.start()
+        return controller
+    }
+
+    /**
+     * Opens (or creates) a direct chat with [userId] and returns its room id.
+     * New DMs are end-to-end encrypted.
+     */
+    suspend fun startDirectChat(userId: String): String {
+        client.getDmRoom(userId)?.let { existing -> return existing.id().also { existing.destroy() } }
+        val roomId = client.createRoom(
+            CreateRoomParameters(
+                name = null,
+                isEncrypted = true,
+                isDirect = true,
+                visibility = RoomVisibility.Private,
+                preset = RoomPreset.TRUSTED_PRIVATE_CHAT,
+                invite = listOf(userId),
+            ),
+        )
+        runCatching { client.awaitRoomRemoteEcho(roomId).destroy() }
+        return roomId
+    }
+
+    /** Creates a group chat and returns its room id. */
+    suspend fun createGroup(name: String, topic: String?, invite: List<String>, encrypted: Boolean, public: Boolean = false): String {
+        val roomId = client.createRoom(
+            CreateRoomParameters(
+                name = name.trim().ifEmpty { null },
+                topic = topic?.trim()?.ifEmpty { null },
+                isEncrypted = encrypted && !public,
+                isDirect = false,
+                visibility = if (public) RoomVisibility.Public else RoomVisibility.Private,
+                preset = if (public) RoomPreset.PUBLIC_CHAT else RoomPreset.PRIVATE_CHAT,
+                invite = invite.ifEmpty { null },
+            ),
+        )
+        runCatching { client.awaitRoomRemoteEcho(roomId).destroy() }
+        return roomId
+    }
+
+    /** Joins a room by `!id` or `#alias:server` and returns its id. */
+    suspend fun joinRoom(idOrAlias: String): String {
+        val room = client.joinRoomByIdOrAlias(idOrAlias.trim(), emptyList())
+        return room.id().also { room.destroy() }
+    }
+
+    /**
+     * Raw `/preview_url` JSON (OpenGraph keys like `og:title`) for [url], or
+     * null if the server has none. Callers should cache.
+     */
+    suspend fun urlPreview(url: String): String? = client.getUrlPreview(url, null)
 
     /**
      * When sending fails (usually the network), the SDK disables that room's
@@ -93,6 +157,7 @@ class MatrixSession private constructor(
     }
 
     override fun close() {
+        account.close()
         calls.close()
         sendQueueHandle?.cancel()
         sendQueueHandle = null
@@ -127,6 +192,7 @@ class MatrixSession private constructor(
             val session = MatrixSession(client, rooms, scheduler)
             session.watchSendQueues()
             session.contacts.start()
+            session.account.start()
             try {
                 session.calls.attach(client)
             } catch (e: CancellationException) {
