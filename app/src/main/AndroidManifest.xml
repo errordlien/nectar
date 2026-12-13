@@ -26,6 +26,14 @@
         <package android:name="org.thunderdog.challegram" />
         <package android:name="io.element.android.x" />
         <package android:name="im.vector.app" />
+        <!-- The chat call button also hands off to these. Keep in sync with ChatCalls. -->
+        <package android:name="com.google.android.apps.googlevoice" />
+        <package android:name="com.discord" />
+        <package android:name="jp.naver.line.android" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="market" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.DIAL" />
             <data android:scheme="tel" />

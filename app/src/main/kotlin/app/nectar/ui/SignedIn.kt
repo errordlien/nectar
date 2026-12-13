@@ -53,6 +53,7 @@ import app.nectar.AppState
 import app.nectar.NectarApplication
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.prefs.AppPrefs
+import app.nectar.calls.ChatCalls
 import app.nectar.ui.contacts.ContactsScreen
 import app.nectar.ui.conversation.ConversationScreen
 import app.nectar.ui.conversation.ConversationViewModel
@@ -180,6 +181,9 @@ fun SignedInRoot(
                     onOpenScheduled = { openRoomId?.let { push(Route.scheduled(it)) } },
                     onOpenDetails = { openRoomId?.let { push(Route.details(it)) } },
                     onOpenUser = { viewingUser = it },
+                    callOptions = {
+                        openRoomId?.let { ChatCalls.options(app, session, it, conversations.entries.value) } ?: emptyList()
+                    },
                 )
                 top.startsWith("details:") -> {
                     val roomId = top.removePrefix("details:")

@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.AddReaction
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -131,6 +132,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.scheduling.ScheduledMessage
+import app.nectar.calls.ChatCallOption
 import app.nectar.core.matrix.timeline.AttachmentKind
 import app.nectar.core.matrix.timeline.EventRef
 import app.nectar.core.matrix.timeline.MemberInfo
@@ -173,6 +175,8 @@ fun ConversationScreen(
     onOpenScheduled: () -> Unit,
     onOpenDetails: () -> Unit,
     onOpenUser: (String) -> Unit,
+    /** Ways to call this chat's person; computed on tap so contact links are current. */
+    callOptions: () -> List<ChatCallOption> = { emptyList() },
 ) {
     val entries by viewModel.entries.collectAsStateWithLifecycle()
     val info by viewModel.info.collectAsStateWithLifecycle()
@@ -195,6 +199,7 @@ fun ConversationScreen(
     var pickingEmojiFor by remember { mutableStateOf<TimelineEntry.Message?>(null) }
     var viewingImage by remember { mutableStateOf<MessageBody.Attachment?>(null) }
     var confirmDelete by remember { mutableStateOf<TimelineEntry.Message?>(null) }
+    var callPicker by remember { mutableStateOf<List<ChatCallOption>?>(null) }
 
     LaunchedEffect(error) {
         error?.let {
@@ -260,6 +265,15 @@ fun ConversationScreen(
             onViewSender = { onOpenUser(entry.senderId) },
         )
     }
+    callPicker?.let { options ->
+        CallPickerSheet(
+            context = context,
+            name = info?.name ?: "",
+            options = options,
+            onError = ::toast,
+            onDismiss = { callPicker = null },
+        )
+    }
     pickingEmojiFor?.let { entry ->
         EmojiPickerSheet(onPick = { viewModel.toggleReaction(entry.id, it) }, onDismiss = { pickingEmojiFor = null })
     }
@@ -310,6 +324,10 @@ fun ConversationScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = {
+                        val options = callOptions()
+                        if (!placeCallDirectly(context, options)) callPicker = options
+                    }) { Icon(Icons.Outlined.Call, "Call") }
                     IconButton(onClick = onOpenScheduled) { Icon(Icons.Outlined.Schedule, "Scheduled messages") }
                     IconButton(onClick = onOpenDetails) { Icon(Icons.Outlined.Info, "Chat info") }
                 },
