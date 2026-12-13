@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -64,7 +65,7 @@ fun NectarApp(controller: SessionController) {
                     onOauthLogin = controller::startOauth,
                     onCancelOauth = controller::cancelOauth,
                 )
-                is AppState.LoggedIn -> SignedInScreen(s, onLogout = controller::logout)
+                is AppState.LoggedIn -> Unit
             }
         }
     }
