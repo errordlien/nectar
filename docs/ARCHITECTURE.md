@@ -1,0 +1,182 @@
+# Nectar architecture
+
+Nectar is a self-hosted, unified Matrix client. Your homeserver plus mautrix
+bridges do the network plumbing; Nectar's job is to make WhatsApp, Signal,
+Telegram, SMS and native Matrix feel like one inbox with one contact list.
+
+Android first. Status: foundation only (login + sync). Everything below
+"Key features" is design, not code yet.
+
+## Stack (versions checked 13 Dec 2026)
+
+| Piece | Version | Why |
+|---|---|---|
+| Kotlin | 2.5.0 | Latest stable on Maven Central. |
+| Android Gradle Plugin | 9.5.3 | Latest stable (9.6 is preview). Uses AGP 9's built-in Kotlin, so no `kotlin-android` plugin. |
+| Gradle | 9.9.4 | Current release; AGP 9.5 needs ≥ 9.6.0. |
+| Jetpack Compose BOM | 2026.12.00 | Compose 1.13 line, Material 3. |
+| matrix-rust-sdk (`org.matrix.rustcomponents:sdk-android`) | 26.12.02 | Same Rust core as Element X. Handles E2EE, sliding sync, timelines, OAuth, delayed events. |
+| compileSdk / targetSdk | 37 | Max API AGP 9.5 supports. |
+| minSdk | 26 (Android 8.0) | Covers effectively all devices still in use; lets us use Keystore AES-GCM and java.time without desugaring. |
+
+Licence: **AGPL-3.0**. matrix-rust-sdk is Apache-2.0, which is compatible.
+
+## Why not fork Element X?
+
+Element X Android is the obvious base, and we should borrow from it freely
+(AGPL to AGPL is fine). But it's a large codebase built around Element's
+product priorities, and Nectar's core idea (people, not rooms, as the primary
+object) cuts across its whole room-list-centric architecture. Starting clean
+on the same Rust SDK keeps the surface small and lets the contact graph be
+first-class from day one. Revisit if the timeline/composer work proves too
+heavy: lifting Element X's timeline module wholesale is a valid shortcut.
+
+## Module layout
+
+```
+:app                 Compose UI, navigation, Activity, DI wiring
+:core:matrix         Wraps matrix-rust-sdk: session lifecycle, sync, room access
+```
+
+Planned as features land:
+
+```
+:core:bridges        Bridge detection + per-network metadata (portal/ghost parsing)
+:core:contacts       Contact graph: merged people, identifiers, local store (Room DB)
+:core:scheduler      Send-later queue (server delayed events + local fallback)
+:core:calls          Call routing / redirect, MatrixRTC
+:feature:inbox       Unified conversation list grouped by person
+:feature:conversation  Timeline + composer (merged view across networks)
+:feature:contacts    Contact list, merge/unmerge UI
+```
+
+Rule of thumb: only `:core:matrix` imports `org.matrix.rustcomponents.*`
+directly. Everything else talks to Nectar's own interfaces, so the FFI can
+churn (it does, weekly) without rippling through the UI.
+
+## Foundation (this PR)
+
+- `MatrixSessionManager` builds a `Client` per account with a SQLite store in
+  `filesDir/sessions/<uuid>`, discovers simplified sliding sync, and does
+  password login.
+- `SessionStore` keeps the `Session` encrypted with an Android Keystore
+  AES-GCM key in `noBackupFilesDir`, and stays current via the SDK's
+  `ClientSessionDelegate` when tokens refresh.
+- `MatrixPlatform.init` runs once in `Application.onCreate`: it calls the
+  SDK's JNI `org.matrix.rustsdk.Android.init` (sets up rustls-platform-verifier
+  so TLS uses the Android trust store) and `initPlatform` for logging.
+- `SessionController` (app-scoped, not a ViewModel) owns the one `Client` and
+  its `SyncService` per process, serialising restore/login/logout behind a
+  mutex. Sync runs in offline mode so it recovers by itself after outages.
+- Restore uses the stored sliding sync version instead of re-discovering, so
+  the app opens offline.
+
+Known gap: servers that have moved to OAuth via Matrix Authentication Service
+(matrix.org, most new Synapse/MAS deployments) don't offer password login.
+The SDK supports OAuth (`Client.urlForOauth` / `loginWithOauthCallback`); that's
+the next auth task, using a Custom Tab and an app-link redirect.
+
+## Key features
+
+### 1. Contact merging across bridges
+
+**Problem.** One human shows up as several Matrix users:
+`@whatsapp_61400000000:example.org`, `@signal_<uuid>:example.org`,
+`@telegram_123:example.org`, plus maybe a real `@alex:matrix.org`. Each has
+its own DM room.
+
+**Signals we can use, strongest first:**
+
+1. **Bridge identifiers.** mautrix bridgev2 bridges (WhatsApp, Signal, Meta,
+   Google Messages, etc.) attach network identifiers to ghosts, e.g.
+   `tel:+61400000000`, via Beeper-namespaced (`com.beeper.bridge.*`) fields on
+   the ghost's profile/member state. Two ghosts sharing a phone number are the
+   same person with high confidence. Exact field names must be checked against
+   the bridge versions you run before we rely on them.
+2. **Bridge provisioning API.** bridgev2 exposes `GetContactList` and
+   `ResolveIdentifier` through its provisioning HTTP API. Nectar can pull each
+   bridge's contact list (with phone numbers/usernames) directly, authenticated
+   as the user. This is the most complete source and works before any DM exists.
+3. **Room bridge state** (`m.bridge` / `uk.half-shot.bridge`, MSC2346) on
+   portal rooms tells us which network a room belongs to and the remote
+   channel id. Used to label conversations and to know which bridge to ask.
+4. **Ghost MXID patterns** as a fallback (`@whatsapp_<number>` literally
+   contains the phone number on the WhatsApp bridge).
+5. **Android contacts** (opt-in `READ_CONTACTS`): match phone numbers/emails
+   to bridge identifiers and pull a real name + photo.
+6. **Manual merge/unmerge.** Always available, always wins.
+
+**Model.** A `Person` has many `Identity` rows (mxid, network, identifiers,
+source, confidence). Auto-merges only happen on exact identifier matches;
+fuzzy matches (same display name) are *suggestions* the user confirms. Merge
+decisions are stored locally and synced across the user's own devices via a
+private account-data event (`app.nectar.contacts`), so it's self-hosted and
+needs no extra server.
+
+**UX.** Inbox shows people, not rooms. Opening a person shows a merged
+timeline with a per-message network badge; the composer defaults to the
+network you last talked on with them and lets you switch.
+
+### 2. Send later
+
+**Primary path: server-side delayed events (MSC4140).** The homeserver holds
+the event and sends it at the scheduled time, so it works with the phone off.
+matrix-rust-sdk already exposes `Room.sendDelayedEvent(...)` and
+`DelayedEventUpdateAction` (cancel/restart/send now). Synapse supports it
+behind config: set `max_event_delay_duration` (e.g. `30d`) in
+`homeserver.yaml`. Synapse 1.157 added a per-user cap on scheduled events.
+Because you self-host, you control both knobs.
+
+Caveats:
+- Encryption needs checking. In an E2EE room the event has to be encrypted
+  at scheduling time, so the Megolm session used is the one current *then*;
+  anyone who joins before it fires may not be able to read it. Fine for DMs,
+  worth a warning in groups. First spike: confirm whether the SDK's
+  `sendDelayedEvent` encrypts for us or whether we must encrypt first.
+- Bridges see the message only when it's actually sent, which is what we want.
+
+**Fallback: local queue.** If the server doesn't advertise delayed events,
+queue in a local DB and fire with WorkManager + `AlarmManager.setExactAndAllowWhileIdle`
+(needs `SCHEDULE_EXACT_ALARM` / `USE_EXACT_ALARM` justification). Clearly
+labelled in the UI as "sends from this phone".
+
+Scheduled messages appear in the conversation as pending bubbles with
+edit/cancel/send-now.
+
+### 3. Call redirect
+
+"Call redirect" needs pinning down (see open questions). The working
+interpretation:
+
+- **Bridged calls can't be answered through Matrix.** mautrix bridges only
+  post a notice when someone calls you on WhatsApp/Signal. Nectar should turn
+  that notice into a proper incoming-call notification (full-screen intent)
+  with a one-tap **redirect** that deep-links into the native app (WhatsApp,
+  Signal) for that contact, or offers alternatives: call back on Matrix, call
+  the phone number, or reply with a canned message on the same network.
+- **Native Matrix calls** use MatrixRTC / Element Call (the SDK exposes
+  widget and RTC notification APIs). Redirect here means choosing which of
+  your devices rings, or sending to voicemail-style "I'll call you back".
+- **Outgoing:** tapping "call" on a merged Person picks the best channel
+  (Matrix call if they're on Matrix, otherwise hand off to the native app or
+  dialer), with a per-person preference.
+
+## Open questions
+
+1. What exactly do you want "call redirect" to do? (Interpretation above.)
+2. Which bridges are you running today, and are they all bridgev2 (mautrix-go
+   megabridge) versions? That decides how much contact data we get for free.
+3. Is your homeserver on MAS/OAuth login? If so, OAuth login jumps to the top
+   of the list.
+4. Push: UnifiedPush (fully self-hosted, e.g. ntfy) vs FCM via Sygnal. Given
+   the self-hosted goal, UnifiedPush first is the recommendation.
+
+## Sources
+
+- AGP release notes: https://developer.android.com/build/releases/gradle-plugin
+- AGP built-in Kotlin: https://developer.android.com/r/tools/built-in-kotlin
+- Compose BOM: https://developer.android.com/develop/ui/compose/bom
+- matrix-rust-sdk Android bindings: https://central.sonatype.com/artifact/org.matrix.rustcomponents/sdk-android
+- mautrix bridgev2 API: https://pkg.go.dev/maunium.net/go/mautrix/bridgev2
+- MSC4140 delayed events: https://github.com/matrix-org/matrix-spec-proposals/pull/4140
+- Synapse 1.157.0 notes: https://github.com/element-hq/synapse/releases/tag/v1.157.0

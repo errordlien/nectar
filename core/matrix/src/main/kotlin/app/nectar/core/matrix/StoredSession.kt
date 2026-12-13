@@ -1,0 +1,49 @@
+package app.nectar.core.matrix
+
+import org.json.JSONObject
+import org.matrix.rustcomponents.sdk.Session
+import org.matrix.rustcomponents.sdk.SlidingSyncVersion
+
+/**
+ * Everything needed to bring a logged-in client back after process death:
+ * the SDK [Session] plus the on-disk store directories it was created with.
+ */
+data class StoredSession(
+    val session: Session,
+    val dataPath: String,
+    val cachePath: String,
+) {
+    fun toJson(): String = JSONObject()
+        .put("accessToken", session.accessToken)
+        .put("refreshToken", session.refreshToken ?: JSONObject.NULL)
+        .put("userId", session.userId)
+        .put("deviceId", session.deviceId)
+        .put("homeserverUrl", session.homeserverUrl)
+        .put("oauthData", session.oauthData ?: JSONObject.NULL)
+        .put("slidingSyncVersion", session.slidingSyncVersion.name)
+        .put("dataPath", dataPath)
+        .put("cachePath", cachePath)
+        .toString()
+
+    companion object {
+        fun fromJson(json: String): StoredSession {
+            val o = JSONObject(json)
+            return StoredSession(
+                session = Session(
+                    accessToken = o.getString("accessToken"),
+                    refreshToken = o.optStringOrNull("refreshToken"),
+                    userId = o.getString("userId"),
+                    deviceId = o.getString("deviceId"),
+                    homeserverUrl = o.getString("homeserverUrl"),
+                    oauthData = o.optStringOrNull("oauthData"),
+                    slidingSyncVersion = SlidingSyncVersion.valueOf(o.getString("slidingSyncVersion")),
+                ),
+                dataPath = o.getString("dataPath"),
+                cachePath = o.getString("cachePath"),
+            )
+        }
+
+        private fun JSONObject.optStringOrNull(key: String): String? =
+            if (isNull(key)) null else optString(key)
+    }
+}
