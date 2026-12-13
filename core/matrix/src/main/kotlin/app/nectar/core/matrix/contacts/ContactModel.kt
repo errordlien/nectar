@@ -72,12 +72,22 @@ data class MergeDecisions(
 ) {
     fun isSeparated(a: String, b: String) = pair(a, b) in separations
 
-    /** Merges everything in [first] with everything in [second]. */
+    /** True if anyone in [first] was marked as a different person from anyone in [second]. */
+    fun anySeparated(first: Collection<String>, second: Collection<String>): Boolean =
+        separations.isNotEmpty() && first.any { x -> second.any { y -> isSeparated(x, y) } }
+
+    /**
+     * Merges everything in [first] with everything in [second]. Every member
+     * gets a manual link, so the merge holds even when the automatic match
+     * that grouped some of them isn't known yet (e.g. right after a restart).
+     */
     fun merge(first: Collection<String>, second: Collection<String>): MergeDecisions {
-        val a = first.minOrNull() ?: return this
-        val b = second.minOrNull() ?: return this
+        val all = (first + second).distinct()
+        if (first.isEmpty() || second.isEmpty()) return this
+        val anchor = all.min()
+        val spanning = all.filter { it != anchor }.map { pair(anchor, it) }
         val cross = first.flatMap { x -> second.map { y -> pair(x, y) } }.toSet()
-        return copy(links = links + pair(a, b), separations = separations - cross)
+        return copy(links = links + spanning, separations = separations - cross)
     }
 
     /** Splits [userId] off from the rest of [group], keeping the others together. */
@@ -106,4 +116,26 @@ data class MergeDecisions(
 
         fun pair(a: String, b: String): Pair<String, String> = if (a <= b) a to b else b to a
     }
+}
+
+/**
+ * Decision changes written to account data but not yet echoed back into the
+ * local store by sync. Changes are idempotent, so replaying them on a store
+ * copy that already has them changes nothing, which is how we know to drop them.
+ */
+internal class PendingDecisions {
+    private val changes = mutableListOf<(MergeDecisions) -> MergeDecisions>()
+
+    fun add(change: (MergeDecisions) -> MergeDecisions) {
+        changes += change
+    }
+
+    /** [stored] with pending changes replayed on top. */
+    fun effective(stored: MergeDecisions): MergeDecisions {
+        val result = changes.fold(stored) { acc, change -> change(acc) }
+        if (result == stored) changes.clear()
+        return result
+    }
+
+    val isEmpty: Boolean get() = changes.isEmpty()
 }

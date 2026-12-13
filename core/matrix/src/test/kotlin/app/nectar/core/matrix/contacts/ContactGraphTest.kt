@@ -122,4 +122,47 @@ class ContactGraphTest {
         assertEquals(listOf("!sam:hs", "!sam2:hs"), person.roomIds)
         assertEquals("Sam", person.name)
     }
+
+    @Test fun `a new identity sharing a phone cannot rejoin separated people`() {
+        val split = MergeDecisions().unmerge(sigAlex.userId, setOf(waAlex.userId, sigAlex.userId))
+        val gm = Identity("@gmessages_1:hs", Network.GoogleMessages, "Alex", null, setOf("tel:+61400123456"), listOf("!gm:hs"))
+        val state = ContactGraph.build(listOf(waAlex, sigAlex, gm), split)
+        assertTrue(state.personForUser(waAlex.userId) != state.personForUser(sigAlex.userId))
+    }
+
+    @Test fun `a dismissed suggestion stays dismissed when one side grows`() {
+        // Same name across three networks; dismiss tg vs mx, then merge wa into mx.
+        val dismissed = MergeDecisions().separate(setOf(tgAlex.userId), setOf(mxAlex.userId))
+        val grown = dismissed.merge(setOf(mxAlex.userId), setOf(waAlex.userId))
+        val state = ContactGraph.build(listOf(waAlex, tgAlex, mxAlex), grown)
+        assertEquals(2, state.people.size)
+        assertTrue(state.suggestions.isEmpty())
+    }
+
+    @Test fun `a manual merge links every member, not just one pair`() {
+        val auto = ContactGraph.build(listOf(waAlex, sigAlex, tgAlex), MergeDecisions())
+        val alex = auto.personForUser(waAlex.userId)!!
+        val tg = auto.personForUser(tgAlex.userId)!!
+        val decisions = MergeDecisions().merge(alex.userIds, tg.userIds)
+        // Without the phone numbers (e.g. before enrichment after a restart) they still hold together.
+        val bare = listOf(waAlex, sigAlex, tgAlex).map { it.copy(identifiers = emptySet()) }
+        assertEquals(1, ContactGraph.build(bare, decisions).people.size)
+    }
+
+    @Test fun `pending writes are replayed until the store echoes them`() {
+        val pending = PendingDecisions()
+        val first: (MergeDecisions) -> MergeDecisions = { it.merge(setOf("@a:hs"), setOf("@b:hs")) }
+        val second: (MergeDecisions) -> MergeDecisions = { it.merge(setOf("@c:hs"), setOf("@d:hs")) }
+        pending.add(first)
+        pending.add(second)
+        // Store hasn't seen either write: both survive a refresh.
+        val effective = pending.effective(MergeDecisions())
+        assertEquals(second(first(MergeDecisions())), effective)
+        // Only the first echoed: still replaying.
+        pending.effective(first(MergeDecisions()))
+        assertTrue(!pending.isEmpty)
+        // Both echoed: nothing pending any more.
+        assertEquals(effective, pending.effective(effective))
+        assertTrue(pending.isEmpty)
+    }
 }

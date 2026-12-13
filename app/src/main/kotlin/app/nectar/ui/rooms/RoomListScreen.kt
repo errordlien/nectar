@@ -191,6 +191,7 @@ fun RoomListScreen(
                 }
                 else -> RoomList(
                     items = items,
+                    loadedRooms = state.rooms.size,
                     onOpen = { item ->
                         if (item.rooms.size == 1) onOpenRoom(item.primary.roomId) else pickingFor = item.key
                     },
@@ -205,12 +206,14 @@ fun RoomListScreen(
 @Composable
 private fun RoomList(
     items: List<ChatListItem>,
+    /** Rooms behind [items]; a page of DMs can fold into existing rows without adding any. */
+    loadedRooms: Int,
     onOpen: (ChatListItem) -> Unit,
     onManage: (ChatListItem) -> Unit,
     onNearEnd: () -> Unit,
 ) {
     val listState = rememberLazyListState()
-    LaunchedEffect(listState, items.size) {
+    LaunchedEffect(listState, items.size, loadedRooms) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .distinctUntilChanged()
             .collect { last -> if (last >= items.size - 10) onNearEnd() }

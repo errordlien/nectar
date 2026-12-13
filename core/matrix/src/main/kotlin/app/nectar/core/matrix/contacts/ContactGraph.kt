@@ -31,7 +31,9 @@ object ContactGraph {
                 )
             }
         }
-        val sets = UnionFind(byId.keys)
+        // Never join two groups that hold a separated pair, even transitively
+        // (A and B unmerged, then C turns up with the same phone as both).
+        val sets = UnionFind(byId.keys) { left, right -> !decisions.anySeparated(left, right) }
 
         decisions.links.forEach { (a, b) ->
             if (a in byId && b in byId) sets.union(a, b)
@@ -43,7 +45,7 @@ object ContactGraph {
         }
         byIdentifier.values.forEach { ids ->
             for (i in ids.indices) for (j in i + 1 until ids.size) {
-                if (!decisions.isSeparated(ids[i], ids[j])) sets.union(ids[i], ids[j])
+                sets.union(ids[i], ids[j])
             }
         }
 
@@ -76,6 +78,8 @@ object ContactGraph {
         val out = LinkedHashMap<String, MergeSuggestion>()
         fun suggest(p: Person, q: Person, reason: MergeSuggestion.Reason) {
             if (p.key == q.key) return
+            // Dismissed once means dismissed, even after either side grows.
+            if (decisions.anySeparated(p.userIds, q.userIds)) return
             val s = if (p.key < q.key) MergeSuggestion(p, q, reason) else MergeSuggestion(q, p, reason)
             out.putIfAbsent(s.id, s)
         }
@@ -116,8 +120,12 @@ object ContactGraph {
         return out.values.toList()
     }
 
-    private class UnionFind(ids: Collection<String>) {
+    private class UnionFind(
+        ids: Collection<String>,
+        private val canJoin: (Collection<String>, Collection<String>) -> Boolean,
+    ) {
         private val parent = ids.associateWithTo(LinkedHashMap()) { it }
+        private val members = ids.associateWithTo(HashMap()) { mutableListOf(it) }
 
         fun find(x: String): String {
             var root = x
@@ -134,7 +142,14 @@ object ContactGraph {
         fun union(a: String, b: String) {
             val ra = find(a)
             val rb = find(b)
-            if (ra != rb) parent[maxOf(ra, rb)] = minOf(ra, rb)
+            if (ra == rb) return
+            val left = members.getValue(ra)
+            val right = members.getValue(rb)
+            if (!canJoin(left, right)) return
+            val root = minOf(ra, rb)
+            val child = maxOf(ra, rb)
+            parent[child] = root
+            members.getValue(root).addAll(members.remove(child)!!)
         }
 
         fun groups(): Collection<List<String>> = parent.keys.groupBy(::find).values

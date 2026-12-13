@@ -50,6 +50,9 @@ class ContactDirectory internal constructor(
     /** Null until read from account data. */
     private val decisions = MutableStateFlow<MergeDecisions?>(null)
 
+    /** Our writes the local store hasn't echoed back yet. Guarded by [writeLock]. */
+    private val pending = PendingDecisions()
+
     /**
      * DM rooms seen this session, by room id. Kept when the chat list is
      * filtered or searched so the contact list doesn't shrink with it.
@@ -78,9 +81,11 @@ class ContactDirectory internal constructor(
         }
         scope.launch {
             rooms.state.collect { list ->
-                val dms = list.rooms.filter { it.dmPartner != null }
-                if (dms.isEmpty()) return@collect
-                dmRooms.update { it + dms.associateBy(RoomSummary::roomId) }
+                val (dms, others) = list.rooms.partition { it.dmPartner != null }
+                // Rooms missing from a filtered list are kept; rooms present but
+                // no longer a one-to-one DM (someone joined) are dropped.
+                val gone = others.mapTo(HashSet()) { it.roomId }
+                dmRooms.update { (it - gone) + dms.associateBy(RoomSummary::roomId) }
                 dms.filter { it.roomId !in settled }.forEach { lookups.trySend(it) }
             }
         }
@@ -131,16 +136,23 @@ class ContactDirectory internal constructor(
      * another device in the meantime isn't lost. Throws if the server refuses.
      */
     private suspend fun update(change: (MergeDecisions) -> MergeDecisions) = writeLock.withLock {
-        val current = MergeDecisionsCodec.decode(client.accountData(MergeDecisions.EVENT_TYPE))
+        // The store only changes when sync echoes our write, so earlier
+        // writes still in flight are replayed on top of it.
+        val current = pending.effective(MergeDecisionsCodec.decode(client.accountData(MergeDecisions.EVENT_TYPE)))
         val next = change(current)
-        if (next != current) client.setAccountData(MergeDecisions.EVENT_TYPE, MergeDecisionsCodec.encode(next))
+        if (next != current) {
+            client.setAccountData(MergeDecisions.EVENT_TYPE, MergeDecisionsCodec.encode(next))
+            pending.add(change)
+        }
         decisions.value = next
     }
 
     private suspend fun reloadDecisions() {
         try {
-            val json = client.accountData(MergeDecisions.EVENT_TYPE)
-            writeLock.withLock { decisions.value = MergeDecisionsCodec.decode(json) }
+            writeLock.withLock {
+                val stored = MergeDecisionsCodec.decode(client.accountData(MergeDecisions.EVENT_TYPE))
+                decisions.value = pending.effective(stored)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
