@@ -1,5 +1,6 @@
 package app.nectar.core.matrix
 
+import app.nectar.core.matrix.calls.CallWatcher
 import app.nectar.core.matrix.contacts.ContactDirectory
 import app.nectar.core.matrix.media.MediaLoader
 import app.nectar.core.matrix.rooms.RoomListRepository
@@ -8,6 +9,7 @@ import app.nectar.core.matrix.scheduling.MessageScheduler
 import app.nectar.core.matrix.timeline.ConversationTimeline
 import java.io.File
 import java.util.Collections
+import kotlin.coroutines.cancellation.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +42,9 @@ class MatrixSession private constructor(
 
     /** People merged across bridges, plus merge suggestions. */
     val contacts = ContactDirectory(client, rooms, userId)
+
+    /** Incoming calls (bridged call notices and MatrixRTC rings), for call redirect. */
+    val calls = CallWatcher(userId)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var sendQueueHandle: TaskHandle? = null
@@ -88,6 +93,7 @@ class MatrixSession private constructor(
     }
 
     override fun close() {
+        calls.close()
         sendQueueHandle?.cancel()
         sendQueueHandle = null
         scope.cancel()
@@ -118,10 +124,18 @@ class MatrixSession private constructor(
                 throw t
             }
             val scheduler = MessageScheduler(client, scheduledDir, deviceScheduler)
-            return MatrixSession(client, rooms, scheduler).also {
-                it.watchSendQueues()
-                it.contacts.start()
+            val session = MatrixSession(client, rooms, scheduler)
+            session.watchSendQueues()
+            session.contacts.start()
+            try {
+                session.calls.attach(client)
+            } catch (e: CancellationException) {
+                session.close()
+                throw e
+            } catch (_: Exception) {
+                // Calls just won't ring; the rest of the session still works.
             }
+            return session
         }
     }
 }

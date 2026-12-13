@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Call redirect: ring for incoming calls, full screen over the lock screen. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- Send-later on servers without delayed events: wakes the phone on time
          through Doze. Optional; the user grants it from the Scheduled screen. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
@@ -10,6 +13,22 @@
     <queries>
         <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+        <!-- Call redirect hands calls off to these apps. Keep in sync with CallRedirector. -->
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <package android:name="org.thoughtcrime.securesms" />
+        <package android:name="com.facebook.orca" />
+        <package android:name="com.facebook.mlite" />
+        <package android:name="com.instagram.android" />
+        <package android:name="org.telegram.messenger" />
+        <package android:name="org.telegram.messenger.web" />
+        <package android:name="org.thunderdog.challegram" />
+        <package android:name="io.element.android.x" />
+        <package android:name="im.vector.app" />
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+            <data android:scheme="tel" />
         </intent>
     </queries>
 
@@ -36,6 +55,17 @@
                 <data android:scheme="io.github.errordlien.nectar" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".calls.IncomingCallActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:turnScreenOn="true" />
+        <receiver
+            android:name=".calls.CallActionReceiver"
+            android:exported="false" />
 
         <receiver
             android:name=".scheduling.ScheduledSendAlarmReceiver"
