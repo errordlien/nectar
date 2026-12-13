@@ -17,6 +17,14 @@ object OAuthClient {
     const val REDIRECT_SCHEME = "io.github.errordlien.nectar"
     const val REDIRECT_URI = "$REDIRECT_SCHEME:/oauth-callback"
 
+    /**
+     * Where legacy Matrix SSO (`m.login.sso`) sends the browser back, with a
+     * `loginToken` query parameter. Same scheme, so the same intent filter
+     * catches it. Synapse shows a "continue to your app" page first unless the
+     * prefix is in `sso.client_whitelist`.
+     */
+    const val SSO_REDIRECT_URI = "$REDIRECT_SCHEME:/sso-callback"
+
     val configuration = OAuthConfiguration(
         clientName = "Nectar",
         redirectUri = REDIRECT_URI,

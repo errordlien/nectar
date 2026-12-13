@@ -47,7 +47,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- OAuth redirect from the browser. Must match OAuthClient.REDIRECT_SCHEME. -->
+            <!-- OAuth and SSO redirects from the browser. Must match OAuthClient.REDIRECT_SCHEME. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
