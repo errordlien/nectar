@@ -71,7 +71,7 @@ internal object TimelineMapper {
             ) to false
             is MsgLikeKind.Poll -> MessageBody.Unsupported("Poll: ${kind.question}") to kind.hasBeenEdited
             is MsgLikeKind.Redacted -> MessageBody.Redacted to false
-            is MsgLikeKind.UnableToDecrypt -> MessageBody.UnableToDecrypt to false
+            is MsgLikeKind.UnableToDecrypt -> MessageBody.UnableToDecrypt(utdReason(kind.msg)) to false
             else -> MessageBody.Unsupported("Unsupported message") to false
         }
         return TimelineEntry.Message(

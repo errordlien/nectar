@@ -347,6 +347,34 @@ a Sygnal-style gateway, so it would be a separate build flavour), quick reply
 and mark-as-read actions, conversation shortcuts/bubbles, multi-account
 instances.
 
+## Encryption: verification, recovery and key storage
+
+Encrypted messages only decrypt once this device has the room keys. A new
+login gets them by being verified (cross-signing) or by unlocking recovery,
+so Nectar follows Element X's post-login flow (Element X is AGPL-3.0 like
+Nectar; the flow and SDK settings are ported from
+`RustMatrixClientFactory` and its session-verification feature):
+
+- `ClientBuilder` (in `MatrixSessionManager.newBuilder`): auto-enable
+  cross-signing and key storage (backups), download missing keys from key
+  storage after a decryption failure, share room history on invite, and
+  decrypt from any device (`TrustRequirement.UNTRUSTED`, Element X's default).
+- `:core:matrix/security`: `SecurityManager` (device verification, recovery
+  and key-storage state as one `StateFlow`; recover with recovery key or
+  passphrase; set up or change recovery; turn off key storage; identity
+  reset via password or the MAS browser approval) and `VerificationFlow`
+  (the SDK's `SessionVerificationController` as a state machine for emoji
+  verification of this device or of a contact, in either direction).
+- `:app/ui/security`: `SecurityGate` wraps the signed-in UI. An unverified
+  device gets "Confirm it's you" (another device / recovery key / reset /
+  skip). Incoming verification requests from the user's other devices take
+  over the screen. A banner asks to set up recovery, or to enter the key
+  when key storage is out of sync. `SecuritySettingsScreen(session, onBack)`
+  is the Settings entry point; `LocalSecurityActions` lets any screen open
+  verification or verify a contact.
+- Undecryptable messages show the SDK's UTD cause in plain words
+  (`UtdReason`) with "Verify to decrypt" when verifying could help.
+
 ## Open questions
 
 1. What exactly do you want "call redirect" to do? (Interpretation above; a first cut is built.)

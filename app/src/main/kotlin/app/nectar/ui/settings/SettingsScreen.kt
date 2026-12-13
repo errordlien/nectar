@@ -230,7 +230,7 @@ fun SettingsScreen(
             SettingsRow(
                 Icons.Outlined.Security,
                 "Security & encryption",
-                if (onOpenSecurity != null) "Verify this device, recovery key, key backup" else "Arrives with the encryption update",
+                "Verify this device, recovery key, key backup",
                 onClick = onOpenSecurity,
             )
             SettingsRow(

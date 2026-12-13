@@ -4,6 +4,8 @@ import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.core.matrix.PendingLogin
 import app.nectar.core.matrix.TlsDiagnostics
+import app.nectar.core.matrix.auth.HomeserverNotFoundException
+import app.nectar.core.matrix.auth.IdentityProvider
 import app.nectar.core.matrix.StaleOauthCallbackException
 import app.nectar.core.matrix.push.MatrixPush
 import app.nectar.core.matrix.scheduling.DeviceScheduler
@@ -24,6 +26,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.OAuthException
+import org.matrix.rustcomponents.sdk.SsoException
 import org.matrix.rustcomponents.sdk.SyncService
 import org.matrix.rustcomponents.sdk.SyncServiceState
 import org.matrix.rustcomponents.sdk.SyncServiceStateObserver
@@ -39,10 +42,21 @@ sealed interface LoginStep {
         val homeserver: String,
         val password: Boolean,
         val oauth: Boolean,
+        /** Legacy Matrix single sign-on (no MAS). */
+        val sso: Boolean = false,
+        /** SSO providers to show as buttons; empty with [sso] means one generic button. */
+        val identityProviders: List<IdentityProvider> = emptyList(),
     ) : LoginStep
 
-    /** OAuth page opened in the browser; waiting for it to redirect back. */
-    data class AwaitingBrowser(val homeserver: String) : LoginStep
+    /**
+     * OAuth or SSO page opened in the browser; waiting for it to redirect back.
+     * [sso] and [idpId] say which, so "open browser again" restarts the same one.
+     */
+    data class AwaitingBrowser(
+        val homeserver: String,
+        val sso: Boolean = false,
+        val idpId: String? = null,
+    ) : LoginStep
 }
 
 sealed interface AppState {
@@ -212,8 +226,41 @@ class SessionController(
         }
     }
 
-    /** The browser redirected back to the app with [callbackUrl]. */
-    fun onOauthCallback(callbackUrl: String) {
+    /**
+     * Starts legacy SSO, straight to identity provider [idpId] if given, and
+     * asks the UI to open the server's SSO page.
+     */
+    fun startSso(idpId: String?) {
+        val current = loggedOutIdle() ?: return
+        val homeserver = when (val step = current.step) {
+            is LoginStep.ChooseMethod -> step.homeserver
+            is LoginStep.AwaitingBrowser -> step.homeserver
+            LoginStep.ChooseServer -> return
+        }
+        _state.value = current.copy(busy = true, error = null)
+        scope.launch {
+            mutex.withLock {
+                val login = pending ?: return@withLock restartLogin()
+                runCatching { sessionManager.startSso(login, idpId) }
+                    .onSuccess { url ->
+                        _state.value = AppState.LoggedOut(step = LoginStep.AwaitingBrowser(homeserver, sso = true, idpId = idpId))
+                        _browserRequests.send(url)
+                    }
+                    .onFailure {
+                        _state.value = AppState.LoggedOut(step = login.methodStep(), error = it.userMessage())
+                    }
+            }
+        }
+    }
+
+    /** "Open browser again" while waiting: restarts whichever browser login was running. */
+    fun reopenBrowser() {
+        val step = (_state.value as? AppState.LoggedOut)?.step as? LoginStep.AwaitingBrowser ?: return
+        if (step.sso) startSso(step.idpId) else startOauth()
+    }
+
+    /** The browser redirected back to the app with [callbackUrl] (OAuth or SSO). */
+    fun onBrowserCallback(callbackUrl: String) {
         scope.launch {
             mutex.withLock {
                 val current = _state.value as? AppState.LoggedOut ?: return@withLock
@@ -228,7 +275,13 @@ class SessionController(
                     return@withLock
                 }
                 _state.value = current.copy(busy = true, error = null)
-                runCatching { sessionManager.finishOauth(login, callbackUrl) }
+                runCatching {
+                    if (current.step.sso) {
+                        sessionManager.finishSso(login, callbackUrl)
+                    } else {
+                        sessionManager.finishOauth(login, callbackUrl)
+                    }
+                }
                     .onSuccess {
                         pending = null
                         startSession(it)
@@ -253,7 +306,7 @@ class SessionController(
         scope.launch {
             mutex.withLock {
                 val login = pending ?: return@withLock restartLogin()
-                sessionManager.cancelOauth(login)
+                if (current.step.sso) sessionManager.cancelSso(login) else sessionManager.cancelOauth(login)
                 _state.value = AppState.LoggedOut(step = login.methodStep())
             }
         }
@@ -262,7 +315,7 @@ class SessionController(
     /** The UI couldn't open a browser for the OAuth step. */
     fun onBrowserUnavailable() {
         val current = _state.value as? AppState.LoggedOut ?: return
-        _state.value = current.copy(error = "No web browser is installed, which OAuth sign-in needs.")
+        _state.value = current.copy(error = "No web browser is installed, which browser sign-in needs.")
     }
 
     private fun loggedOutIdle(): AppState.LoggedOut? =
@@ -274,11 +327,26 @@ class SessionController(
     }
 
     private fun PendingLogin.methodStep() =
-        LoginStep.ChooseMethod(homeserver, password = supportsPassword, oauth = supportsOauth)
+        LoginStep.ChooseMethod(
+            homeserver,
+            password = supportsPassword,
+            oauth = supportsOauth,
+            sso = supportsSso,
+            identityProviders = identityProviders,
+        )
 
     private fun Throwable.userMessage(): String = when (this) {
         is OAuthException.Cancelled -> "Sign-in was cancelled."
         is OAuthException.NotSupported -> "This server doesn't support OAuth sign-in."
+        is SsoException.CallbackUrlInvalid ->
+            "The server sent the browser back without a login token. Please try again.\n\n$message"
+        is SsoException.LoginWithTokenFailed ->
+            "The server rejected the single sign-on login token. Please try again.\n\n$message"
+        is HomeserverNotFoundException ->
+            "$message\n\nIf your homeserver runs on another host (like matrix.example.com), " +
+                "https://<your domain>/.well-known/matrix/client should return " +
+                "{\"m.homeserver\": {\"base_url\": \"https://matrix.example.com\"}}. " +
+                "You can also enter the homeserver address directly."
         else -> networkMessage(message ?: toString())
     }
 

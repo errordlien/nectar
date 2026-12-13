@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import app.nectar.ui.security.UnableToDecryptContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -839,7 +840,7 @@ private fun MessageContent(body: MessageBody, textColor: Color) {
         )
         is MessageBody.Attachment -> Attachment(body)
         MessageBody.Redacted -> Text("Message deleted", fontStyle = FontStyle.Italic, color = textColor.copy(alpha = 0.7f))
-        MessageBody.UnableToDecrypt -> Text("Waiting for this message (can't decrypt yet)", fontStyle = FontStyle.Italic)
+        is MessageBody.UnableToDecrypt -> UnableToDecryptContent(body.reason)
         is MessageBody.Unsupported -> Text(body.description, fontStyle = FontStyle.Italic, color = textColor.copy(alpha = 0.7f))
     }
 }

@@ -59,6 +59,7 @@ import app.nectar.ui.conversation.ConversationViewModel
 import app.nectar.ui.media.LocalMediaLoader
 import app.nectar.ui.profile.UserProfileSheet
 import app.nectar.ui.push.NotificationsDialog
+import app.nectar.ui.security.LocalSecurityActions
 import app.nectar.ui.room.RoomDetailsScreen
 import app.nectar.ui.rooms.RoomListScreen
 import app.nectar.ui.scheduled.ScheduledScreen
@@ -77,14 +78,13 @@ private enum class Tab(val label: String, val icon: ImageVector, val selectedIco
 /**
  * Screens pushed over the tabs, as strings so the stack survives process
  * death in saved state: `room:<id>`, `details:<id>`, `scheduled:<id>`,
- * `start`, `security`.
+ * `start`.
  */
 private object Route {
     fun room(id: String) = "room:$id"
     fun details(id: String) = "details:$id"
     fun scheduled(id: String) = "scheduled:$id"
     const val START = "start"
-    const val SECURITY = "security"
 }
 
 /**
@@ -188,7 +188,6 @@ fun SignedInRoot(
                 }
                 top.startsWith("scheduled:") -> ScheduledScreen(session.scheduler, roomId = top.removePrefix("scheduled:"), onBack = ::pop)
                 top == Route.START -> StartChatScreen(session, onBack = ::pop, onOpenRoom = ::openRoom)
-                top == Route.SECURITY -> SecurityPlaceholder(onBack = ::pop)
                 else -> LaunchedEffect(top) { pop() }
             }
             return@CompositionLocalProvider
@@ -237,25 +236,12 @@ fun SignedInRoot(
                         account = state,
                         session = session,
                         onOpenNotifications = { showNotifications = true },
-                        onOpenSecurity = null,
+                        onOpenSecurity = LocalSecurityActions.current?.openSettings,
                         onLogout = { onLogout(false) },
                     )
                 }
             }
         }
-    }
-}
-
-/** Placeholder until the encryption settings screen lands. */
-@Composable
-private fun SecurityPlaceholder(onBack: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("Security settings are coming with the encryption update.")
-        OutlinedButton(onClick = onBack) { Text("Back") }
     }
 }
 

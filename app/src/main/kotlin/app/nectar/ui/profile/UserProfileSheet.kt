@@ -13,6 +13,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.VerifiedUser
+import app.nectar.ui.security.LocalSecurityActions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -87,6 +89,13 @@ fun UserProfileSheet(
             if (userId != session.userId) {
                 ActionTile(Icons.AutoMirrored.Outlined.Chat, "Message", onClick = {
                     runner.run("Couldn't open the chat") { onOpenRoom(session.startDirectChat(userId)) }
+                })
+            }
+            val security = LocalSecurityActions.current
+            if (security != null && userId != session.userId && network == Network.Matrix) {
+                ActionTile(Icons.Outlined.VerifiedUser, "Verify", onClick = {
+                    onDismiss()
+                    security.verifyUser(userId)
                 })
             }
             ActionTile(Icons.Outlined.ContentCopy, "Copy ID", onClick = {
