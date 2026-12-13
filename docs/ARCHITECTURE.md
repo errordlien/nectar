@@ -43,7 +43,6 @@ Planned as features land:
 ```
 :core:bridges        Bridge detection + per-network metadata (portal/ghost parsing)
 :core:contacts       Contact graph: merged people, identifiers, local store (Room DB)
-:core:scheduler      Send-later queue (server delayed events + local fallback)
 :core:calls          Call routing / redirect, MatrixRTC
 :feature:inbox       Unified conversation list grouped by person
 :feature:conversation  Timeline + composer (merged view across networks)
@@ -173,51 +172,84 @@ network you last talked on with them and lets you switch.
 
 ### 2. Send later
 
-**Primary path: server-side delayed events (MSC4140).** The homeserver holds
-the event and sends it at the scheduled time, so it works with the phone off.
-matrix-rust-sdk already exposes `Room.sendDelayedEvent(...)` and
-`DelayedEventUpdateAction` (cancel/restart/send now). Synapse supports it
-behind config: set `max_event_delay_duration` (e.g. `30d`) in
-`homeserver.yaml`. Synapse 1.157 added a per-user cap on scheduled events.
-Because you self-host, you control both knobs.
+**Built (send-later PR).** `MessageScheduler` in `:core:matrix`
+(`scheduling/`), exposed as `MatrixSession.scheduler`. It lives in
+`:core:matrix`, not a separate `:core:scheduler`, because it calls the FFI
+directly.
 
-Caveats:
-- Encryption needs checking. In an E2EE room the event has to be encrypted
-  at scheduling time, so the Megolm session used is the one current *then*;
-  anyone who joins before it fires may not be able to read it. Fine for DMs,
-  worth a warning in groups. First spike: confirm whether the SDK's
-  `sendDelayedEvent` encrypts for us or whether we must encrypt first.
-- Bridges see the message only when it's actually sent, which is what we want.
+- **Server first (MSC4140).** `Room.sendDelayedEvent` hands the message to the
+  homeserver, so it goes out with the phone off. Edit = cancel + re-schedule
+  (delayed events can't be changed in place); cancel / send now use
+  `Client.updateDelayedEvent`. MSC4140 is in the unstable spec (stable
+  endpoints + `m.delayed_events` capability); Synapse needs
+  `max_event_delay_duration` set in `homeserver.yaml`, and 1.157 added a
+  per-user cap.
+- **Encryption.** The SDK encrypts at scheduling time (checked in the
+  26.12.02 FFI docs): anyone who joins before it fires can't read it.
+- **Fallback: on this phone.** If the server refuses (`M_UNRECOGNIZED`,
+  `M_MAX_DELAY_EXCEEDED`, cap hit, offline), the message is kept locally and
+  `WorkDeviceScheduler` (`:app`) runs a WorkManager job at the send time. If
+  the user allows exact alarms (`SCHEDULE_EXACT_ALARM`, off by default from
+  Android 14), an alarm pulls the job forward through Doze. The Scheduled
+  screen offers the permission only when something is held on the phone.
+- **Local list.** The SDK has no "list my delayed events" call, so every
+  scheduled message (either path) is kept in `filesDir/scheduled/<sha256(user)>.json`.
+  Server-held ones drop off a minute after their send time.
+- **Logout** cancels server-held messages and local jobs first.
 
-**Fallback: local queue.** If the server doesn't advertise delayed events,
-queue in a local DB and fire with WorkManager + `AlarmManager.setExactAndAllowWhileIdle`
-(needs `SCHEDULE_EXACT_ALARM` / `USE_EXACT_ALARM` justification). Clearly
-labelled in the UI as "sends from this phone".
-
-Scheduled messages appear in the conversation as pending bubbles with
-edit/cancel/send-now.
+Known gaps: messages go out as plain text (the SDK's Markdown helper returns
+an opaque object, not JSON); text only, no attachments; scheduled messages
+are shown in a strip above the composer and a Scheduled screen rather than as
+in-timeline bubbles; a scheduled message created on another device isn't
+listed.
 
 ### 3. Call redirect
 
-"Call redirect" needs pinning down (see open questions). The working
-interpretation:
+"Call redirect" is still the working interpretation below; the user hasn't
+pinned it down, so the pieces are kept separate enough to rework.
 
-- **Bridged calls can't be answered through Matrix.** mautrix bridges only
-  post a notice when someone calls you on WhatsApp/Signal. Nectar should turn
-  that notice into a proper incoming-call notification (full-screen intent)
-  with a one-tap **redirect** that deep-links into the native app (WhatsApp,
-  Signal) for that contact, or offers alternatives: call back on Matrix, call
-  the phone number, or reply with a canned message on the same network.
-- **Native Matrix calls** use MatrixRTC / Element Call (the SDK exposes
-  widget and RTC notification APIs). Redirect here means choosing which of
-  your devices rings, or sending to voicemail-style "I'll call you back".
-- **Outgoing:** tapping "call" on a merged Person picks the best channel
-  (Matrix call if they're on Matrix, otherwise hand off to the native app or
-  dialer), with a per-person preference.
+**What's built (first cut):**
+
+- **Detection** (`:core:matrix` `calls/`). `CallWatcher` hooks the SDK's sync
+  notification handler (`Client.registerNotificationHandler`), so it sees every
+  event the user's push rules say should notify, without subscribing to every
+  room. `CallNoticeParser` (pure Kotlin, unit tested) recognises mautrix
+  bridgev2 call notices by Beeper's `com.beeper.action_message` `{"type":
+  "call"}` extension plus the body: WhatsApp "Incoming call. Use the WhatsApp
+  app to answer.", Signal "Incoming call" / "Call ended", Meta "Missed video
+  call". In encrypted rooms the raw event may hide the extension, so the strict
+  body patterns alone are accepted. MatrixRTC `m.rtc.notification` rings are
+  surfaced too. The network comes from the ghost's localpart (`whatsapp_`,
+  `signal_`, `meta_`, ...); WhatsApp ghosts named after a phone number give a
+  number to call back on.
+- **Ringing** (`:app` `calls/CallNotifier`). A `CallStyle` notification with a
+  full-screen intent and the ringtone, looping until acted on or 45 s pass,
+  then a missed-call notification. Falls back to a heads-up notification when
+  Android 14+ has revoked full-screen intents.
+- **Redirect** (`CallRedirector`, `IncomingCallActivity`). Each option is a
+  `RedirectTarget`: answer in the network's own app (WhatsApp opens the
+  contact's chat via `wa.me` when the number is known; other apps just open),
+  call back by phone, open the chat in Nectar, or decline with a quick reply
+  sent over the bridge. Element X handles native Matrix calls.
+- **Matrix call-back** is a hook (`MatrixCallBack`) that offers nothing yet.
+  Contact merging can map a bridged caller to their Matrix account and plug in
+  an Element Call / MatrixRTC target there.
+
+**Limits:**
+
+- It only rings while Nectar is syncing. Until push (UnifiedPush) lands, a
+  call that arrives while the app is stopped won't ring.
+- Bridges must have call notices on (mautrix-whatsapp `call_start_notices`).
+- Nothing can carry the audio itself: WhatsApp, Signal and Meta calls are
+  end-to-end encrypted in their own apps.
+
+**Not built yet:** choosing which of your devices rings for native Matrix
+calls, and outgoing "call this person" that picks the best channel for a merged
+contact.
 
 ## Open questions
 
-1. What exactly do you want "call redirect" to do? (Interpretation above.)
+1. What exactly do you want "call redirect" to do? (Interpretation above; a first cut is built.)
 2. Which bridges are you running today, and are they all bridgev2 (mautrix-go
    megabridge) versions? That decides how much contact data we get for free.
 3. Is your homeserver on MAS/OAuth login? If so, OAuth login jumps to the top

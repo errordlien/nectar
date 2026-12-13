@@ -12,7 +12,10 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.unit.dp
 import org.matrix.rustcomponents.sdk.SyncServiceState
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -25,26 +28,56 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.nectar.AppState
+import app.nectar.NectarApplication
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.ui.conversation.ConversationScreen
 import app.nectar.ui.conversation.ConversationViewModel
 import app.nectar.ui.media.LocalMediaLoader
 import app.nectar.ui.rooms.RoomListScreen
+import app.nectar.ui.scheduled.ScheduledScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
  * Signed-in shell: the chat list, or one open conversation on top of it.
  * Navigation is a single saveable room id for now; a nav library can replace
- * it when there are more destinations (contacts, scheduled messages).
+ * it when there are more destinations (contacts).
  */
 @Composable
-fun SignedInRoot(state: AppState.LoggedIn, session: MatrixSession?, onLogout: () -> Unit) {
+fun SignedInRoot(
+    state: AppState.LoggedIn,
+    session: MatrixSession?,
+    onLogout: (force: Boolean) -> Unit,
+    onDismissLogoutWarning: () -> Unit,
+) {
+    if (state.unsentScheduledOnLogout > 0) {
+        val n = state.unsentScheduledOnLogout
+        AlertDialog(
+            onDismissRequest = onDismissLogoutWarning,
+            title = { Text("Scheduled messages still pending") },
+            text = {
+                Text(
+                    "$n scheduled ${if (n == 1) "message is" else "messages are"} held by your server and " +
+                        "couldn't be cancelled (are you offline?). If you sign out now, " +
+                        "${if (n == 1) "it" else "they"} will still be sent.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { onLogout(true) }) { Text("Sign out anyway") } },
+            dismissButton = { TextButton(onClick = onDismissLogoutWarning) { Text("Stay signed in") } },
+        )
+    }
     if (session == null) {
-        StartingUp(state, onLogout)
+        StartingUp(state, onLogout = { onLogout(false) })
         return
     }
     var openRoomId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Scheduled messages sit on top of whichever screen opened them.
+    var showScheduled by rememberSaveable { mutableStateOf(false) }
     val app = LocalContext.current.applicationContext as Application
     val conversations = viewModel { ConversationViewModel(app) }
+    // "Message" on an incoming-call screen asks to open that chat.
+    LaunchedEffect(Unit) {
+        (app as NectarApplication).roomRequests.collect { openRoomId = it }
+    }
     LaunchedEffect(session, openRoomId) {
         val roomId = openRoomId
         if (roomId != null) conversations.open(session, roomId) else conversations.closeConversation()
@@ -52,16 +85,27 @@ fun SignedInRoot(state: AppState.LoggedIn, session: MatrixSession?, onLogout: ()
 
     CompositionLocalProvider(LocalMediaLoader provides session.media) {
         val roomId = openRoomId
-        if (roomId == null) {
-            RoomListScreen(
+        when {
+            showScheduled -> {
+                BackHandler { showScheduled = false }
+                ScheduledScreen(session.scheduler, roomId = roomId, onBack = { showScheduled = false })
+            }
+            roomId == null -> RoomListScreen(
                 account = state,
                 rooms = session.rooms,
+                scheduledCount = session.scheduler.messages.collectAsStateWithLifecycle().value.size,
                 onOpenRoom = { openRoomId = it },
-                onLogout = onLogout,
+                onOpenScheduled = { showScheduled = true },
+                onLogout = { onLogout(false) },
             )
-        } else {
-            BackHandler { openRoomId = null }
-            ConversationScreen(conversations, onBack = { openRoomId = null })
+            else -> {
+                BackHandler { openRoomId = null }
+                ConversationScreen(
+                    conversations,
+                    onBack = { openRoomId = null },
+                    onOpenScheduled = { showScheduled = true },
+                )
+            }
         }
     }
 }

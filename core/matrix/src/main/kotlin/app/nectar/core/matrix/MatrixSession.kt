@@ -1,9 +1,14 @@
 package app.nectar.core.matrix
 
+import app.nectar.core.matrix.calls.CallWatcher
 import app.nectar.core.matrix.media.MediaLoader
 import app.nectar.core.matrix.rooms.RoomListRepository
+import app.nectar.core.matrix.scheduling.DeviceScheduler
+import app.nectar.core.matrix.scheduling.MessageScheduler
 import app.nectar.core.matrix.timeline.ConversationTimeline
+import java.io.File
 import java.util.Collections
+import kotlin.coroutines.cancellation.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,10 +32,15 @@ import org.matrix.rustcomponents.sdk.TaskHandle
 class MatrixSession private constructor(
     private val client: Client,
     val rooms: RoomListRepository,
+    /** Send-later queue for this account. */
+    val scheduler: MessageScheduler,
 ) : AutoCloseable {
 
     val userId: String = client.userId()
     val media = MediaLoader(client)
+
+    /** Incoming calls (bridged call notices and MatrixRTC rings), for call redirect. */
+    val calls = CallWatcher(userId)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var sendQueueHandle: TaskHandle? = null
@@ -79,17 +89,28 @@ class MatrixSession private constructor(
     }
 
     override fun close() {
+        calls.close()
         sendQueueHandle?.cancel()
         sendQueueHandle = null
         scope.cancel()
         conversations.toList().forEach { it.close() }
+        scheduler.close()
         rooms.close()
     }
 
     companion object {
         private const val SEND_QUEUE_RETRY_DELAY_MS = 10_000L
 
-        suspend fun start(client: Client, syncService: SyncService): MatrixSession {
+        /**
+         * @param scheduledDir where send-later keeps its queue (one file per account)
+         * @param deviceScheduler wakes the app for messages the server can't hold
+         */
+        suspend fun start(
+            client: Client,
+            syncService: SyncService,
+            scheduledDir: File,
+            deviceScheduler: DeviceScheduler,
+        ): MatrixSession {
             val rooms = RoomListRepository(syncService.roomListService())
             try {
                 rooms.start()
@@ -97,7 +118,18 @@ class MatrixSession private constructor(
                 rooms.close()
                 throw t
             }
-            return MatrixSession(client, rooms).also { it.watchSendQueues() }
+            val scheduler = MessageScheduler(client, scheduledDir, deviceScheduler)
+            val session = MatrixSession(client, rooms, scheduler)
+            session.watchSendQueues()
+            try {
+                session.calls.attach(client)
+            } catch (e: CancellationException) {
+                session.close()
+                throw e
+            } catch (_: Exception) {
+                // Calls just won't ring; the rest of the session still works.
+            }
+            return session
         }
     }
 }

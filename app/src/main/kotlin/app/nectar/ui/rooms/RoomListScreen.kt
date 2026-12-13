@@ -55,7 +55,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 fun RoomListScreen(
     account: AppState.LoggedIn,
     rooms: RoomListRepository,
+    scheduledCount: Int,
     onOpenRoom: (roomId: String) -> Unit,
+    onOpenScheduled: () -> Unit,
     onLogout: () -> Unit,
 ) {
     val state by rooms.state.collectAsStateWithLifecycle()
@@ -67,7 +69,12 @@ fun RoomListScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Chats") },
-                actions = { AccountMenu(account, onLogout) },
+                actions = {
+                    TextButton(onClick = onOpenScheduled) {
+                        Text(if (scheduledCount > 0) "🕒 $scheduledCount" else "🕒")
+                    }
+                    AccountMenu(account, onLogout)
+                },
             )
         },
     ) { padding ->
