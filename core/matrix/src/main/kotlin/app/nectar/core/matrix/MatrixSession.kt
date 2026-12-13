@@ -1,5 +1,6 @@
 package app.nectar.core.matrix
 
+import app.nectar.core.matrix.contacts.ContactDirectory
 import app.nectar.core.matrix.media.MediaLoader
 import app.nectar.core.matrix.rooms.RoomListRepository
 import app.nectar.core.matrix.scheduling.DeviceScheduler
@@ -36,6 +37,9 @@ class MatrixSession private constructor(
 
     val userId: String = client.userId()
     val media = MediaLoader(client)
+
+    /** People merged across bridges, plus merge suggestions. */
+    val contacts = ContactDirectory(client, rooms, userId)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var sendQueueHandle: TaskHandle? = null
@@ -89,6 +93,7 @@ class MatrixSession private constructor(
         scope.cancel()
         conversations.toList().forEach { it.close() }
         scheduler.close()
+        contacts.close()
         rooms.close()
     }
 
@@ -113,7 +118,10 @@ class MatrixSession private constructor(
                 throw t
             }
             val scheduler = MessageScheduler(client, scheduledDir, deviceScheduler)
-            return MatrixSession(client, rooms, scheduler).also { it.watchSendQueues() }
+            return MatrixSession(client, rooms, scheduler).also {
+                it.watchSendQueues()
+                it.contacts.start()
+            }
         }
     }
 }
