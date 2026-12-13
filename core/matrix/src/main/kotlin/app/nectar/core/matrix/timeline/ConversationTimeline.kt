@@ -20,6 +20,7 @@ import org.matrix.rustcomponents.sdk.TypingNotificationsListener
 import org.matrix.rustcomponents.sdk.FileInfo
 import org.matrix.rustcomponents.sdk.ImageInfo
 import org.matrix.rustcomponents.sdk.PaginationStatusListener
+import org.matrix.rustcomponents.sdk.PollKind
 import org.matrix.rustcomponents.sdk.ReceiptType
 import org.matrix.rustcomponents.sdk.Room
 import org.matrix.rustcomponents.sdk.RoomInfo
@@ -187,6 +188,32 @@ class ConversationTimeline internal constructor(
             assetType = if (isSenderLocation) AssetType.SENDER else AssetType.PIN,
             repliedToEventId = inReplyTo,
         )
+    }
+
+    /**
+     * Starts an MSC3381 poll. [maxSelections] 1 is single choice; anonymous
+     * polls hide results until they end.
+     */
+    suspend fun createPoll(question: String, answers: List<String>, maxSelections: Int, anonymous: Boolean) {
+        val q = question.trim()
+        val options = answers.map { it.trim() }.filter { it.isNotEmpty() }
+        require(q.isNotEmpty() && options.size >= 2) { "A poll needs a question and at least two answers" }
+        timeline.createPoll(
+            question = q,
+            answers = options,
+            maxSelections = maxSelections.coerceIn(1, options.size).toUByte(),
+            pollKind = if (anonymous) PollKind.UNDISCLOSED else PollKind.DISCLOSED,
+        )
+    }
+
+    /** Votes in a poll; [answerIds] replaces your previous vote (empty withdraws it). */
+    suspend fun vote(pollEventId: String, answerIds: List<String>) {
+        timeline.sendPollResponse(pollEventId, answerIds)
+    }
+
+    /** Closes a poll you started. Everyone sees the final results. */
+    suspend fun endPoll(pollEventId: String, question: String) {
+        timeline.endPoll(pollEventId, "The poll \"$question\" has ended.")
     }
 
     /** Replaces the text of your own message [target]. */

@@ -14,6 +14,7 @@ import org.matrix.rustcomponents.sdk.MembershipChange
 import org.matrix.rustcomponents.sdk.MessageContent
 import org.matrix.rustcomponents.sdk.MessageType
 import org.matrix.rustcomponents.sdk.MsgLikeKind
+import org.matrix.rustcomponents.sdk.PollKind
 import org.matrix.rustcomponents.sdk.ProfileDetails
 import org.matrix.rustcomponents.sdk.TimelineDiff
 import org.matrix.rustcomponents.sdk.TimelineItem
@@ -70,7 +71,7 @@ internal object TimelineMapper {
                 width = kind.info.width?.toInt(),
                 height = kind.info.height?.toInt(),
             ) to false
-            is MsgLikeKind.Poll -> MessageBody.Unsupported("Poll: ${kind.question}") to kind.hasBeenEdited
+            is MsgLikeKind.Poll -> pollBody(kind, ownUserId) to kind.hasBeenEdited
             is MsgLikeKind.Redacted -> MessageBody.Redacted to false
             is MsgLikeKind.UnableToDecrypt -> MessageBody.UnableToDecrypt(utdReason(kind.msg)) to false
             else -> MessageBody.Unsupported("Unsupported message") to false
@@ -107,6 +108,21 @@ internal object TimelineMapper {
                 .sortedByDescending { it.value.timestamp?.toLong() ?: 0L }
                 .map { it.key },
             inThread = msgLike.threadRoot != null,
+        )
+    }
+
+    private fun pollBody(poll: MsgLikeKind.Poll, ownUserId: String): MessageBody.Poll {
+        val voters = poll.votes.values.flatten().toSet()
+        return MessageBody.Poll(
+            question = poll.question,
+            isAnonymous = poll.kind == PollKind.UNDISCLOSED,
+            maxSelections = poll.maxSelections.toInt().coerceAtLeast(1),
+            options = poll.answers.map { answer ->
+                val who = poll.votes[answer.id].orEmpty()
+                PollOption(answer.id, answer.text, who.size, ownUserId in who)
+            },
+            voterCount = voters.size,
+            isEnded = poll.endTime != null,
         )
     }
 
@@ -210,7 +226,7 @@ internal object TimelineMapper {
                 else -> kind.content.body
             }
             is MsgLikeKind.Sticker -> "Sticker"
-            is MsgLikeKind.Poll -> "Poll: ${kind.question}"
+            is MsgLikeKind.Poll -> "📊 ${kind.question}"
             is MsgLikeKind.Redacted -> "Message deleted"
             is MsgLikeKind.UnableToDecrypt -> "Waiting for this message"
             else -> null

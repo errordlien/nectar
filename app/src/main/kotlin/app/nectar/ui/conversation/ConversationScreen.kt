@@ -57,6 +57,7 @@ import androidx.compose.material.icons.outlined.AddReaction
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Poll
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -205,6 +206,7 @@ fun ConversationScreen(
     var confirmDelete by remember { mutableStateOf<TimelineEntry.Message?>(null) }
     var callPicker by remember { mutableStateOf<List<ChatCallOption>?>(null) }
     var pickingLocation by remember { mutableStateOf(false) }
+    var creatingPoll by remember { mutableStateOf(false) }
 
     LaunchedEffect(error) {
         error?.let {
@@ -278,6 +280,14 @@ fun ConversationScreen(
                 replyingTo = null
             },
             onDismiss = { pickingLocation = false },
+        )
+    }
+    if (creatingPoll) {
+        CreatePollDialog(
+            onCreate = { question, answers, multiple, anonymous ->
+                viewModel.createPoll(question, answers, multiple, anonymous) { creatingPoll = false }
+            },
+            onDismiss = { creatingPoll = false },
         )
     }
     callPicker?.let { options ->
@@ -412,6 +422,7 @@ fun ConversationScreen(
                 },
                 onTyping = viewModel::setTyping,
                 onPickLocation = { pickingLocation = true },
+                onCreatePoll = { creatingPoll = true },
             )
         }
     }
@@ -593,6 +604,7 @@ private fun MessageRow(
 ) {
     val own = entry.isOwn
     val context = LocalContext.current
+    var confirmEndPoll by remember { mutableStateOf(false) }
     val showAvatarColumn = !isDirect && !own
     val bubbleColor = if (own) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
     val textColor = if (own) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
@@ -698,7 +710,32 @@ private fun MessageRow(
                                 ReplyQuote(reply, own, onLoad = { viewModel.loadReplyDetails(reply.eventId) }, onClick = { onJumpToReply(reply.eventId) })
                                 Spacer(Modifier.height(6.dp))
                             }
-                            MessageContent(entry.body, textColor)
+                            val poll = entry.body as? MessageBody.Poll
+                            if (poll != null) {
+                                PollContent(
+                                    poll = poll,
+                                    textColor = textColor,
+                                    canVote = entry.id is EventRef.Remote,
+                                    onVote = { viewModel.vote(entry.id, it) },
+                                    onEnd = if (own) ({ confirmEndPoll = true }) else null,
+                                )
+                                if (confirmEndPoll) {
+                                    AlertDialog(
+                                        onDismissRequest = { confirmEndPoll = false },
+                                        title = { Text("End poll?") },
+                                        text = { Text("Voting closes and everyone sees the final results.") },
+                                        confirmButton = {
+                                            TextButton(onClick = {
+                                                confirmEndPoll = false
+                                                viewModel.endPoll(entry.id, poll.question)
+                                            }) { Text("End poll") }
+                                        },
+                                        dismissButton = { TextButton(onClick = { confirmEndPoll = false }) { Text("Cancel") } },
+                                    )
+                                }
+                            } else {
+                                MessageContent(entry.body, textColor)
+                            }
                             (entry.body as? MessageBody.Text)?.let { text ->
                                 LinkPreviewCard(text.body, viewModel)
                             }
@@ -881,6 +918,7 @@ private fun MessageContent(body: MessageBody, textColor: Color) {
         )
         is MessageBody.Attachment -> Attachment(body)
         is MessageBody.Location -> LocationContent(body, textColor)
+        is MessageBody.Poll -> PollContent(body, textColor, canVote = false, onVote = {}, onEnd = null)
         MessageBody.Redacted -> Text("Message deleted", fontStyle = FontStyle.Italic, color = textColor.copy(alpha = 0.7f))
         is MessageBody.UnableToDecrypt -> UnableToDecryptContent(body.reason)
         is MessageBody.Unsupported -> Text(body.description, fontStyle = FontStyle.Italic, color = textColor.copy(alpha = 0.7f))
@@ -1096,6 +1134,7 @@ private fun Composer(
     onAttach: (Uri) -> Unit,
     onTyping: (Boolean) -> Unit,
     onPickLocation: () -> Unit,
+    onCreatePoll: () -> Unit,
 ) {
     var text by rememberSaveable { mutableStateOf("") }
     var attachMenu by remember { mutableStateOf(false) }
@@ -1154,6 +1193,7 @@ private fun Composer(
                             is MessageBody.Text -> b.body
                             is MessageBody.Attachment -> b.filename
                             is MessageBody.Location -> "📍 ${b.description ?: "Location"}"
+                            is MessageBody.Poll -> "📊 ${b.question}"
                             else -> "Message"
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -1188,6 +1228,14 @@ private fun Composer(
                         onClick = {
                             attachMenu = false
                             pickFile.launch(arrayOf("*/*"))
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Poll") },
+                        leadingIcon = { Icon(Icons.Outlined.Poll, null) },
+                        onClick = {
+                            attachMenu = false
+                            onCreatePoll()
                         },
                     )
                     DropdownMenuItem(

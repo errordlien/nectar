@@ -91,11 +91,46 @@ sealed interface MessageBody {
         /** True when it's the sender's own position rather than a dropped pin. */
         val isSenderLocation: Boolean,
     ) : MessageBody
+    /** An MSC3381 poll (`m.poll.start`) with its votes so far, aggregated by the SDK. */
+    data class Poll(
+        val question: String,
+        /** Anonymous polls (undisclosed) only show results once ended. */
+        val isAnonymous: Boolean,
+        val maxSelections: Int,
+        val options: List<PollOption>,
+        /** People who voted at all. */
+        val voterCount: Int,
+        val isEnded: Boolean,
+    ) : MessageBody {
+        val myVotes: Set<String> get() = options.filter { it.votedByMe }.mapTo(LinkedHashSet()) { it.id }
+        val hasVoted: Boolean get() = options.any { it.votedByMe }
+        /** Show counts: always once ended; for open polls only if not anonymous and you voted. */
+        val showResults: Boolean get() = isEnded || (!isAnonymous && hasVoted)
+        val topVotes: Int get() = options.maxOfOrNull { it.votes } ?: 0
+
+        /**
+         * Your selection after tapping [optionId], or null if nothing changes.
+         * Single choice switches to it; multiple choice toggles it, up to
+         * [maxSelections].
+         */
+        fun selectionAfterTap(optionId: String): List<String>? {
+            if (isEnded || options.none { it.id == optionId }) return null
+            val mine = myVotes
+            return when {
+                maxSelections <= 1 -> if (mine == setOf(optionId)) null else listOf(optionId)
+                optionId in mine -> (mine - optionId).toList()
+                mine.size >= maxSelections -> null
+                else -> (mine + optionId).toList()
+            }
+        }
+    }
     data object Redacted : MessageBody
     /** Couldn't decrypt (yet). [reason] says why, and whether verifying this device would help. */
     data class UnableToDecrypt(val reason: UtdReason) : MessageBody
     data class Unsupported(val description: String) : MessageBody
 }
+
+data class PollOption(val id: String, val text: String, val votes: Int, val votedByMe: Boolean)
 
 enum class TextStyle { Normal, Notice, Emote }
 enum class AttachmentKind { Image, Sticker, Video, Audio, File }

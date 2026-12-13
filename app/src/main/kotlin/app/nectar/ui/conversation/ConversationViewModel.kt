@@ -203,6 +203,32 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         }
     }
 
+    /** Starts a poll; [onDone] runs only if it was queued, so the dialog keeps its input otherwise. */
+    fun createPoll(question: String, answers: List<String>, multipleChoice: Boolean, anonymous: Boolean, onDone: () -> Unit) {
+        val c = conversation.value ?: return
+        viewModelScope.launch {
+            runCatching { c.createPoll(question, answers, if (multipleChoice) answers.size else 1, anonymous) }
+                .onSuccess { onDone() }
+                .onFailure { report("Couldn't start poll", it) }
+        }
+    }
+
+    fun vote(poll: EventRef, answerIds: List<String>) {
+        val id = (poll as? EventRef.Remote)?.eventId ?: return
+        val c = conversation.value ?: return
+        viewModelScope.launch {
+            runCatching { c.vote(id, answerIds) }.onFailure { report("Couldn't vote", it) }
+        }
+    }
+
+    fun endPoll(poll: EventRef, question: String) {
+        val id = (poll as? EventRef.Remote)?.eventId ?: return
+        val c = conversation.value ?: return
+        viewModelScope.launch {
+            runCatching { c.endPoll(id, question) }.onFailure { report("Couldn't end poll", it) }
+        }
+    }
+
     fun retrySend(target: EventRef) {
         val c = conversation.value ?: return
         viewModelScope.launch {
