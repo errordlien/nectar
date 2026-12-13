@@ -47,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -82,6 +83,7 @@ fun ConversationScreen(viewModel: ConversationViewModel, onBack: () -> Unit) {
     val paginating by viewModel.paginating.collectAsStateWithLifecycle()
     val reachedStart by viewModel.reachedStart.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
+    val ready by viewModel.ready.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
@@ -110,10 +112,12 @@ fun ConversationScreen(viewModel: ConversationViewModel, onBack: () -> Unit) {
                 onSeenLatest = viewModel::markAsRead,
                 onReact = { entry, key -> viewModel.toggleReaction(entry.id, key) },
                 onDelete = { viewModel.delete(it.id) },
+                onRetry = { viewModel.retrySend(it.id) },
+                onCancelSend = { viewModel.cancelSend(it.id) },
                 modifier = Modifier.weight(1f),
             )
             HorizontalDivider()
-            Composer(onSend = viewModel::send, onAttach = viewModel::sendAttachment)
+            Composer(enabled = ready, onSend = viewModel::send, onAttach = viewModel::sendAttachment)
         }
     }
 
@@ -136,6 +140,8 @@ private fun Timeline(
     onSeenLatest: () -> Unit,
     onReact: (TimelineEntry.Message, String) -> Unit,
     onDelete: (TimelineEntry.Message) -> Unit,
+    onRetry: (TimelineEntry.Message) -> Unit,
+    onCancelSend: (TimelineEntry.Message) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // Newest at the bottom: reverse the list and the layout so index 0 is the latest.
@@ -150,11 +156,19 @@ private fun Timeline(
             last >= listState.layoutInfo.totalItemsCount - 5
         }.distinctUntilChanged().collect { nearTop -> if (nearTop && !reachedStart) onLoadOlder() }
     }
+    // New message while at the bottom: follow it and mark it read.
     LaunchedEffect(listState, entries.lastOrNull()?.key) {
         if (listState.firstVisibleItemIndex <= 1) {
             if (entries.isNotEmpty()) listState.animateScrollToItem(0)
             onSeenLatest()
         }
+    }
+    // Scrolling back down to the latest message also marks it read.
+    val seenLatest by rememberUpdatedState(onSeenLatest)
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex <= 1 }
+            .distinctUntilChanged()
+            .collect { atBottom -> if (atBottom) seenLatest() }
     }
 
     LazyColumn(
@@ -173,6 +187,8 @@ private fun Timeline(
                         (previous !is TimelineEntry.Message || previous.senderId != entry.senderId),
                     onReact = { onReact(entry, it) },
                     onDelete = { onDelete(entry) },
+                    onRetry = { onRetry(entry) },
+                    onCancelSend = { onCancelSend(entry) },
                 )
                 is TimelineEntry.DayDivider -> CenteredLabel(formatDay(entry.timestampMillis))
                 is TimelineEntry.Notice -> if (entry.text.isNotEmpty()) CenteredLabel(entry.text)
@@ -210,6 +226,8 @@ private fun MessageRow(
     showSender: Boolean,
     onReact: (String) -> Unit,
     onDelete: () -> Unit,
+    onRetry: () -> Unit,
+    onCancelSend: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
@@ -275,7 +293,18 @@ private fun MessageRow(
                         clipboard.setText(AnnotatedString(text.body))
                     })
                 }
-                if (entry.isOwn && entry.body != MessageBody.Redacted) {
+                if (entry.sendState == SendState.Failed) {
+                    DropdownMenuItem(text = { Text("Retry sending") }, onClick = {
+                        menuOpen = false
+                        onRetry()
+                    })
+                }
+                if (entry.sendState != SendState.Sent) {
+                    DropdownMenuItem(text = { Text("Cancel sending") }, onClick = {
+                        menuOpen = false
+                        onCancelSend()
+                    })
+                } else if (entry.isOwn && entry.body != MessageBody.Redacted) {
                     DropdownMenuItem(text = { Text("Delete") }, onClick = {
                         menuOpen = false
                         onDelete()
@@ -366,7 +395,11 @@ private fun Attachment(body: MessageBody.Attachment) {
 }
 
 @Composable
-private fun Composer(onSend: (String) -> Unit, onAttach: (Uri) -> Unit) {
+private fun Composer(
+    enabled: Boolean,
+    onSend: (text: String, onFailed: (String) -> Unit) -> Boolean,
+    onAttach: (Uri) -> Unit,
+) {
     var text by rememberSaveable { mutableStateOf("") }
     var attachMenu by remember { mutableStateOf(false) }
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -384,7 +417,7 @@ private fun Composer(onSend: (String) -> Unit, onAttach: (Uri) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box {
-            TextButton(onClick = { attachMenu = true }) { Text("+", style = MaterialTheme.typography.titleLarge) }
+            TextButton(onClick = { attachMenu = true }, enabled = enabled) { Text("+", style = MaterialTheme.typography.titleLarge) }
             DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
                 DropdownMenuItem(text = { Text("Photo or video") }, onClick = {
                     attachMenu = false
@@ -405,10 +438,11 @@ private fun Composer(onSend: (String) -> Unit, onAttach: (Uri) -> Unit) {
         )
         FilledTonalButton(
             onClick = {
-                onSend(text)
-                text = ""
+                // Clear straight away (the message shows as a local echo); put
+                // the draft back if it couldn't be queued.
+                if (onSend(text) { failed -> if (text.isEmpty()) text = failed }) text = ""
             },
-            enabled = text.isNotBlank(),
+            enabled = enabled && text.isNotBlank(),
         ) { Text("Send") }
     }
 }

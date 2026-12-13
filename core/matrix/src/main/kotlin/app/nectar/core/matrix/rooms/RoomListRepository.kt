@@ -3,6 +3,7 @@ package app.nectar.core.matrix.rooms
 import app.nectar.core.matrix.timeline.TimelineMapper
 import app.nectar.core.matrix.util.ListDiff
 import app.nectar.core.matrix.util.apply
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -103,7 +104,13 @@ class RoomListRepository internal constructor(
 
     /** Tells sliding sync to keep full state for [roomIds] (e.g. the open conversation). */
     internal suspend fun subscribe(roomIds: List<String>) {
-        runCatching { roomListService.setRoomSubscriptions(roomIds) }
+        try {
+            roomListService.setRoomSubscriptions(roomIds)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Only an optimisation: the timeline paginates either way.
+        }
     }
 
     private fun applyFilter() {
