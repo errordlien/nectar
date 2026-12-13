@@ -1,5 +1,6 @@
 package app.nectar.ui.room
 
+import app.nectar.ui.components.readableWidth
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -281,7 +282,7 @@ fun RoomDetailsScreen(
             }
             return@Scaffold
         }
-        LazyColumn(Modifier.padding(padding).fillMaxSize()) {
+        LazyColumn(Modifier.padding(padding).fillMaxSize().readableWidth()) {
             item {
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
@@ -444,7 +445,7 @@ fun RoomDetailsScreen(
 private fun DetailsTopBar(title: String, onBack: () -> Unit) {
     TopAppBar(
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-        title = { Text(title) },
+        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
     )
 }
 

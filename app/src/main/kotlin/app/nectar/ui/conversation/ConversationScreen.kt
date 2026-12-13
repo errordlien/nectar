@@ -1,5 +1,9 @@
 package app.nectar.ui.conversation
 
+import app.nectar.ui.components.readableWidth
+import app.nectar.ui.components.isWideWindow
+import androidx.compose.foundation.layout.consumeWindowInsets
+import app.nectar.ui.components.ConversationWidth
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -27,6 +31,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
@@ -361,7 +366,7 @@ fun ConversationScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         modifier = Modifier.imePadding(),
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
+        Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize().readableWidth(ConversationWidth)) {
             Box(Modifier.weight(1f)) {
                 Timeline(
                     entries = entries,
@@ -674,6 +679,7 @@ private fun MessageRow(
                 Spacer(Modifier.width(48.dp))
             }
             Column(horizontalAlignment = if (own) Alignment.End else Alignment.Start, modifier = Modifier.weight(1f, fill = false)) {
+                val wide = isWideWindow()
                 val bigEmoji = (entry.body as? MessageBody.Text)?.let { isEmojiOnly(it.body) } == true && entry.inReplyTo == null
                 if (bigEmoji) {
                     Column(
@@ -690,7 +696,7 @@ private fun MessageRow(
                         contentColor = textColor,
                         shape = shape,
                         modifier = Modifier
-                            .widthIn(max = 320.dp)
+                            .widthIn(max = if (wide) 480.dp else 320.dp)
                             .clip(shape)
                             .combinedClickable(
                                 onClick = {
@@ -1030,7 +1036,7 @@ private fun MessageActionsSheet(
     fun act(block: () -> Unit) = { onDismiss(); block() }
     val sent = entry.sendState == SendState.Sent && entry.id is EventRef.Remote
     val live = entry.body != MessageBody.Redacted
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ScrollingSheet(onDismiss) {
         if (sent && live) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 QUICK_REACTIONS.forEach { emoji ->
@@ -1086,7 +1092,7 @@ private val EMOJI = (
 @Composable
 private fun EmojiPickerSheet(onPick: (String) -> Unit, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        LazyVerticalGrid(GridCells.Adaptive(48.dp), Modifier.fillMaxWidth().height(360.dp).padding(horizontal = 8.dp)) {
+        LazyVerticalGrid(GridCells.Adaptive(48.dp), Modifier.fillMaxWidth().heightIn(max = 360.dp).padding(horizontal = 8.dp)) {
             items(EMOJI) { emoji ->
                 Box(
                     Modifier.size(48.dp).clip(CircleShape).clickable {

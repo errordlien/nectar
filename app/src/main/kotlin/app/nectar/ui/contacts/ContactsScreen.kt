@@ -1,5 +1,6 @@
 package app.nectar.ui.contacts
 
+import app.nectar.ui.components.readableWidth
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -211,7 +212,7 @@ fun ContactsScreen(
         },
         snackbarHost = { SnackbarHost(runner.snackbar) },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
+        Column(Modifier.padding(padding).fillMaxSize().readableWidth()) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },

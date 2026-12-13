@@ -38,6 +38,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.AppState
 import app.nectar.LoginStep
 import app.nectar.SessionController
+import app.nectar.core.matrix.MatrixSession
+import app.nectar.ui.components.cutoutPadding
+import app.nectar.ui.components.readableWidth
 import app.nectar.ui.security.SecurityGate
 
 @Composable
@@ -45,41 +48,47 @@ fun NectarApp(controller: SessionController) {
     val state by controller.state.collectAsStateWithLifecycle()
     val session by controller.session.collectAsStateWithLifecycle()
     Surface(Modifier.fillMaxSize()) {
-        (state as? AppState.LoggedIn)?.let {
-            // Signed-in screens use Scaffold, which handles insets itself.
-            val signedIn = @Composable {
-                SignedInRoot(
-                    it,
-                    session,
-                    onLogout = { force -> controller.logout(force) },
-                    onDismissLogoutWarning = controller::dismissLogoutWarning,
-                )
-            }
-            // Verification / recovery prompts (encrypted messages can't decrypt without them).
-            val active = session
-            if (active != null) SecurityGate(active) { signedIn() } else signedIn()
-            return@Surface
+        Box(Modifier.fillMaxSize().cutoutPadding()) { AppContent(controller, state, session) }
+    }
+}
+
+@Composable
+private fun AppContent(controller: SessionController, state: AppState, session: MatrixSession?) {
+    (state as? AppState.LoggedIn)?.let {
+        // Signed-in screens use Scaffold, which handles insets itself.
+        val signedIn = @Composable {
+            SignedInRoot(
+                it,
+                session,
+                onLogout = { force -> controller.logout(force) },
+                onDismissLogoutWarning = controller::dismissLogoutWarning,
+            )
         }
-        Box(
-            Modifier
-                .safeDrawingPadding()
-                .imePadding()
-                .padding(24.dp),
-        ) {
-            when (val s = state) {
-                AppState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                is AppState.LoggedOut -> LoginScreen(
-                    state = s,
-                    onDiscover = controller::discover,
-                    onChangeServer = controller::changeServer,
-                    onPasswordLogin = controller::loginWithPassword,
-                    onOauthLogin = controller::startOauth,
-                    onSsoLogin = controller::startSso,
-                    onReopenBrowser = controller::reopenBrowser,
-                    onCancelOauth = controller::cancelOauth,
-                )
-                is AppState.LoggedIn -> Unit
-            }
+        // Verification / recovery prompts (encrypted messages can't decrypt without them).
+        val active = session
+        if (active != null) SecurityGate(active) { signedIn() } else signedIn()
+        return
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .imePadding()
+            .padding(24.dp),
+    ) {
+        when (val s = state) {
+            AppState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+            is AppState.LoggedOut -> LoginScreen(
+                state = s,
+                onDiscover = controller::discover,
+                onChangeServer = controller::changeServer,
+                onPasswordLogin = controller::loginWithPassword,
+                onOauthLogin = controller::startOauth,
+                onSsoLogin = controller::startSso,
+                onReopenBrowser = controller::reopenBrowser,
+                onCancelOauth = controller::cancelOauth,
+            )
+            is AppState.LoggedIn -> Unit
         }
     }
 }
@@ -97,7 +106,7 @@ fun LoginScreen(
 ) {
     Column(
         Modifier
-            .fillMaxWidth()
+            .readableWidth(480.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

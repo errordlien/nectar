@@ -1,5 +1,7 @@
 package app.nectar.ui.security
 
+import app.nectar.ui.components.readableWidth
+import androidx.compose.foundation.layout.consumeWindowInsets
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -81,8 +83,12 @@ internal fun SecurityScaffold(
         Column(
             Modifier
                 .padding(padding)
+                // padding already covers the navigation bar; without this the
+                // keyboard padding below would add it a second time.
+                .consumeWindowInsets(padding)
                 .imePadding()
                 .fillMaxSize()
+                .readableWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),

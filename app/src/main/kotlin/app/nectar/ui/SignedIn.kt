@@ -8,6 +8,12 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -29,6 +35,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -59,6 +67,7 @@ import app.nectar.ui.conversation.ConversationScreen
 import app.nectar.ui.conversation.ConversationViewModel
 import app.nectar.shortcuts.ChatShortcuts
 import app.nectar.ui.media.LocalMediaLoader
+import app.nectar.ui.components.isWideWindow
 import app.nectar.ui.profile.UserProfileSheet
 import app.nectar.ui.push.NotificationsDialog
 import app.nectar.ui.security.LocalSecurityActions
@@ -205,53 +214,91 @@ fun SignedInRoot(
 
         val scheduledCount = session.scheduler.messages.collectAsStateWithLifecycle().value.size
         val suggestions = session.contacts.state.collectAsStateWithLifecycle().value.suggestions.size
-        Scaffold(
-            bottomBar = {
-                NavigationBar {
+        val badgeCount: (Tab) -> Int = { t ->
+            when (t) {
+                Tab.Scheduled -> scheduledCount
+                Tab.Contacts -> suggestions
+                else -> 0
+            }
+        }
+        val tabContent = @Composable {
+            if (tab != Tab.Chats) BackHandler { tab = Tab.Chats }
+            when (tab) {
+                Tab.Chats -> RoomListScreen(
+                    session = session,
+                    mergeContacts = prefs.mergeContactsInChatList,
+                    onOpenRoom = ::openRoom,
+                    onOpenDetails = { push(Route.details(it)) },
+                    onStartChat = { push(Route.START) },
+                    onOpenSettings = { tab = Tab.Settings },
+                )
+                Tab.Contacts -> ContactsScreen(session.contacts, onOpenRoom = ::openRoom)
+                Tab.Scheduled -> ScheduledScreen(session.scheduler, roomId = null, onBack = null)
+                Tab.Settings -> SettingsScreen(
+                    account = state,
+                    session = session,
+                    onOpenNotifications = { showNotifications = true },
+                    onOpenSecurity = LocalSecurityActions.current?.openSettings,
+                    onLogout = { onLogout(false) },
+                )
+            }
+        }
+        if (isWideWindow()) {
+            // Tablets, foldables and landscape: a side rail leaves the full height for content.
+            Row(Modifier.fillMaxSize()) {
+                NavigationRail {
+                    Spacer(Modifier.weight(1f))
                     Tab.entries.forEach { t ->
-                        NavigationBarItem(
+                        NavigationRailItem(
                             selected = tab == t,
                             onClick = { tab = t },
-                            icon = {
-                                val count = when (t) {
-                                    Tab.Scheduled -> scheduledCount
-                                    Tab.Contacts -> suggestions
-                                    else -> 0
-                                }
-                                BadgedBox(badge = { if (count > 0) Badge { Text(count.toString()) } }) {
-                                    Icon(if (tab == t) t.selectedIcon else t.icon, contentDescription = null)
-                                }
-                            },
-                            label = { Text(t.label) },
+                            icon = { TabIcon(t, tab == t, badgeCount(t)) },
+                            label = { Text(t.label, maxLines = 1) },
                         )
                     }
+                    Spacer(Modifier.weight(1f))
                 }
-            },
-        ) { padding ->
-            // Each tab draws its own top bar; only the bottom bar's space is ours.
-            Column(Modifier.padding(bottom = padding.calculateBottomPadding()).consumeWindowInsets(padding)) {
-                if (tab != Tab.Chats) BackHandler { tab = Tab.Chats }
-                when (tab) {
-                    Tab.Chats -> RoomListScreen(
-                        session = session,
-                        mergeContacts = prefs.mergeContactsInChatList,
-                        onOpenRoom = ::openRoom,
-                        onOpenDetails = { push(Route.details(it)) },
-                        onStartChat = { push(Route.START) },
-                        onOpenSettings = { tab = Tab.Settings },
-                    )
-                    Tab.Contacts -> ContactsScreen(session.contacts, onOpenRoom = ::openRoom)
-                    Tab.Scheduled -> ScheduledScreen(session.scheduler, roomId = null, onBack = null)
-                    Tab.Settings -> SettingsScreen(
-                        account = state,
-                        session = session,
-                        onOpenNotifications = { showNotifications = true },
-                        onOpenSecurity = LocalSecurityActions.current?.openSettings,
-                        onLogout = { onLogout(false) },
-                    )
+                // The rail pads for the start-side system bars; the tab must not again.
+                Column(Modifier.weight(1f).consumeWindowInsets(WindowInsets.systemBars.only(WindowInsetsSides.Start))) {
+                    tabContent()
+                }
+            }
+        } else {
+            Scaffold(
+                bottomBar = {
+                    NavigationBar {
+                        Tab.entries.forEach { t ->
+                            NavigationBarItem(
+                                selected = tab == t,
+                                onClick = { tab = t },
+                                icon = { TabIcon(t, tab == t, badgeCount(t)) },
+                                label = { Text(t.label, maxLines = 1) },
+                            )
+                        }
+                    }
+                },
+                // Each tab draws its own top bar, which pads for the status bar itself.
+                contentWindowInsets = WindowInsets(0),
+            ) { padding ->
+                // Only the bottom bar's space is ours, and it already covers the
+                // navigation bar. Consuming the status bar here (the old bug) made every
+                // tab's top bar draw under it.
+                Column(
+                    Modifier
+                        .padding(padding)
+                        .consumeWindowInsets(padding),
+                ) {
+                    tabContent()
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TabIcon(t: Tab, selected: Boolean, count: Int) {
+    BadgedBox(badge = { if (count > 0) Badge { Text(count.toString()) } }) {
+        Icon(if (selected) t.selectedIcon else t.icon, contentDescription = null)
     }
 }
 

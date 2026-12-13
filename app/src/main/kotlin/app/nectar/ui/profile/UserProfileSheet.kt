@@ -18,7 +18,6 @@ import androidx.compose.material.icons.outlined.VerifiedUser
 import app.nectar.ui.security.LocalSecurityActions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.account.UserProfile
 import app.nectar.core.matrix.contacts.Network
+import app.nectar.ui.components.ScrollingSheet
 import app.nectar.ui.components.ActionTile
 import app.nectar.ui.contacts.LinkContactDialog
 import app.nectar.ui.components.BadgedAvatar
@@ -84,7 +84,7 @@ fun UserProfileSheet(
         )
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ScrollingSheet(onDismiss) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
