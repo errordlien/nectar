@@ -337,7 +337,7 @@ fun ConversationScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
                 val showJump by remember { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = showJump,
                     enter = fadeIn(),
                     exit = fadeOut(),
