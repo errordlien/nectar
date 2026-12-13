@@ -33,6 +33,8 @@ import app.nectar.core.matrix.MatrixSession
 import app.nectar.ui.conversation.ConversationScreen
 import app.nectar.ui.conversation.ConversationViewModel
 import app.nectar.ui.media.LocalMediaLoader
+import app.nectar.ui.push.NotificationsDialog
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.nectar.ui.rooms.RoomListScreen
 import app.nectar.ui.scheduled.ScheduledScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -78,6 +80,15 @@ fun SignedInRoot(
     LaunchedEffect(Unit) {
         (app as NectarApplication).roomRequests.collect { openRoomId = it }
     }
+    // The chat on screen doesn't notify, and opening it clears its notifications.
+    LifecycleResumeEffect(openRoomId) {
+        (app as NectarApplication).visibleRoomId = openRoomId
+        onPauseOrDispose { (app as NectarApplication).visibleRoomId = null }
+    }
+    var showNotifications by rememberSaveable { mutableStateOf(false) }
+    if (showNotifications) {
+        NotificationsDialog((app as NectarApplication).pushManager, onDismiss = { showNotifications = false })
+    }
     LaunchedEffect(session, openRoomId) {
         val roomId = openRoomId
         if (roomId != null) conversations.open(session, roomId) else conversations.closeConversation()
@@ -97,6 +108,7 @@ fun SignedInRoot(
                 scheduledCount = session.scheduler.messages.collectAsStateWithLifecycle().value.size,
                 onOpenRoom = { openRoomId = it },
                 onOpenScheduled = { showScheduled = true },
+                onOpenNotifications = { showNotifications = true },
                 onLogout = { onLogout(false) },
             )
             else -> {

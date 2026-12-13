@@ -70,5 +70,14 @@
         <receiver
             android:name=".scheduling.ScheduledSendAlarmReceiver"
             android:exported="false" />
+
+        <!-- Push: UnifiedPush distributors (ntfy, NextPush, Sunup, …) deliver here. -->
+        <service
+            android:name=".push.NectarPushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

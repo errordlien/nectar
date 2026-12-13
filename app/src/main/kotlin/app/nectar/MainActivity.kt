@@ -20,7 +20,7 @@ class MainActivity : ComponentActivity() {
 
     private val controller get() = (application as NectarApplication).sessionController
 
-    // Call redirect can't ring without it (Android 13+). Denying is fine; calls just won't ring.
+    // Calls and message notifications need it (Android 13+). Denying is fine; nothing will notify.
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
         // On recreation the launching intent is redelivered; it was handled already.
         if (savedInstanceState == null) {
             handleOauthRedirect(intent)
+            handleOpenRoom(intent)
             askForNotifications()
         }
         setContent {
@@ -46,6 +47,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleOauthRedirect(intent)
+        handleOpenRoom(intent)
+    }
+
+    /** A tapped message notification: open that chat. */
+    private fun handleOpenRoom(intent: Intent?) {
+        if (intent?.action != ACTION_OPEN_ROOM) return
+        val roomId = intent.getStringExtra(EXTRA_ROOM_ID) ?: return
+        (application as NectarApplication).requestOpenRoom(roomId)
+        setIntent(Intent(this, MainActivity::class.java))
     }
 
     private fun handleOauthRedirect(intent: Intent?) {
@@ -72,5 +82,10 @@ class MainActivity : ComponentActivity() {
         } catch (_: ActivityNotFoundException) {
             controller.onBrowserUnavailable()
         }
+    }
+
+    companion object {
+        const val ACTION_OPEN_ROOM = "app.nectar.action.OPEN_ROOM"
+        const val EXTRA_ROOM_ID = "app.nectar.extra.ROOM_ID"
     }
 }

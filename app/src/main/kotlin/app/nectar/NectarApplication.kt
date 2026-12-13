@@ -7,6 +7,9 @@ import app.nectar.calls.CallRedirector
 import app.nectar.calls.ContactsCallBack
 import app.nectar.core.matrix.MatrixPlatform
 import app.nectar.core.matrix.MatrixSessionManager
+import app.nectar.core.matrix.push.MatrixPush
+import app.nectar.push.MessageNotifier
+import app.nectar.push.PushManager
 import app.nectar.scheduling.WorkDeviceScheduler
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -15,6 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
@@ -41,6 +45,22 @@ class NectarApplication : Application() {
         },
     )
 
+    /** Chat notifications from push. */
+    lateinit var messageNotifier: MessageNotifier
+        private set
+
+    /** UnifiedPush registration and push handling. */
+    lateinit var pushManager: PushManager
+        private set
+
+    /** The conversation on screen while the app is resumed, so it doesn't notify. */
+    @Volatile
+    var visibleRoomId: String? = null
+        set(value) {
+            field = value
+            value?.let { messageNotifier.clearRoom(it) }
+        }
+
     private val _roomRequests = Channel<String>(Channel.CONFLATED)
 
     /** Rooms something outside the UI (e.g. the call screen) wants opened. */
@@ -62,11 +82,37 @@ class NectarApplication : Application() {
             deviceScheduler = deviceScheduler,
         )
         callNotifier = CallNotifier(this, appScope)
+        messageNotifier = MessageNotifier(this)
+        pushManager = PushManager(
+            context = this,
+            scope = appScope,
+            sessions = sessionController,
+            calls = callNotifier,
+            messages = messageNotifier,
+            visibleRoomId = { visibleRoomId },
+        )
         appScope.launch {
+            var signedInAs: String? = null
             sessionController.session.collectLatest { session ->
                 // Sign-out or a new account: nothing of the old one may keep ringing.
-                callNotifier.reset()
+                // Not on a cold start, though: a push may already be ringing for this account.
+                if (signedInAs != null && signedInAs != session?.userId) callNotifier.reset()
+                signedInAs = session?.userId
                 session?.calls?.signals?.collect { callNotifier.onSignal(it) }
+            }
+        }
+        appScope.launch {
+            var registeredFor: MatrixPush? = null
+            combine(sessionController.push, sessionController.state) { push, state ->
+                push to (state is AppState.LoggedOut)
+            }.collect { (push, loggedOut) ->
+                if (push != null && push !== registeredFor) {
+                    registeredFor = push
+                    pushManager.onSignedIn()
+                } else if (loggedOut && registeredFor != null) {
+                    registeredFor = null
+                    pushManager.onSignedOut()
+                }
             }
         }
     }

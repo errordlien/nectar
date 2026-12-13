@@ -63,6 +63,9 @@ class CallNotifier(
     fun onSignal(call: CallSignal) {
         when (call.phase) {
             CallPhase.Ringing -> {
+                // Push and sync can both report the same ring; and a late push
+                // must not re-ring a call that was already answered or missed.
+                if (call.eventId in _outcomes.value || ringing[call.roomId]?.first?.eventId == call.eventId) return
                 settled.remove(call.roomId)
                 ring(call)
             }

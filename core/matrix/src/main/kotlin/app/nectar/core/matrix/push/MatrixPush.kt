@@ -1,0 +1,151 @@
+package app.nectar.core.matrix.push
+
+import app.nectar.core.matrix.calls.NotificationCalls
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.matrix.rustcomponents.sdk.Client
+import org.matrix.rustcomponents.sdk.HttpPusherData
+import org.matrix.rustcomponents.sdk.MessageLikeEventContent
+import org.matrix.rustcomponents.sdk.MessageType
+import org.matrix.rustcomponents.sdk.NotificationClient
+import org.matrix.rustcomponents.sdk.NotificationEvent
+import org.matrix.rustcomponents.sdk.NotificationItem
+import org.matrix.rustcomponents.sdk.NotificationProcessSetup
+import org.matrix.rustcomponents.sdk.NotificationStatus
+import org.matrix.rustcomponents.sdk.PushFormat
+import org.matrix.rustcomponents.sdk.PusherIdentifiers
+import org.matrix.rustcomponents.sdk.PusherKind
+import org.matrix.rustcomponents.sdk.SyncService
+import org.matrix.rustcomponents.sdk.TimelineEventContent
+
+/**
+ * Push for one signed-in account: registers the homeserver pusher and turns
+ * pushed event ids into decrypted [PushNotification]s.
+ *
+ * Push and the UI share one process (UnifiedPush delivers to a bound service
+ * in the app), so the notification client runs in single-process mode on the
+ * app's sync service and shares its crypto store safely.
+ */
+class MatrixPush(
+    private val client: Client,
+    private val syncService: SyncService,
+) : AutoCloseable {
+
+    val userId: String = client.userId()
+
+    private val mutex = Mutex()
+    private var notificationClient: NotificationClient? = null
+    @Volatile private var closed = false
+
+    /**
+     * Tells the homeserver to push to [endpoint] through [gatewayUrl].
+     * `event_id_only` keeps message content off the gateway and push server:
+     * the app fetches and decrypts the event itself.
+     */
+    suspend fun registerPusher(endpoint: String, gatewayUrl: String, deviceName: String, lang: String) {
+        client.setPusher(
+            identifiers = PusherIdentifiers(pushkey = endpoint, appId = APP_ID),
+            kind = PusherKind.Http(HttpPusherData(url = gatewayUrl, format = PushFormat.EVENT_ID_ONLY, defaultPayload = null)),
+            appDisplayName = APP_NAME,
+            deviceDisplayName = deviceName,
+            profileTag = null,
+            lang = lang,
+            // false: replace any pusher another account registered with this endpoint.
+            append = false,
+        )
+    }
+
+    /** Stops pushes to [endpoint]. Already gone counts as success. */
+    suspend fun removePusher(endpoint: String) {
+        client.deletePusher(PusherIdentifiers(pushkey = endpoint, appId = APP_ID))
+    }
+
+    /**
+     * Fetches and decrypts the event a push pointed at. Null when it shouldn't
+     * notify after all (push rules filtered it, it was redacted, or it can't be
+     * found), or for event types Nectar doesn't show.
+     */
+    suspend fun fetch(roomId: String, eventId: String): PushNotification? {
+        val notifications = notifications() ?: return null
+        val item = when (val status = notifications.getNotification(roomId, eventId)) {
+            is NotificationStatus.Event -> status.item
+            else -> return null // Filtered out by push rules, redacted, or not found.
+        }
+        return toNotification(item, roomId, eventId)
+    }
+
+    private suspend fun notifications(): NotificationClient? = mutex.withLock {
+        if (closed) return null
+        notificationClient ?: client.notificationClient(NotificationProcessSetup.SingleProcess(syncService))
+            .also { notificationClient = it }
+    }
+
+    private fun toNotification(item: NotificationItem, roomId: String, eventId: String): PushNotification? {
+        val room = item.roomInfo
+        val sender = item.senderInfo
+        return when (val event = item.event) {
+            is NotificationEvent.Invite -> PushNotification.Invite(
+                roomId = roomId,
+                eventId = eventId,
+                roomName = room.displayName,
+                isDirect = room.isDirect,
+                inviterName = sender.displayName ?: event.sender,
+            )
+            is NotificationEvent.Timeline -> {
+                NotificationCalls.signalOf(item, roomId, userId)?.let { return PushNotification.Call(it) }
+                val timelineEvent = event.event
+                val senderId = timelineEvent.senderId()
+                if (senderId == userId) return null
+                val content = (timelineEvent.content() as? TimelineEventContent.MessageLike)?.content ?: return null
+                val body = preview(content) ?: return null
+                PushNotification.Message(
+                    roomId = roomId,
+                    eventId = eventId,
+                    roomName = room.displayName,
+                    roomAvatarUrl = room.avatarUrl,
+                    isDirect = room.isDirect,
+                    senderId = senderId,
+                    senderName = sender.displayName ?: senderId,
+                    senderAvatarUrl = sender.avatarUrl,
+                    body = body,
+                    timestampMillis = timelineEvent.timestamp().toLong(),
+                    isNoisy = item.isNoisy ?: true,
+                    mentionsMe = item.hasMention ?: false,
+                )
+            }
+        }
+    }
+
+    override fun close() {
+        closed = true
+        notificationClient?.close()
+        notificationClient = null
+    }
+
+    companion object {
+        /** Pusher app id. Stays the same across builds so re-registering replaces, not duplicates. */
+        const val APP_ID = "app.nectar.android"
+        private const val APP_NAME = "Nectar"
+
+        /** Plain-text preview of [content], or null if it isn't worth a notification. */
+        internal fun preview(content: MessageLikeEventContent): String? = when (content) {
+            is MessageLikeEventContent.RoomMessage -> when (val type = content.messageType) {
+                is MessageType.Text -> type.content.body
+                is MessageType.Notice -> type.content.body
+                is MessageType.Emote -> "* ${type.content.body}"
+                is MessageType.Image -> "Sent a photo"
+                is MessageType.Video -> "Sent a video"
+                is MessageType.Audio -> "Sent an audio message"
+                is MessageType.File -> "Sent a file"
+                is MessageType.Gallery -> "Sent some photos"
+                is MessageType.Location -> "Shared a location"
+                else -> "Sent a message"
+            }
+            is MessageLikeEventContent.Poll -> "Poll: ${content.question}"
+            MessageLikeEventContent.Sticker -> "Sent a sticker"
+            MessageLikeEventContent.RoomEncrypted -> "Sent an encrypted message"
+            MessageLikeEventContent.CallInvite -> "Calling…"
+            else -> null
+        }
+    }
+}

@@ -5,3 +5,7 @@
 -dontwarn java.awt.**
 -keep class org.matrix.rustsdk.** { *; }
 -keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }
+# UnifiedPush connector pulls in Tink for Web Push decryption; its compile-only
+# annotations aren't on the runtime classpath.
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**

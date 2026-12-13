@@ -69,6 +69,7 @@ fun RoomListScreen(
     scheduledCount: Int,
     onOpenRoom: (roomId: String) -> Unit,
     onOpenScheduled: () -> Unit,
+    onOpenNotifications: () -> Unit,
     onLogout: () -> Unit,
 ) {
     val state by rooms.state.collectAsStateWithLifecycle()
@@ -135,7 +136,7 @@ fun RoomListScreen(
                     TextButton(onClick = onOpenScheduled) {
                         Text(if (scheduledCount > 0) "🕒 $scheduledCount" else "🕒")
                     }
-                    AccountMenu(account, onLogout)
+                    AccountMenu(account, onOpenNotifications, onLogout)
                 },
             )
         },
@@ -322,7 +323,7 @@ private val RoomFilter.label: String
     }
 
 @Composable
-private fun AccountMenu(account: AppState.LoggedIn, onLogout: () -> Unit) {
+private fun AccountMenu(account: AppState.LoggedIn, onOpenNotifications: () -> Unit, onLogout: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         TextButton(onClick = { open = true }) { Text("⋮", style = MaterialTheme.typography.titleLarge) }
@@ -339,6 +340,13 @@ private fun AccountMenu(account: AppState.LoggedIn, onLogout: () -> Unit) {
                 },
                 onClick = {},
                 enabled = false,
+            )
+            DropdownMenuItem(
+                text = { Text("Notifications") },
+                onClick = {
+                    open = false
+                    onOpenNotifications()
+                },
             )
             DropdownMenuItem(
                 text = { Text(if (account.signingOut) "Signing out…" else "Sign out") },

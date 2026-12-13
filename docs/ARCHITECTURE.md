@@ -273,8 +273,8 @@ pinned it down, so the pieces are kept separate enough to rework.
 
 **Limits:**
 
-- It only rings while Nectar is syncing. Until push (UnifiedPush) lands, a
-  call that arrives while the app is stopped won't ring.
+- With push set up (see Push below), calls ring while Nectar is closed too.
+  Without push, it only rings while Nectar is syncing.
 - Bridges must have call notices on (mautrix-whatsapp `call_start_notices`).
 - Nothing can carry the audio itself: WhatsApp, Signal and Meta calls are
   end-to-end encrypted in their own apps.
@@ -283,6 +283,46 @@ pinned it down, so the pieces are kept separate enough to rework.
 calls, and outgoing "call this person" that picks the best channel for a merged
 contact.
 
+### 4. Push notifications (UnifiedPush)
+
+Messages, invites and calls arrive while Nectar is closed, with no Google
+services in the default build.
+
+**How it flows:**
+
+1. `PushManager` (`:app/push`) picks a UnifiedPush distributor (ntfy, NextPush,
+   Sunup, …). If the user has one default or only one installed, it's silent;
+   otherwise the Notifications screen (chat list ⋮ menu) offers the chooser.
+2. The distributor hands back an endpoint URL. Nectar probes
+   `<endpoint origin>/_matrix/push/v1/notify`; if it answers
+   `{"unifiedpush":{"gateway":"matrix"}}` (ntfy and most push servers do) that
+   is the Matrix gateway, else UnifiedPush's public gateway
+   (`matrix.gateway.unifiedpush.org`) is used.
+3. `MatrixPush.registerPusher` (`:core:matrix/push`) sets an HTTP pusher on the
+   homeserver with `format: event_id_only`, so neither the gateway nor the
+   push server ever sees message content. Registration is repeated on every
+   start, which repairs a pusher the server dropped.
+4. A push carries `{room_id, event_id}`. `NectarPushService` wakes the app,
+   `SessionController.awaitPush()` waits for the stored session to restore, and
+   the SDK's `NotificationClient` (single-process mode, on the app's sync
+   service) fetches and decrypts the event and applies push rules.
+5. Calls go through `NotificationCalls.signalOf` (shared with the sync-side
+   `CallWatcher`) into `CallNotifier`, so a bridged call rings exactly as it
+   does with the app open; the same ring from push and sync is de-duplicated.
+   Everything else becomes a per-room `MessagingStyle` notification
+   (`MessageNotifier`), silent when push rules say so, never for the chat on
+   screen, and cleared when the chat is opened or a badge-only push says
+   everything was read.
+
+**Self-hosting:** run ntfy (or any UnifiedPush server that is also a Matrix
+gateway) and point the ntfy Android app at it; nothing else is needed. Synapse
+must be able to reach the gateway URL.
+
+**Not built yet:** an FCM fallback (needs Play services, a Firebase project and
+a Sygnal-style gateway, so it would be a separate build flavour), quick reply
+and mark-as-read actions, conversation shortcuts/bubbles, multi-account
+instances.
+
 ## Open questions
 
 1. What exactly do you want "call redirect" to do? (Interpretation above; a first cut is built.)
@@ -290,8 +330,8 @@ contact.
    megabridge) versions? That decides how much contact data we get for free.
 3. Is your homeserver on MAS/OAuth login? If so, OAuth login jumps to the top
    of the list.
-4. Push: UnifiedPush (fully self-hosted, e.g. ntfy) vs FCM via Sygnal. Given
-   the self-hosted goal, UnifiedPush first is the recommendation.
+4. Push: UnifiedPush is built (see above). Is an FCM fallback flavour wanted
+   for phones without a UnifiedPush app?
 
 ## Sources
 
@@ -301,4 +341,6 @@ contact.
 - matrix-rust-sdk Android bindings: https://central.sonatype.com/artifact/org.matrix.rustcomponents/sdk-android
 - mautrix bridgev2 API: https://pkg.go.dev/maunium.net/go/mautrix/bridgev2
 - MSC4140 delayed events: https://github.com/matrix-org/matrix-spec-proposals/pull/4140
+- UnifiedPush Android connector: https://unifiedpush.org/kdoc/connector/
+- UnifiedPush Matrix gateway discovery: https://unifiedpush.org/users/gateway/
 - Synapse 1.157.0 notes: https://github.com/element-hq/synapse/releases/tag/v1.157.0
