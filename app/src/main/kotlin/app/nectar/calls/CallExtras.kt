@@ -10,6 +10,7 @@ internal object CallExtras {
     private const val P = "app.nectar.call."
 
     fun put(intent: Intent, call: CallSignal): Intent = intent
+        .putExtra(P + "accountId", call.accountId)
         .putExtra(P + "roomId", call.roomId)
         .putExtra(P + "eventId", call.eventId)
         .putExtra(P + "roomName", call.roomName)
@@ -22,10 +23,12 @@ internal object CallExtras {
         .putExtra(P + "isVideo", call.isVideo)
         .putExtra(P + "timestamp", call.timestampMillis)
         .putExtra(P + "phone", call.phoneNumber)
+        .putExtra(P + "expiresAt", call.expiresAtMillis ?: 0L)
 
     fun get(intent: Intent?): CallSignal? {
         intent ?: return null
         return CallSignal(
+            accountId = intent.getStringExtra(P + "accountId") ?: return null,
             roomId = intent.getStringExtra(P + "roomId") ?: return null,
             eventId = intent.getStringExtra(P + "eventId") ?: return null,
             roomName = intent.getStringExtra(P + "roomName").orEmpty(),
@@ -38,6 +41,7 @@ internal object CallExtras {
             isVideo = intent.getBooleanExtra(P + "isVideo", false),
             timestampMillis = intent.getLongExtra(P + "timestamp", 0L),
             phoneNumber = intent.getStringExtra(P + "phone"),
+            expiresAtMillis = intent.getLongExtra(P + "expiresAt", 0L).takeIf { it > 0 },
         )
     }
 

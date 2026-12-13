@@ -58,6 +58,8 @@ class NectarApplication : Application() {
         callNotifier = CallNotifier(this, appScope)
         appScope.launch {
             sessionController.session.collectLatest { session ->
+                // Sign-out or a new account: nothing of the old one may keep ringing.
+                callNotifier.reset()
                 session?.calls?.signals?.collect { callNotifier.onSignal(it) }
             }
         }

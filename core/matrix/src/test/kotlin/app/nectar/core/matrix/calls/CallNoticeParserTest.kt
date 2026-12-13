@@ -45,13 +45,10 @@ class CallNoticeParserTest {
     fun signalRingAndEnd() {
         val sender = "@signal_0b3f2c1e-1111-2222-3333-444455556666:example.org"
         assertEquals(CallPhase.Ringing, CallNoticeParser.parse(input(sender, "Incoming call"), me, now)!!.phase)
-        val ended = CallNoticeParser.parse(input(sender, "Call ended", msgtype = "m.notice", action = null), me, now)
-        // "Call ended" without the action tag isn't distinctive enough to trust.
-        assertNull(ended)
-        assertEquals(
-            CallPhase.Ended,
-            CallNoticeParser.parse(input(sender, "Call ended", msgtype = "m.notice"), me, now)!!.phase,
-        )
+        val ended = input(sender, "Call ended", msgtype = "m.notice", action = null)
+        // Signal's "Call ended" has no action tag: only trusted right after a ring from that ghost.
+        assertNull(CallNoticeParser.parse(ended, me, now))
+        assertEquals(CallPhase.Ended, CallNoticeParser.parse(ended, me, now, followUp = true)!!.phase)
     }
 
     @Test
@@ -65,12 +62,26 @@ class CallNoticeParserTest {
     @Test
     fun encryptedRoomFallsBackToStrictBodyMatch() {
         val r = CallNoticeParser.parse(
-            input("@somebridge_x:example.org", "Incoming call. Use the WhatsApp app to answer.", action = null),
+            input("@whatsapp_lid-42:example.org", "Incoming call. Use the WhatsApp app to answer.", action = null),
             me, now,
         )!!
         assertEquals(CallNetwork.WhatsApp, r.network)
         // A person typing something call-ish is not a call.
         assertNull(CallNoticeParser.parse(input("@friend:example.org", "incoming call from mum lol", action = null), me, now))
+    }
+
+    @Test
+    fun rejectsSpoofedCalls() {
+        // An ordinary user typing the exact bridge text, untagged.
+        assertNull(CallNoticeParser.parse(input("@friend:example.org", "Incoming call", action = null), me, now))
+        assertNull(
+            CallNoticeParser.parse(
+                input("@friend:example.org", "Incoming call. Use the WhatsApp app to answer.", action = null),
+                me, now,
+            ),
+        )
+        // Bridges live on your own homeserver; a ghost-looking user elsewhere, even tagged, isn't one.
+        assertNull(CallNoticeParser.parse(input("@whatsapp_61400000000:evil.example", "Incoming call"), me, now))
     }
 
     @Test

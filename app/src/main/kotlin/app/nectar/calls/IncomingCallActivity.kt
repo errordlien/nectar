@@ -65,6 +65,19 @@ class IncomingCallActivity : ComponentActivity() {
             }
         }
         handle(intent, fresh = savedInstanceState == null)
+        // Follow the call: if it stops ringing while this screen is up, switch to
+        // missed-call mode; if it was dealt with elsewhere, get out of the way.
+        lifecycleScope.launch {
+            app.callNotifier.outcomes.collect { outcomes ->
+                val c = call ?: return@collect
+                if (c.phase != CallPhase.Ringing) return@collect
+                when (outcomes[c.eventId]) {
+                    CallOutcome.Missed -> call = c.copy(phase = CallPhase.Missed)
+                    CallOutcome.Handled -> finish()
+                    CallOutcome.Ringing, null -> Unit
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -74,10 +87,19 @@ class IncomingCallActivity : ComponentActivity() {
     }
 
     private fun handle(intent: Intent, fresh: Boolean) {
-        val incoming = CallExtras.get(intent) ?: return finish()
+        var incoming = CallExtras.get(intent) ?: return finish()
+        // From a previous sign-in (old notification after logout or an account switch).
+        val session = app.sessionController.session.value
+        if (session != null && session.userId != incoming.accountId) return finish()
+        // Process restarted mid-ring: nothing is ringing any more, so treat it as missed.
+        if (incoming.phase == CallPhase.Ringing &&
+            System.currentTimeMillis() - incoming.timestampMillis > CallNotifier.RING_TIMEOUT_MS
+        ) {
+            incoming = incoming.copy(phase = CallPhase.Missed)
+        }
         call = incoming
         // The notification's answer button goes straight to the best option.
-        if (fresh && intent.action == ACTION_ANSWER) {
+        if (fresh && intent.action == ACTION_ANSWER && incoming.phase == CallPhase.Ringing) {
             app.callRedirector.targetsFor(this, incoming).firstOrNull()?.let(::perform)
         }
     }
@@ -100,7 +122,7 @@ class IncomingCallActivity : ComponentActivity() {
                 done(c)
             }
             is RedirectTarget.QuickReply -> {
-                val session = app.sessionController.session.value
+                val session = app.sessionController.session.value?.takeIf { it.userId == c.accountId }
                 if (session == null) {
                     Toast.makeText(this, "Nectar isn't connected yet.", Toast.LENGTH_SHORT).show()
                     return

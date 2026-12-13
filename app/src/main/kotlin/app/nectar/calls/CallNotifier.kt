@@ -19,7 +19,14 @@ import app.nectar.core.matrix.calls.CallSignal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** What became of a call we rang for; the call screen follows it. */
+enum class CallOutcome { Ringing, Missed, Handled }
 
 /**
  * Turns [CallSignal]s into phone-style call notifications: a ringing,
@@ -37,37 +44,95 @@ class CallNotifier(
     /** Ringing calls by room, with the job that turns them into a missed call. */
     private val ringing = mutableMapOf<String, Pair<CallSignal, Job>>()
 
+    /** Rooms whose last call was answered, dismissed or marked missed, and when. */
+    private val settled = mutableMapOf<String, Long>()
+
+    /** Rooms with a missed-call notification up, so sign-out can clear them. */
+    private val missedPosted = mutableSetOf<String>()
+
+    private val _outcomes = MutableStateFlow<Map<String, CallOutcome>>(emptyMap())
+
+    /** Recent calls by event id. Lets an open call screen notice the call ended. */
+    val outcomes: StateFlow<Map<String, CallOutcome>> = _outcomes.asStateFlow()
+
     init {
         createChannels()
     }
 
-    /** Must be called on the main thread. */
+    /** All of these must be called on the main thread. */
     fun onSignal(call: CallSignal) {
         when (call.phase) {
-            CallPhase.Ringing -> ring(call)
-            // Signal tells us when a call stops; if it was still ringing, it was missed.
+            CallPhase.Ringing -> {
+                settled.remove(call.roomId)
+                ring(call)
+            }
+            // The network says the call stopped; if it was still ringing, it was missed.
             CallPhase.Ended -> ringing.remove(call.roomId)?.let { (rang, job) ->
                 job.cancel()
                 manager.cancel(ringId(call.roomId))
                 postMissed(rang)
             }
             CallPhase.Missed -> {
-                // A call log after a ring we showed: the ring already became (or will
-                // become) a missed call, so don't post a second one.
-                if (ringing.remove(call.roomId)?.second?.cancel() != null) manager.cancel(ringId(call.roomId))
-                postMissed(call)
+                val rang = ringing.remove(call.roomId)
+                if (rang != null) {
+                    rang.second.cancel()
+                    manager.cancel(ringId(call.roomId))
+                    postMissed(rang.first)
+                } else if (!recentlySettled(call.roomId, call.timestampMillis)) {
+                    // A call log for a call we never rang for (some bridges only log).
+                    postMissed(call)
+                }
+                // Otherwise it's the log for a call already answered, dismissed or missed.
             }
         }
     }
 
     /** The user picked an option or dismissed the call: stop ringing, no missed call. */
     fun handled(roomId: String) {
-        ringing.remove(roomId)?.second?.cancel()
+        val rang = ringing.remove(roomId)
+        rang?.second?.cancel()
         manager.cancel(ringId(roomId))
+        settle(roomId, rang?.first?.eventId, CallOutcome.Handled)
     }
 
     /** Clears a missed-call notification once the user has called back. */
-    fun clearMissed(roomId: String) = manager.cancel(missedId(roomId))
+    fun clearMissed(roomId: String) {
+        manager.cancel(missedId(roomId))
+        missedPosted.remove(roomId)
+    }
+
+    /**
+     * Forgets everything about the previous account: stops ringing, removes
+     * its call notifications. Called whenever the signed-in session changes.
+     */
+    fun reset() {
+        ringing.forEach { (roomId, entry) ->
+            entry.second.cancel()
+            manager.cancel(ringId(roomId))
+        }
+        ringing.clear()
+        missedPosted.forEach { manager.cancel(missedId(it)) }
+        missedPosted.clear()
+        settled.clear()
+        _outcomes.value = emptyMap()
+    }
+
+    private fun settle(roomId: String, eventId: String?, outcome: CallOutcome) {
+        settled[roomId] = System.currentTimeMillis()
+        eventId?.let { setOutcome(it, outcome) }
+    }
+
+    private fun setOutcome(eventId: String, outcome: CallOutcome) = _outcomes.update { current ->
+        // Keep the map small; only calls from the last few minutes matter.
+        (current - eventId).entries.toList().takeLast(MAX_OUTCOMES - 1).associate { it.key to it.value } +
+            (eventId to outcome)
+    }
+
+    /** True when this room's last call was dealt with around the time of [atMillis]. */
+    private fun recentlySettled(roomId: String, atMillis: Long): Boolean {
+        val at = settled[roomId] ?: return false
+        return atMillis - at < SETTLED_WINDOW_MS && System.currentTimeMillis() - at < SETTLED_WINDOW_MS
+    }
 
     @SuppressLint("MissingPermission") // Checked by canNotify().
     private fun ring(call: CallSignal) {
@@ -84,6 +149,10 @@ class CallNotifier(
             PENDING_FLAGS,
         )
         val fullScreen = manager.canUseFullScreenIntent()
+        // MatrixRTC rings say when they expire; don't ring past that.
+        val ringFor = call.expiresAtMillis
+            ?.let { (it - System.currentTimeMillis()).coerceIn(1_000L, RING_TIMEOUT_MS) }
+            ?: RING_TIMEOUT_MS
 
         val builder = NotificationCompat.Builder(context, CHANNEL_RINGING)
             .setSmallIcon(android.R.drawable.sym_call_incoming)
@@ -95,7 +164,7 @@ class CallNotifier(
             .setOngoing(true)
             .setAutoCancel(false)
             .setContentIntent(screen)
-            .setTimeoutAfter(RING_TIMEOUT_MS)
+            .setTimeoutAfter(ringFor)
             .addPerson(caller)
         if (fullScreen) {
             // CallStyle needs a full-screen intent (or a foreground service).
@@ -113,7 +182,7 @@ class CallNotifier(
         manager.notify(id, notification)
 
         val timeout = scope.launch {
-            delay(RING_TIMEOUT_MS)
+            delay(ringFor)
             if (ringing[call.roomId]?.first?.eventId == call.eventId) {
                 ringing.remove(call.roomId)
                 manager.cancel(id)
@@ -121,10 +190,12 @@ class CallNotifier(
             }
         }
         ringing[call.roomId] = call to timeout
+        setOutcome(call.eventId, CallOutcome.Ringing)
     }
 
     @SuppressLint("MissingPermission") // Checked by canNotify().
     private fun postMissed(call: CallSignal) {
+        settle(call.roomId, call.eventId, CallOutcome.Missed)
         if (!canNotify()) return
         val id = missedId(call.roomId)
         val missed = call.copy(phase = CallPhase.Missed)
@@ -140,6 +211,7 @@ class CallNotifier(
             .addPerson(person(call))
             .build()
         manager.notify(id, notification)
+        missedPosted += call.roomId
     }
 
     private fun canNotify(): Boolean = manager.areNotificationsEnabled()
@@ -205,6 +277,10 @@ class CallNotifier(
 
         /** Roughly how long WhatsApp and Signal ring before giving up. */
         const val RING_TIMEOUT_MS = 45_000L
+
+        /** A call log this soon after a call was dealt with belongs to that call. */
+        private const val SETTLED_WINDOW_MS = 5 * 60 * 1000L
+        private const val MAX_OUTCOMES = 20
 
         private const val PENDING_FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 

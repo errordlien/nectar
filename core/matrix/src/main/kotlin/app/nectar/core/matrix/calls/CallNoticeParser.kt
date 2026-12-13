@@ -15,6 +15,10 @@ package app.nectar.core.matrix.calls
  *
  * In encrypted rooms the extension may not be visible to us, so the body
  * alone is matched too, but more strictly.
+ *
+ * Anyone can type "Incoming call" or forge the extension, so a sender must
+ * also look like a bridge: on the user's own homeserver (where their bridges
+ * live) and, for untagged messages, with a known bridge ghost prefix.
  */
 object CallNoticeParser {
 
@@ -49,13 +53,21 @@ object CallNoticeParser {
         Regex("""^Incoming (?:(voice|video|audio) )?call$""", RegexOption.IGNORE_CASE),
     )
 
-    fun parse(input: Input, ownUserId: String, nowMillis: Long): Result? {
+    /**
+     * @param followUp true when [input] comes from the same ghost, in the same
+     *   room, shortly after a ring we already trust. Signal's "Call ended"
+     *   notice carries no extension, so it's only accepted then.
+     */
+    fun parse(input: Input, ownUserId: String, nowMillis: Long, followUp: Boolean = false): Result? {
         if (input.senderId == ownUserId) return null
+        if (serverOf(input.senderId) != serverOf(ownUserId)) return null
         if (input.msgtype != null && input.msgtype != "m.text" && input.msgtype != "m.notice") return null
         val body = input.body?.trim().orEmpty()
         val tagged = input.actionType == "call"
         val strictMatch = strictBodies.firstNotNullOfOrNull { it.matchEntire(body) }
-        if (!tagged && strictMatch == null) return null
+        val endedFollowUp = followUp && body.equals("Call ended", ignoreCase = true)
+        if (!tagged && strictMatch == null && !endedFollowUp) return null
+        if (!tagged && ghostNetworkOf(input.senderId) == null) return null
 
         val lower = body.lowercase()
         val phase = when {
@@ -79,17 +91,7 @@ object CallNoticeParser {
      * `facebook_…`, `telegram_…`), or from the app named in the body.
      */
     fun networkOf(senderId: String, appNamedInBody: String? = null): CallNetwork {
-        val localpart = senderId.removePrefix("@").substringBefore(':').lowercase()
-        val byPrefix = when {
-            localpart.startsWith("whatsapp_") -> CallNetwork.WhatsApp
-            localpart.startsWith("signal_") -> CallNetwork.Signal
-            localpart.startsWith("instagram_") || localpart.startsWith("ig_") -> CallNetwork.Instagram
-            localpart.startsWith("meta_") || localpart.startsWith("facebook_") ||
-                localpart.startsWith("messenger_") || localpart.startsWith("fb_") -> CallNetwork.Messenger
-            localpart.startsWith("telegram_") -> CallNetwork.Telegram
-            else -> null
-        }
-        if (byPrefix != null) return byPrefix
+        ghostNetworkOf(senderId)?.let { return it }
         return when (appNamedInBody?.lowercase()) {
             "whatsapp" -> CallNetwork.WhatsApp
             "signal" -> CallNetwork.Signal
@@ -99,6 +101,21 @@ object CallNoticeParser {
             else -> CallNetwork.Unknown
         }
     }
+
+    private fun ghostNetworkOf(senderId: String): CallNetwork? {
+        val localpart = senderId.removePrefix("@").substringBefore(':').lowercase()
+        return when {
+            localpart.startsWith("whatsapp_") -> CallNetwork.WhatsApp
+            localpart.startsWith("signal_") -> CallNetwork.Signal
+            localpart.startsWith("instagram_") || localpart.startsWith("ig_") -> CallNetwork.Instagram
+            localpart.startsWith("meta_") || localpart.startsWith("facebook_") ||
+                localpart.startsWith("messenger_") || localpart.startsWith("fb_") -> CallNetwork.Messenger
+            localpart.startsWith("telegram_") -> CallNetwork.Telegram
+            else -> null
+        }
+    }
+
+    private fun serverOf(userId: String): String = userId.substringAfter(':', "").lowercase()
 
     /**
      * WhatsApp ghosts for phone-number contacts are `whatsapp_<digits>`. Newer

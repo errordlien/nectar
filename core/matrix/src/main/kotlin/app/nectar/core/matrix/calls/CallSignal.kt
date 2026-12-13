@@ -34,6 +34,8 @@ enum class CallPhase {
  * notice, a bridged call log, or a MatrixRTC ring.
  */
 data class CallSignal(
+    /** The signed-in account that received the call; actions check it still matches. */
+    val accountId: String,
     val roomId: String,
     val eventId: String,
     val roomName: String,
@@ -52,4 +54,6 @@ data class CallSignal(
      * back over the phone network.
      */
     val phoneNumber: String?,
+    /** When the caller's side stops ringing, if the event says (MatrixRTC does). */
+    val expiresAtMillis: Long? = null,
 )
