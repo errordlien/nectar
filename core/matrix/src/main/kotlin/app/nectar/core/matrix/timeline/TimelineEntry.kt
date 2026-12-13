@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.timeline
 
+import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.media.MediaRef
 
 /**
@@ -43,6 +44,13 @@ sealed interface TimelineEntry {
         val readBy: List<String> = emptyList(),
         /** Part of a thread (shown inline for now). */
         val inThread: Boolean = false,
+        /**
+         * Set only in a merged (one person, several networks) conversation:
+         * the room this message lives in, so actions and replies go there.
+         */
+        val roomId: String? = null,
+        /** The network of [roomId], for the badge on each bubble. Null outside merged conversations. */
+        val network: Network? = null,
     ) : TimelineEntry
 }
 

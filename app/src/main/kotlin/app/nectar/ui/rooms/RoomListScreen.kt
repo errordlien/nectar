@@ -87,7 +87,6 @@ import app.nectar.ui.components.ActionRunner
 import app.nectar.ui.components.BadgedAvatar
 import app.nectar.ui.components.SettingsRow
 import app.nectar.ui.components.rememberActionRunner
-import app.nectar.ui.contacts.NetworkPickerSheet
 import app.nectar.ui.contacts.PersonSheet
 import app.nectar.ui.contacts.SuggestionsSheet
 import app.nectar.ui.contacts.networksLabel
@@ -129,12 +128,10 @@ fun RoomListScreen(
         val grouped = ChatListGrouping.group(state.rooms, people, mergeContacts)
         if (showFavouritesRow) grouped.filterNot { item -> item.rooms.any { it.isFavourite } } else grouped
     }
+    // A linked contact opens as one chat that merges all their networks.
+    val openItem: (ChatListItem) -> Unit = { item -> onOpenRoom(item.primary.roomId) }
     val runner = rememberActionRunner()
 
-    var pickingFor by remember { mutableStateOf<String?>(null) }
-    val openItem: (ChatListItem) -> Unit = { item ->
-        if (item.rooms.size == 1) onOpenRoom(item.primary.roomId) else pickingFor = item.key
-    }
     var managing by rememberSaveable { mutableStateOf<String?>(null) }
     /** Open [managing] straight on the "Link with…" picker. */
     var linking by rememberSaveable { mutableStateOf(false) }
@@ -142,21 +139,6 @@ fun RoomListScreen(
     var actionsFor by remember { mutableStateOf<ChatListItem?>(null) }
     var confirmLeave by remember { mutableStateOf<RoomSummary?>(null) }
 
-    (items + favourites).firstOrNull { it.key == pickingFor }?.let { item ->
-        NetworkPickerSheet(
-            item = item,
-            onOpenRoom = {
-                pickingFor = null
-                onOpenRoom(it)
-            },
-            onManage = {
-                pickingFor = null
-                linking = false
-                managing = item.person?.key
-            },
-            onDismiss = { pickingFor = null },
-        )
-    }
     managing?.let { key ->
         val person = people.person(key)
         if (person == null) {

@@ -64,6 +64,14 @@ class NectarApplication : Application() {
             value?.let { messageNotifier.clearRoom(it) }
         }
 
+    /** The other rooms merged into the visible conversation (a linked contact's other networks). */
+    @Volatile
+    var visibleLinkedRoomIds: Set<String> = emptySet()
+        set(value) {
+            field = value
+            value.forEach { messageNotifier.clearRoom(it) }
+        }
+
     private val _roomRequests = Channel<String>(Channel.CONFLATED)
 
     /** Rooms something outside the UI (e.g. the call screen) wants opened. */
@@ -92,7 +100,7 @@ class NectarApplication : Application() {
             sessions = sessionController,
             calls = callNotifier,
             messages = messageNotifier,
-            visibleRoomId = { visibleRoomId },
+            isRoomVisible = { it == visibleRoomId || it in visibleLinkedRoomIds },
         )
         appScope.launch {
             var signedInAs: String? = null
