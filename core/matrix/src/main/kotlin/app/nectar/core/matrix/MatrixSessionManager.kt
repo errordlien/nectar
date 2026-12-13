@@ -8,23 +8,49 @@ import kotlinx.coroutines.withContext
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientBuilder
 import org.matrix.rustcomponents.sdk.ClientSessionDelegate
+import org.matrix.rustcomponents.sdk.OAuthConfiguration
+import org.matrix.rustcomponents.sdk.OAuthException
 import org.matrix.rustcomponents.sdk.Session
 import org.matrix.rustcomponents.sdk.SlidingSyncVersion
 import org.matrix.rustcomponents.sdk.SlidingSyncVersionBuilder
 import org.matrix.rustcomponents.sdk.SqliteStoreBuilder
+import uniffi.matrix_sdk.OAuthAuthorizationData
 
-/** Thrown when the homeserver only offers login flows Nectar doesn't support yet. */
+/** Thrown when the homeserver offers no login flow Nectar supports. */
 class UnsupportedLoginException(message: String) : Exception(message)
 
 /**
- * Owns the lifecycle of the matrix-rust-sdk [Client]: password login, restoring
- * a stored session on launch, and logout.
+ * A login in progress against one homeserver. Created by
+ * [MatrixSessionManager.discover]; finish it with password or OAuth login, or
+ * throw it away with [MatrixSessionManager.abandon].
+ *
+ * It holds a live [Client] (and its store directories) because the OAuth
+ * callback must be completed on the same client that built the authorization
+ * URL.
+ */
+class PendingLogin internal constructor(
+    internal val client: Client,
+    internal val dataDir: File,
+    internal val cacheDir: File,
+    /** The resolved homeserver URL, for display. */
+    val homeserver: String,
+    val supportsPassword: Boolean,
+    val supportsOauth: Boolean,
+) {
+    internal var oauthData: OAuthAuthorizationData? = null
+}
+
+/**
+ * Owns the lifecycle of the matrix-rust-sdk [Client]: homeserver discovery,
+ * password and OAuth (Matrix Authentication Service) login, restoring a stored
+ * session on launch, and logout.
  *
  * Each login gets its own store directory so a later multi-account build can
  * keep several clients side by side.
  */
 class MatrixSessionManager(
     private val context: Context,
+    private val oauthConfiguration: OAuthConfiguration,
     private val sessionStore: SessionStore = SessionStore(context),
 ) {
 
@@ -41,43 +67,110 @@ class MatrixSessionManager(
     }
 
     /**
-     * Logs in with username + password. [server] may be a server name
-     * ("example.org", resolved via .well-known) or a full homeserver URL.
+     * Resolves [server] (a server name like "example.org", resolved via
+     * .well-known, or a full homeserver URL) and finds out which login flows
+     * it offers.
      */
-    suspend fun loginWithPassword(
-        server: String,
-        username: String,
-        password: String,
-    ): Client = withContext(Dispatchers.IO) {
+    suspend fun discover(server: String): PendingLogin = withContext(Dispatchers.IO) {
         val dirs = newSessionDirs()
         try {
             val client = newBuilder(dirs.data.path, dirs.cache.path)
                 .serverNameOrHomeserverUrl(server.trim())
                 .build()
-
             val details = client.homeserverLoginDetails()
-            if (!details.supportsPasswordLogin()) {
+            val pending = PendingLogin(
+                client = client,
+                dataDir = dirs.data,
+                cacheDir = dirs.cache,
+                homeserver = details.url(),
+                supportsPassword = details.supportsPasswordLogin(),
+                supportsOauth = details.supportsOauthLogin(),
+            )
+            if (!pending.supportsPassword && !pending.supportsOauth) {
                 throw UnsupportedLoginException(
-                    if (details.supportsOauthLogin()) {
-                        "This server uses OAuth (MAS) login, which Nectar doesn't support yet."
-                    } else {
-                        "This server doesn't offer password login."
-                    },
+                    "This server offers neither password nor OAuth login, so Nectar can't sign in to it.",
                 )
             }
-
-            client.login(
-                username = username.trim(),
-                password = password,
-                initialDeviceName = DEVICE_NAME,
-                deviceId = null,
-            )
-            sessionStore.save(StoredSession(client.session(), dirs.data.path, dirs.cache.path))
-            client
+            pending
         } catch (t: Throwable) {
-            dirs.data.deleteRecursively()
-            dirs.cache.deleteRecursively()
+            dirs.delete()
             throw t
+        }
+    }
+
+    /** Password login. On failure [pending] stays usable for another attempt. */
+    suspend fun loginWithPassword(
+        pending: PendingLogin,
+        username: String,
+        password: String,
+    ): Client = withContext(Dispatchers.IO) {
+        check(pending.supportsPassword) { "Server doesn't offer password login" }
+        pending.client.login(
+            username = username.trim(),
+            password = password,
+            initialDeviceName = DEVICE_NAME,
+            deviceId = null,
+        )
+        persist(pending)
+    }
+
+    /**
+     * Starts OAuth login and returns the authorization URL to open in a
+     * browser. The browser redirects back to the app with a URL to pass to
+     * [finishOauth].
+     */
+    suspend fun startOauth(pending: PendingLogin): String = withContext(Dispatchers.IO) {
+        check(pending.supportsOauth) { "Server doesn't offer OAuth login" }
+        pending.oauthData?.let { abortQuietly(pending, it) }
+        val data = pending.client.urlForOauth(
+            oauthConfiguration = oauthConfiguration,
+            prompt = null,
+            loginHint = null,
+            deviceId = null,
+            additionalScopes = null,
+        )
+        pending.oauthData = data
+        data.loginUrl()
+    }
+
+    /** Completes OAuth login with the redirect URL the browser sent back. */
+    suspend fun finishOauth(pending: PendingLogin, callbackUrl: String): Client = withContext(Dispatchers.IO) {
+        checkNotNull(pending.oauthData) { "No OAuth login in progress" }
+        try {
+            pending.client.loginWithOauthCallback(callbackUrl)
+        } catch (e: OAuthException) {
+            // The SDK has consumed (or rejected) this attempt; a retry starts afresh.
+            pending.oauthData?.let { abortQuietly(pending, it) }
+            pending.oauthData = null
+            throw e
+        }
+        pending.oauthData = null
+        persist(pending)
+    }
+
+    /** Cancels an OAuth attempt in progress, keeping [pending] usable. */
+    suspend fun cancelOauth(pending: PendingLogin) = withContext(Dispatchers.IO) {
+        pending.oauthData?.let { abortQuietly(pending, it) }
+        pending.oauthData = null
+    }
+
+    /** Throws away a login that won't be finished, deleting its store. */
+    suspend fun abandon(pending: PendingLogin) = withContext(Dispatchers.IO) {
+        pending.oauthData?.let { abortQuietly(pending, it) }
+        pending.oauthData = null
+        pending.client.close()
+        SessionDirs(pending.dataDir, pending.cacheDir).delete()
+    }
+
+    private fun persist(pending: PendingLogin): Client {
+        sessionStore.save(StoredSession(pending.client.session(), pending.dataDir.path, pending.cacheDir.path))
+        return pending.client
+    }
+
+    private suspend fun abortQuietly(pending: PendingLogin, data: OAuthAuthorizationData) {
+        try {
+            pending.client.abortOauthAuth(data)
+        } catch (_: Exception) {
         }
     }
 
@@ -124,7 +217,12 @@ class MatrixSessionManager(
         SlidingSyncVersion.STABLE -> SlidingSyncVersionBuilder.STABLE
     }
 
-    private data class SessionDirs(val data: File, val cache: File)
+    private data class SessionDirs(val data: File, val cache: File) {
+        fun delete() {
+            data.deleteRecursively()
+            cache.deleteRecursively()
+        }
+    }
 
     private fun newSessionDirs(): SessionDirs {
         val id = UUID.randomUUID().toString()

@@ -21,6 +21,6 @@ class NectarApplication : Application() {
         super.onCreate()
         val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         MatrixPlatform.init(this, debug = debuggable)
-        sessionController = SessionController(MatrixSessionManager(this), appScope)
+        sessionController = SessionController(MatrixSessionManager(this, OAuthClient.configuration), appScope)
     }
 }

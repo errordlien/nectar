@@ -71,10 +71,37 @@ churn (it does, weekly) without rippling through the UI.
 - Restore uses the stored sliding sync version instead of re-discovering, so
   the app opens offline.
 
-Known gap: servers that have moved to OAuth via Matrix Authentication Service
-(matrix.org, most new Synapse/MAS deployments) don't offer password login.
-The SDK supports OAuth (`Client.urlForOauth` / `loginWithOauthCallback`); that's
-the next auth task, using a Custom Tab and an app-link redirect.
+### Login (password and OAuth)
+
+Sign-in is two steps. `MatrixSessionManager.discover` resolves the server
+(.well-known or URL) and returns a `PendingLogin` saying which flows it
+offers. The UI then shows "Continue in browser" when the server supports
+OAuth (Matrix Authentication Service / next-gen auth, now in the spec as the
+OAuth 2.0 API) and a username/password form when it supports password login.
+Servers offering both get both, with OAuth first.
+
+OAuth flow:
+
+1. `Client.urlForOauth` registers Nectar with the server (dynamic client
+   registration) and returns the authorization URL, opened in a Custom Tab.
+2. The server redirects to `io.github.errordlien.nectar:/oauth-callback?...`.
+   `MainActivity` (singleTask) receives it and passes it to
+   `Client.loginWithOauthCallback` on the *same* client.
+3. The session (with refresh token and OAuth data) is saved like a password
+   session; token refreshes flow back through `ClientSessionDelegate`.
+
+Client metadata lives in `OAuthClient`. The spec requires a native client's
+redirect scheme to be its `client_uri` host reversed, so `client_uri` is
+`https://errordlien.github.io/nectar` and the scheme is
+`io.github.errordlien.nectar`. A unit test keeps the two (and the manifest)
+in step. Moving to a custom domain means changing all three together, and
+existing OAuth sessions keep working because the client ID is stored with
+the session.
+
+Limitations: if Android kills the process while the browser is open, the
+pending client is lost and the redirect shows "please try again". Element X
+has the same constraint. Account registration (`prompt=create`) and QR-code
+login from another device are not wired up yet; the SDK supports both.
 
 ## Key features
 
