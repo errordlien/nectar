@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.AddToHomeScreen
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Link
@@ -72,6 +73,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.contacts.ChatListGrouping
 import app.nectar.core.matrix.contacts.ChatListItem
+import app.nectar.shortcuts.ChatShortcuts
 import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.rooms.NotificationLevel
 import app.nectar.core.matrix.rooms.RoomFilter
@@ -549,6 +551,23 @@ private fun ChatActionsSheet(
                     onManageContact()
                 },
             )
+        }
+        if (!room.isInvite) {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            SettingsRow(Icons.Outlined.AddToHomeScreen, "Add to home screen", onClick = {
+                onDismiss()
+                val target = ChatShortcuts.Target(
+                    roomId = room.roomId,
+                    name = item.name,
+                    avatarUrl = item.avatarUrl,
+                    network = item.network(room.roomId) ?: Network.forRoom(room, session.userId),
+                )
+                runner.run("Couldn't add to home screen") {
+                    if (!ChatShortcuts.pin(context, session.media, target)) {
+                        runner.toast("Your launcher doesn't support adding chats to the home screen")
+                    }
+                }
+            })
         }
         SettingsRow(Icons.Outlined.Info, if (room.isDirect) "Chat info" else "Room info", onClick = {
             onDismiss()

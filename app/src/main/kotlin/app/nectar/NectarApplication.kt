@@ -11,6 +11,7 @@ import app.nectar.core.matrix.push.MatrixPush
 import app.nectar.push.MessageNotifier
 import app.nectar.push.PushManager
 import app.nectar.scheduling.WorkDeviceScheduler
+import app.nectar.shortcuts.ChatShortcuts
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -100,6 +101,10 @@ class NectarApplication : Application() {
                 signedInAs = session?.userId
                 session?.calls?.signals?.collect { callNotifier.onSignal(it) }
             }
+        }
+        appScope.launch {
+            // The app icon's long-press menu shouldn't keep a signed-out account's chats.
+            sessionController.state.collect { if (it is AppState.LoggedOut) ChatShortcuts.clearRecent(this@NectarApplication) }
         }
         appScope.launch {
             var registeredFor: MatrixPush? = null

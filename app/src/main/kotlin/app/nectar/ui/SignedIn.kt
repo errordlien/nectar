@@ -56,6 +56,7 @@ import app.nectar.prefs.AppPrefs
 import app.nectar.ui.contacts.ContactsScreen
 import app.nectar.ui.conversation.ConversationScreen
 import app.nectar.ui.conversation.ConversationViewModel
+import app.nectar.shortcuts.ChatShortcuts
 import app.nectar.ui.media.LocalMediaLoader
 import app.nectar.ui.profile.UserProfileSheet
 import app.nectar.ui.push.NotificationsDialog
@@ -148,6 +149,11 @@ fun SignedInRoot(
     }
     LaunchedEffect(session, openRoomId) {
         if (openRoomId != null) conversations.open(session, openRoomId) else conversations.closeConversation()
+    }
+    // Chats you open go to the top of the app icon's long-press menu.
+    LaunchedEffect(session, openRoomId) {
+        val target = openRoomId?.let { ChatShortcuts.describe(session, it) } ?: return@LaunchedEffect
+        ChatShortcuts.reportOpened(app, session.media, target)
     }
     var viewingUser by rememberSaveable { mutableStateOf<String?>(null) }
     viewingUser?.let { userId ->
