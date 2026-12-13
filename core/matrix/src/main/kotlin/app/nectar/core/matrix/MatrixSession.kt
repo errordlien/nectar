@@ -1,9 +1,11 @@
 package app.nectar.core.matrix
 
+import app.nectar.core.matrix.calls.CallWatcher
 import app.nectar.core.matrix.media.MediaLoader
 import app.nectar.core.matrix.rooms.RoomListRepository
 import app.nectar.core.matrix.timeline.ConversationTimeline
 import java.util.Collections
+import kotlin.coroutines.cancellation.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +33,9 @@ class MatrixSession private constructor(
 
     val userId: String = client.userId()
     val media = MediaLoader(client)
+
+    /** Incoming calls (bridged call notices and MatrixRTC rings), for call redirect. */
+    val calls = CallWatcher(userId)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var sendQueueHandle: TaskHandle? = null
@@ -79,6 +84,7 @@ class MatrixSession private constructor(
     }
 
     override fun close() {
+        calls.close()
         sendQueueHandle?.cancel()
         sendQueueHandle = null
         scope.cancel()
@@ -97,7 +103,17 @@ class MatrixSession private constructor(
                 rooms.close()
                 throw t
             }
-            return MatrixSession(client, rooms).also { it.watchSendQueues() }
+            val session = MatrixSession(client, rooms)
+            session.watchSendQueues()
+            try {
+                session.calls.attach(client)
+            } catch (e: CancellationException) {
+                session.close()
+                throw e
+            } catch (_: Exception) {
+                // Calls just won't ring; the rest of the session still works.
+            }
+            return session
         }
     }
 }

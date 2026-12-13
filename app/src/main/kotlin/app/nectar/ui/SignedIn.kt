@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.nectar.AppState
+import app.nectar.NectarApplication
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.ui.conversation.ConversationScreen
 import app.nectar.ui.conversation.ConversationViewModel
@@ -45,6 +46,10 @@ fun SignedInRoot(state: AppState.LoggedIn, session: MatrixSession?, onLogout: ()
     var openRoomId by rememberSaveable { mutableStateOf<String?>(null) }
     val app = LocalContext.current.applicationContext as Application
     val conversations = viewModel { ConversationViewModel(app) }
+    // "Message" on an incoming-call screen asks to open that chat.
+    LaunchedEffect(Unit) {
+        (app as NectarApplication).roomRequests.collect { openRoomId = it }
+    }
     LaunchedEffect(session, openRoomId) {
         val roomId = openRoomId
         if (roomId != null) conversations.open(session, roomId) else conversations.closeConversation()

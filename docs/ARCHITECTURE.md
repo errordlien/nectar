@@ -199,25 +199,51 @@ edit/cancel/send-now.
 
 ### 3. Call redirect
 
-"Call redirect" needs pinning down (see open questions). The working
-interpretation:
+"Call redirect" is still the working interpretation below; the user hasn't
+pinned it down, so the pieces are kept separate enough to rework.
 
-- **Bridged calls can't be answered through Matrix.** mautrix bridges only
-  post a notice when someone calls you on WhatsApp/Signal. Nectar should turn
-  that notice into a proper incoming-call notification (full-screen intent)
-  with a one-tap **redirect** that deep-links into the native app (WhatsApp,
-  Signal) for that contact, or offers alternatives: call back on Matrix, call
-  the phone number, or reply with a canned message on the same network.
-- **Native Matrix calls** use MatrixRTC / Element Call (the SDK exposes
-  widget and RTC notification APIs). Redirect here means choosing which of
-  your devices rings, or sending to voicemail-style "I'll call you back".
-- **Outgoing:** tapping "call" on a merged Person picks the best channel
-  (Matrix call if they're on Matrix, otherwise hand off to the native app or
-  dialer), with a per-person preference.
+**What's built (first cut):**
+
+- **Detection** (`:core:matrix` `calls/`). `CallWatcher` hooks the SDK's sync
+  notification handler (`Client.registerNotificationHandler`), so it sees every
+  event the user's push rules say should notify, without subscribing to every
+  room. `CallNoticeParser` (pure Kotlin, unit tested) recognises mautrix
+  bridgev2 call notices by Beeper's `com.beeper.action_message` `{"type":
+  "call"}` extension plus the body: WhatsApp "Incoming call. Use the WhatsApp
+  app to answer.", Signal "Incoming call" / "Call ended", Meta "Missed video
+  call". In encrypted rooms the raw event may hide the extension, so the strict
+  body patterns alone are accepted. MatrixRTC `m.rtc.notification` rings are
+  surfaced too. The network comes from the ghost's localpart (`whatsapp_`,
+  `signal_`, `meta_`, ...); WhatsApp ghosts named after a phone number give a
+  number to call back on.
+- **Ringing** (`:app` `calls/CallNotifier`). A `CallStyle` notification with a
+  full-screen intent and the ringtone, looping until acted on or 45 s pass,
+  then a missed-call notification. Falls back to a heads-up notification when
+  Android 14+ has revoked full-screen intents.
+- **Redirect** (`CallRedirector`, `IncomingCallActivity`). Each option is a
+  `RedirectTarget`: answer in the network's own app (WhatsApp opens the
+  contact's chat via `wa.me` when the number is known; other apps just open),
+  call back by phone, open the chat in Nectar, or decline with a quick reply
+  sent over the bridge. Element X handles native Matrix calls.
+- **Matrix call-back** is a hook (`MatrixCallBack`) that offers nothing yet.
+  Contact merging can map a bridged caller to their Matrix account and plug in
+  an Element Call / MatrixRTC target there.
+
+**Limits:**
+
+- It only rings while Nectar is syncing. Until push (UnifiedPush) lands, a
+  call that arrives while the app is stopped won't ring.
+- Bridges must have call notices on (mautrix-whatsapp `call_start_notices`).
+- Nothing can carry the audio itself: WhatsApp, Signal and Meta calls are
+  end-to-end encrypted in their own apps.
+
+**Not built yet:** choosing which of your devices rings for native Matrix
+calls, and outgoing "call this person" that picks the best channel for a merged
+contact.
 
 ## Open questions
 
-1. What exactly do you want "call redirect" to do? (Interpretation above.)
+1. What exactly do you want "call redirect" to do? (Interpretation above; a first cut is built.)
 2. Which bridges are you running today, and are they all bridgev2 (mautrix-go
    megabridge) versions? That decides how much contact data we get for free.
 3. Is your homeserver on MAS/OAuth login? If so, OAuth login jumps to the top

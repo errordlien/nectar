@@ -1,11 +1,15 @@
 package app.nectar
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.net.toUri
@@ -16,11 +20,18 @@ class MainActivity : ComponentActivity() {
 
     private val controller get() = (application as NectarApplication).sessionController
 
+    // Call redirect can't ring without it (Android 13+). Denying is fine; calls just won't ring.
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // On recreation the launching intent is redelivered; it was handled already.
-        if (savedInstanceState == null) handleOauthRedirect(intent)
+        if (savedInstanceState == null) {
+            handleOauthRedirect(intent)
+            askForNotifications()
+        }
         setContent {
             LaunchedEffect(Unit) {
                 controller.browserRequests.collect { openInBrowser(it) }
@@ -44,6 +55,12 @@ class MainActivity : ComponentActivity() {
             // Don't hand the one-time code back to anything that reads getIntent() later.
             setIntent(Intent(this, MainActivity::class.java))
         }
+    }
+
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     private fun openInBrowser(url: String) {
