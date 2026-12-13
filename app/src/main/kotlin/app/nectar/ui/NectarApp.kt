@@ -68,6 +68,8 @@ fun NectarApp(controller: SessionController) {
                     onChangeServer = controller::changeServer,
                     onPasswordLogin = controller::loginWithPassword,
                     onOauthLogin = controller::startOauth,
+                    onSsoLogin = controller::startSso,
+                    onReopenBrowser = controller::reopenBrowser,
                     onCancelOauth = controller::cancelOauth,
                 )
                 is AppState.LoggedIn -> Unit
@@ -83,6 +85,8 @@ fun LoginScreen(
     onChangeServer: () -> Unit,
     onPasswordLogin: (username: String, password: String) -> Unit,
     onOauthLogin: () -> Unit,
+    onSsoLogin: (idpId: String?) -> Unit,
+    onReopenBrowser: () -> Unit,
     onCancelOauth: () -> Unit,
 ) {
     Column(
@@ -94,8 +98,8 @@ fun LoginScreen(
         Text("Nectar", style = MaterialTheme.typography.displaySmall)
         when (val step = state.step) {
             LoginStep.ChooseServer -> ServerStep(state.busy, onDiscover)
-            is LoginStep.ChooseMethod -> MethodStep(step, state.busy, onChangeServer, onPasswordLogin, onOauthLogin)
-            is LoginStep.AwaitingBrowser -> BrowserStep(step, state.busy, onOauthLogin, onCancelOauth)
+            is LoginStep.ChooseMethod -> MethodStep(step, state.busy, onChangeServer, onPasswordLogin, onOauthLogin, onSsoLogin)
+            is LoginStep.AwaitingBrowser -> BrowserStep(step, state.busy, onReopenBrowser, onCancelOauth)
         }
         state.error?.let {
             Text(it, color = MaterialTheme.colorScheme.error)
@@ -106,11 +110,12 @@ fun LoginScreen(
 @Composable
 private fun ServerStep(busy: Boolean, onDiscover: (String) -> Unit) {
     var server by rememberSaveable { mutableStateOf("") }
-    Text("Which Matrix homeserver is your account on?", style = MaterialTheme.typography.bodyLarge)
+    Text("Which Matrix server is your account on?", style = MaterialTheme.typography.bodyLarge)
     OutlinedTextField(
         value = server,
         onValueChange = { server = it },
-        label = { Text("Homeserver (e.g. matrix.example.com)") },
+        label = { Text("Server or domain (e.g. example.com)") },
+        supportingText = { Text("Your domain is enough: Nectar finds the homeserver from it.") },
         singleLine = true,
         enabled = !busy,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
@@ -127,6 +132,7 @@ private fun MethodStep(
     onChangeServer: () -> Unit,
     onPasswordLogin: (String, String) -> Unit,
     onOauthLogin: () -> Unit,
+    onSsoLogin: (String?) -> Unit,
 ) {
     Text("Sign in to ${step.homeserver}", style = MaterialTheme.typography.bodyLarge)
     if (step.oauth) {
@@ -134,7 +140,18 @@ private fun MethodStep(
         // supports SSO, passkeys and 2FA that password login can't.
         BusyButton("Continue in browser", busy, onOauthLogin)
     }
-    if (step.oauth && step.password) {
+    if (step.sso) {
+        // Legacy Matrix SSO (Synapse oidc_providers, SAML, CAS): one button per
+        // provider, or one generic button when the server doesn't list them.
+        if (step.identityProviders.isEmpty()) {
+            BusyButton("Continue with single sign-on", busy) { onSsoLogin(null) }
+        } else {
+            for (idp in step.identityProviders) {
+                BusyButton("Continue with ${idp.name}", busy) { onSsoLogin(idp.id) }
+            }
+        }
+    }
+    if ((step.oauth || step.sso) && step.password) {
         Text("or use a password", style = MaterialTheme.typography.labelLarge)
     }
     if (step.password) {
@@ -156,7 +173,7 @@ private fun MethodStep(
             enabled = !busy,
             modifier = Modifier.fillMaxWidth(),
         )
-        if (step.oauth) {
+        if (step.oauth || step.sso) {
             OutlinedButton(
                 onClick = { onPasswordLogin(username, password.text.toString()) },
                 enabled = !busy,
@@ -204,6 +221,8 @@ private fun LoginPreview() {
             onChangeServer = {},
             onPasswordLogin = { _, _ -> },
             onOauthLogin = {},
+            onSsoLogin = {},
+            onReopenBrowser = {},
             onCancelOauth = {},
         )
     }
