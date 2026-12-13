@@ -8,9 +8,9 @@ lifecycle = "2.11.0"
 coreKtx = "1.19.1"
 coroutines = "1.11.0"
 matrixRustSdk = "26.12.02"
-# Must match the rustls-platform-verifier-android version linked into the SDK
-# (sdk-android 26.12.02 uses rustls-platform-verifier 0.7.1 -> android ^0.2.0).
-rustlsPlatformVerifier = "0.2.0"
+# Vendored in third_party/maven. Must stay wire-compatible with the
+# rustls-platform-verifier linked into sdk-android; see third_party/README.md.
+rustlsPlatformVerifier = "0.1.1"
 junit = "4.13.2"
 
 [libraries]
