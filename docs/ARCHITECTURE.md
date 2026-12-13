@@ -172,10 +172,11 @@ can move out unchanged).
   the ghost's global profile over the client-server API. bridgev2 puts
   `com.beeper.bridge.identifiers` (e.g. `tel:+614…`) and
   `com.beeper.bridge.service` there (`event.BeeperProfileExtra` in mautrix-go).
-  On a standard Synapse this needs custom profile fields (MSC4133, now in the
-  spec) and, in each bridge's config, `matrix.ghost_extra_profile_info: true`;
-  phone numbers also need `network.phone_numbers_in_profile` style options
-  where the bridge has them (`PhoneNumbersInProfile`). When the profile
+  Both bridge options default to off. In each bridgev2 bridge's config set
+  `matrix.ghost_extra_profile_info: true` (needs custom profile fields,
+  MSC4133, on the homeserver) and `bridge.phone_numbers_in_profile: true`
+  (otherwise `tel:` identifiers are stripped). Without them Nectar falls back
+  to ghost ids, `m.bridge` state and name suggestions. When the profile
   doesn't name a network, it fetches the room's `m.bridge` /
   `uk.half-shot.bridge` state; WhatsApp portals' channel id is the contact's
   JID, which gives the number. The SDK can't do either itself: profiles come
