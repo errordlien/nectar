@@ -64,6 +64,15 @@ churn (it does, weekly) without rippling through the UI.
 - `MatrixPlatform.init` runs once in `Application.onCreate`: it calls the
   SDK's JNI `org.matrix.rustsdk.Android.init` (sets up rustls-platform-verifier
   so TLS uses the Android trust store) and `initPlatform` for logging.
+- The Kotlin half of rustls-platform-verifier is our own copy in
+  `:core:matrix` (`org.rustls.platformverifier.CertificateVerifier`), called
+  from Rust over JNI. It differs from upstream by only checking revocation
+  when the server staples OCSP: Android's checker calls certificates with no
+  OCSP responder (all Let's Encrypt certificates since 2025) revoked, which
+  showed up as "error sending request for url". It records the last refusal in
+  `TlsDiagnostics` so the login error can say why. Re-check the JNI signature
+  (`verifyCertificateChain(Context, String, String, String[], byte[], long,
+  byte[][])`, `VerificationResult.code`/`message`) when bumping `sdk-android`.
 - `SessionController` (app-scoped, not a ViewModel) owns the one `Client` and
   its `SyncService` per process, serialising restore/login/logout behind a
   mutex. Sync runs in offline mode so it recovers by itself after outages.

@@ -17,11 +17,6 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        // Kotlin half of rustls-platform-verifier, used by matrix-rust-sdk for TLS.
-        // Vendored; see third_party/README.md.
-        maven(rootDir.resolve("third_party/maven")) {
-            content { includeGroup("rustls") }
-        }
     }
 }
 
