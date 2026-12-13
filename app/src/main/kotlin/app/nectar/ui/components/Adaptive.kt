@@ -65,6 +65,7 @@ fun Modifier.readableWidth(max: Dp = ReadableWidth): Modifier =
         .fillMaxWidth()
 
 /** Keeps content clear of a camera cutout on the left or right (landscape). */
+@Composable
 fun Modifier.cutoutPadding(): Modifier =
     windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
 

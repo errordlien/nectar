@@ -1,6 +1,7 @@
 package app.nectar.ui.conversation
 
 import app.nectar.ui.components.readableWidth
+import app.nectar.ui.components.ScrollingSheet
 import app.nectar.ui.components.isWideWindow
 import androidx.compose.foundation.layout.consumeWindowInsets
 import app.nectar.ui.components.ConversationWidth
