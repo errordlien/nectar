@@ -4,7 +4,10 @@ import android.app.Application
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -31,7 +34,28 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
  * it when there are more destinations (contacts).
  */
 @Composable
-fun SignedInRoot(state: AppState.LoggedIn, session: MatrixSession?, onLogout: () -> Unit) {
+fun SignedInRoot(
+    state: AppState.LoggedIn,
+    session: MatrixSession?,
+    onLogout: (force: Boolean) -> Unit,
+    onDismissLogoutWarning: () -> Unit,
+) {
+    if (state.unsentScheduledOnLogout > 0) {
+        val n = state.unsentScheduledOnLogout
+        AlertDialog(
+            onDismissRequest = onDismissLogoutWarning,
+            title = { Text("Scheduled messages still pending") },
+            text = {
+                Text(
+                    "$n scheduled ${if (n == 1) "message is" else "messages are"} held by your server and " +
+                        "couldn't be cancelled (are you offline?). If you sign out now, " +
+                        "${if (n == 1) "it" else "they"} will still be sent.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { onLogout(true) }) { Text("Sign out anyway") } },
+            dismissButton = { TextButton(onClick = onDismissLogoutWarning) { Text("Stay signed in") } },
+        )
+    }
     if (session == null) {
         Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
         return
@@ -59,7 +83,7 @@ fun SignedInRoot(state: AppState.LoggedIn, session: MatrixSession?, onLogout: ()
                 scheduledCount = session.scheduler.messages.collectAsStateWithLifecycle().value.size,
                 onOpenRoom = { openRoomId = it },
                 onOpenScheduled = { showScheduled = true },
-                onLogout = onLogout,
+                onLogout = { onLogout(false) },
             )
             else -> {
                 BackHandler { openRoomId = null }

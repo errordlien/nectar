@@ -42,6 +42,7 @@ import java.time.ZoneOffset
  * usual cases; "Pick date & time" opens the Material pickers.
  *
  * @param initialText non-null to show an editable text field (editing an existing message)
+ * @param busy disables confirm while the previous attempt is in flight
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -49,6 +50,7 @@ fun ScheduleDialog(
     title: String,
     initialAtMillis: Long?,
     initialText: String?,
+    busy: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (text: String?, atMillis: Long) -> Unit,
 ) {
@@ -90,7 +92,7 @@ fun ScheduleDialog(
         confirmButton = {
             TextButton(
                 onClick = { onConfirm(if (initialText != null) text else null, at) },
-                enabled = initialText == null || text.isNotBlank(),
+                enabled = !busy && (initialText == null || text.isNotBlank()),
             ) { Text(if (inPast) "Send now" else "Schedule") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

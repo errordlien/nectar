@@ -58,14 +58,21 @@ fun ScheduledScreen(scheduler: MessageScheduler, roomId: String?, onBack: () -> 
     var editing by remember { mutableStateOf<ScheduledMessage?>(null) }
     var confirmCancel by remember { mutableStateOf<ScheduledMessage?>(null) }
 
-    fun run(what: String, block: suspend () -> Unit) {
+    var busy by remember { mutableStateOf(false) }
+
+    fun run(what: String, onSuccess: () -> Unit = {}, block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
         scope.launch {
             try {
                 block()
+                onSuccess()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 error = "$what: ${e.message ?: e}"
+            } finally {
+                busy = false
             }
         }
     }
@@ -113,10 +120,13 @@ fun ScheduledScreen(scheduler: MessageScheduler, roomId: String?, onBack: () -> 
             title = "Edit scheduled message",
             initialAtMillis = message.sendAtMillis,
             initialText = message.body,
+            busy = busy,
             onDismiss = { editing = null },
             onConfirm = { text, at ->
-                editing = null
-                run("Couldn't update") { scheduler.update(message.id, text ?: message.body, at) }
+                // The dialog stays open (with the edits) until the update lands.
+                run("Couldn't update", onSuccess = { editing = null }) {
+                    scheduler.update(message.id, text ?: message.body, at)
+                }
             },
         )
     }

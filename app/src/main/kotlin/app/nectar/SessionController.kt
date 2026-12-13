@@ -29,6 +29,8 @@ sealed interface AppState {
         val homeserver: String,
         val syncState: SyncServiceState? = null,
         val signingOut: Boolean = false,
+        /** Scheduled messages the server couldn't cancel; non-zero asks the user to confirm logout. */
+        val unsentScheduledOnLogout: Int = 0,
     ) : AppState
 }
 
@@ -85,22 +87,39 @@ class SessionController(
         }
     }
 
-    fun logout() {
+    /**
+     * Signs out. First cancels scheduled messages held by the server; if some
+     * can't be cancelled (offline, say) it stops and asks, unless [force].
+     */
+    fun logout(force: Boolean = false) {
         val current = _state.value
         if (current !is AppState.LoggedIn || current.signingOut) return
-        _state.value = current.copy(signingOut = true)
+        _state.value = current.copy(signingOut = true, unsentScheduledOnLogout = 0)
         scope.launch {
             mutex.withLock {
                 val active = client ?: return@withLock
-                // While the token still works: cancel server-held messages so
-                // nothing goes out from an account the user has left.
-                runCatching { _session.value?.scheduler?.discardAll() }
+                val scheduler = _session.value?.scheduler
+                if (scheduler != null) {
+                    val stuck = runCatching { scheduler.cancelAllForLogout() }.getOrDefault(0)
+                    if (stuck > 0 && !force) {
+                        scheduler.resume()
+                        _state.update { s ->
+                            if (s is AppState.LoggedIn) s.copy(signingOut = false, unsentScheduledOnLogout = stuck) else s
+                        }
+                        return@withLock
+                    }
+                }
+                runCatching { scheduler?.forget() }
                 client = null
                 stopSync()
                 sessionManager.logout(active)
                 _state.value = AppState.LoggedOut()
             }
         }
+    }
+
+    fun dismissLogoutWarning() {
+        _state.update { s -> if (s is AppState.LoggedIn) s.copy(unsentScheduledOnLogout = 0) else s }
     }
 
     /** Called with [mutex] held. */

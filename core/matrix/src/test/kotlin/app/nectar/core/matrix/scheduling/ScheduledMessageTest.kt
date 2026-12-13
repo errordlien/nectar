@@ -42,6 +42,14 @@ class ScheduledMessageTest {
     }
 
     @Test
+    fun staleJobsAreNotDue() {
+        assertTrue(ScheduleTiming.isDue(sendAtMillis = 10_000, nowMillis = 10_000))
+        assertTrue(ScheduleTiming.isDue(sendAtMillis = 10_000, nowMillis = 6_000))
+        // An alarm for the old time after the message was moved an hour later.
+        assertFalse(ScheduleTiming.isDue(sendAtMillis = 3_600_000, nowMillis = 10_000))
+    }
+
+    @Test
     fun onlyServerMessagesSettleAfterGrace() {
         assertFalse(ScheduleTiming.isSettled(server, server.sendAtMillis + 1))
         assertTrue(ScheduleTiming.isSettled(server, server.sendAtMillis + ScheduleTiming.SERVER_GRACE_MS + 1))

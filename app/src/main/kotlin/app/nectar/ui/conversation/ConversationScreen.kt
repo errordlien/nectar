@@ -391,7 +391,11 @@ private fun ScheduledStrip(scheduled: List<ScheduledMessage>, onOpen: () -> Unit
 }
 
 @Composable
-private fun Composer(onSend: (String) -> Unit, onSchedule: (String, Long) -> Unit, onAttach: (Uri) -> Unit) {
+private fun Composer(
+    onSend: (String) -> Unit,
+    onSchedule: (text: String, atMillis: Long, onDone: () -> Unit) -> Unit,
+    onAttach: (Uri) -> Unit,
+) {
     var text by rememberSaveable { mutableStateOf("") }
     var attachMenu by remember { mutableStateOf(false) }
     var scheduling by rememberSaveable { mutableStateOf(false) }
@@ -450,8 +454,9 @@ private fun Composer(onSend: (String) -> Unit, onSchedule: (String, Long) -> Uni
             onDismiss = { scheduling = false },
             onConfirm = { _, at ->
                 scheduling = false
-                onSchedule(text, at)
-                text = ""
+                val scheduled = text
+                // Clear only once it's safely scheduled (and only if not typed over since).
+                onSchedule(scheduled, at) { if (text == scheduled) text = "" }
             },
         )
     }

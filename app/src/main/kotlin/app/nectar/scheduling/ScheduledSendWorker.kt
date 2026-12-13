@@ -10,6 +10,8 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import app.nectar.AppState
 import app.nectar.NectarApplication
+import app.nectar.core.matrix.scheduling.PermanentSendException
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,8 +32,14 @@ class ScheduledSendWorker(context: Context, params: WorkerParameters) : Coroutin
         return try {
             session.scheduler.sendDue(id)
             Result.success()
+        } catch (e: PermanentSendException) {
+            // Left on the Scheduled screen with the error, to send or cancel by hand.
+            Result.failure()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            if (runAttemptCount >= MAX_ATTEMPTS) Result.failure() else Result.retry()
+            // Keep trying (backoff caps at 5 hours): a server outage shouldn't drop the message.
+            Result.retry()
         }
     }
 
@@ -56,6 +64,5 @@ class ScheduledSendWorker(context: Context, params: WorkerParameters) : Coroutin
         private const val CHANNEL = "scheduled_send"
         private const val NOTIFICATION_ID = 4140
         private const val SESSION_TIMEOUT_MS = 60_000L
-        private const val MAX_ATTEMPTS = 8
     }
 }

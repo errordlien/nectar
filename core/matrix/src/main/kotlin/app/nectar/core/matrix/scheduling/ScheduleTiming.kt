@@ -16,6 +16,12 @@ internal object ScheduleTiming {
     fun shouldSendNow(sendAtMillis: Long, nowMillis: Long): Boolean =
         delayMs(sendAtMillis, nowMillis) < SEND_NOW_THRESHOLD_MS
 
+    /** How early a background job may send (alarms and jobs can fire a touch before time). */
+    const val EARLY_TOLERANCE_MS = 5_000L
+
+    /** False for a job left over from before the message was moved later. */
+    fun isDue(sendAtMillis: Long, nowMillis: Long): Boolean = nowMillis >= sendAtMillis - EARLY_TOLERANCE_MS
+
     /**
      * Server-held messages drop off the list once their time has passed; the
      * real event then shows up in the timeline. On-device ones stay until the

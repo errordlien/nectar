@@ -116,12 +116,17 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         }
     }
 
-    /** Schedules [text] for [atMillis] (sends now if that's already passed). */
-    fun schedule(text: String, atMillis: Long) {
+    /**
+     * Schedules [text] for [atMillis] (sends now if that's already passed).
+     * [onDone] runs only on success, so the composer keeps the draft otherwise.
+     */
+    fun schedule(text: String, atMillis: Long, onDone: () -> Unit) {
         val s = session ?: return
         val id = roomId ?: return
         viewModelScope.launch {
-            runCatching { s.scheduler.schedule(id, text, atMillis) }.onFailure { report("Couldn't schedule", it) }
+            runCatching { s.scheduler.schedule(id, text, atMillis) }
+                .onSuccess { onDone() }
+                .onFailure { if (it !is CancellationException) report("Couldn't schedule", it) }
         }
     }
 

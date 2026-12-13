@@ -3,6 +3,7 @@ package app.nectar.core.matrix.scheduling
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,8 +23,11 @@ import org.matrix.rustcomponents.sdk.ClientException
 import org.matrix.rustcomponents.sdk.DelayedEventUpdateAction
 import org.matrix.rustcomponents.sdk.Room
 
-/** Thrown when an edit, cancel or send-now finds the server already sent the message. */
+/** Thrown when an edit, cancel or send-now finds the message already went out. */
 class AlreadySentException : IllegalStateException("That message has already been sent.")
+
+/** A send that retrying won't fix (e.g. you've left the chat). */
+class PermanentSendException(message: String) : IllegalStateException(message)
 
 /**
  * Send-later for one account.
@@ -32,6 +36,10 @@ class AlreadySentException : IllegalStateException("That message has already bee
  * delayed event, so it goes out even if the phone is off. If the server can't
  * (feature off, delay longer than it allows, per-user cap hit, offline), the
  * message is kept on the device and [DeviceScheduler] wakes the app to send it.
+ *
+ * Every operation runs under one lock, so an edit, cancel, send-now and the
+ * background job can't interleave: whichever runs second sees the first's
+ * result. Records are saved before any job is queued for them.
  *
  * Both paths send a plain-text `m.room.message`. The SDK's Markdown helper
  * returns an opaque content object, not JSON, so formatting isn't carried
@@ -45,9 +53,7 @@ class MessageScheduler internal constructor(
 ) : AutoCloseable {
 
     private val file = File(storeDir.apply { mkdirs() }, "${sha256(client.userId())}.json")
-    private val mutex = Mutex()
-    // One on-device send at a time, so the alarm and the backup job can't both send.
-    private val sendMutex = Mutex()
+    private val lock = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _messages = MutableStateFlow(load())
@@ -57,12 +63,15 @@ class MessageScheduler internal constructor(
     /** Null until the first attempt; false once the server has said it doesn't do delayed events. */
     @Volatile private var serverSupported: Boolean? = null
 
+    /** Set on logout; no new scheduling after that. Guarded by [lock]. */
+    private var shutDown = false
+
     init {
         // Re-arm on-device jobs, then keep dropping server-held messages whose time has passed.
         rearm()
         scope.launch {
             while (isActive) {
-                mutex.withLock { mutate { list -> list.filterNot { ScheduleTiming.isSettled(it, now()) } } }
+                lock.withLock { mutate { list -> list.filterNot { ScheduleTiming.isSettled(it, now()) } } }
                 delay(30_000)
             }
         }
@@ -70,19 +79,143 @@ class MessageScheduler internal constructor(
 
     /**
      * Re-registers on-device jobs, e.g. after the user allows exact alarms.
-     * Cheap and idempotent.
+     * Cheap and idempotent; doesn't disturb a job that's already running.
      */
     fun rearm() {
         _messages.value.forEach { if (it.delivery is ScheduledMessage.Delivery.Device) device.ensure(it.id, it.sendAtMillis) }
     }
 
-    fun forRoom(roomId: String): List<ScheduledMessage> = _messages.value.filter { it.roomId == roomId }
-
     /**
      * Schedules [text] for [roomId] at [sendAtMillis]. Sends straight away if
-     * that's in the past or within a few seconds.
+     * that's in the past or within a few seconds. Throws if nothing was
+     * scheduled or sent, so the caller can keep the draft.
      */
-    suspend fun schedule(roomId: String, text: String, sendAtMillis: Long): ScheduledMessage? {
+    suspend fun schedule(roomId: String, text: String, sendAtMillis: Long): ScheduledMessage? = lock.withLock {
+        scheduleLocked(roomId, text, sendAtMillis)
+    }
+
+    /** Changes the text and/or time. Server-held messages can't be edited in place, so they're cancelled and re-scheduled. */
+    suspend fun update(id: String, text: String, sendAtMillis: Long): ScheduledMessage? = lock.withLock {
+        val existing = find(id)
+        val body = text.trim()
+        require(body.isNotEmpty()) { "Nothing to send" }
+        when (val d = existing.delivery) {
+            is ScheduledMessage.Delivery.Server -> {
+                cancelOnServer(id, d.delayId)
+                mutate { list -> list.filterNot { it.id == id } }
+                scheduleLocked(existing.roomId, body, sendAtMillis)
+            }
+            is ScheduledMessage.Delivery.Device -> {
+                val updated = existing.copy(body = body, sendAtMillis = sendAtMillis, lastError = null)
+                mutate { list -> list.map { if (it.id == id) updated else it } }
+                if (ScheduleTiming.shouldSendNow(sendAtMillis, now())) {
+                    sendDeviceLocked(updated)
+                    device.cancel(id)
+                    null
+                } else {
+                    device.enqueue(id, sendAtMillis)
+                    updated
+                }
+            }
+        }
+    }
+
+    suspend fun cancel(id: String) = lock.withLock {
+        val existing = find(id)
+        when (val d = existing.delivery) {
+            is ScheduledMessage.Delivery.Server -> cancelOnServer(id, d.delayId)
+            is ScheduledMessage.Delivery.Device -> device.cancel(id)
+        }
+        mutate { list -> list.filterNot { it.id == id } }
+    }
+
+    suspend fun sendNow(id: String) = lock.withLock {
+        val existing = find(id)
+        when (val d = existing.delivery) {
+            is ScheduledMessage.Delivery.Server -> {
+                try {
+                    client.updateDelayedEvent(d.delayId, DelayedEventUpdateAction.SEND)
+                } catch (e: ClientException) {
+                    if (e.isNotFound()) {
+                        mutate { list -> list.filterNot { it.id == id } }
+                        throw AlreadySentException()
+                    }
+                    throw e
+                }
+                mutate { list -> list.filterNot { it.id == id } }
+            }
+            is ScheduledMessage.Delivery.Device -> {
+                sendDeviceLocked(existing)
+                device.cancel(id)
+            }
+        }
+    }
+
+    /**
+     * Called by the background job. Sends an on-device message if it's due;
+     * returns quietly if it was cancelled, already sent, or moved later (a
+     * stale alarm). Throws on failure so the job retries, or
+     * [PermanentSendException] when retrying won't help.
+     */
+    suspend fun sendDue(id: String) = lock.withLock {
+        val message = _messages.value.firstOrNull { it.id == id } ?: return@withLock
+        if (message.delivery !is ScheduledMessage.Delivery.Device) return@withLock
+        if (!ScheduleTiming.isDue(message.sendAtMillis, now())) return@withLock
+        sendDeviceLocked(message)
+    }
+
+    /**
+     * Before logout: cancels server-held messages while the token still works
+     * and stops local jobs. Messages the server couldn't cancel (offline, say)
+     * are kept, and their count returned, so the caller can warn that they'll
+     * still go out.
+     */
+    suspend fun cancelAllForLogout(): Int = lock.withLock {
+        shutDown = true
+        var failed = 0
+        val remaining = _messages.value.filter { m ->
+            when (val d = m.delivery) {
+                is ScheduledMessage.Delivery.Device -> {
+                    device.cancel(m.id)
+                    false
+                }
+                is ScheduledMessage.Delivery.Server -> try {
+                    client.updateDelayedEvent(d.delayId, DelayedEventUpdateAction.CANCEL)
+                    false
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: ClientException) {
+                    // Not found means it already went out: nothing left to cancel.
+                    if (e.isNotFound()) false else true.also { failed++ }
+                } catch (e: Exception) {
+                    failed++
+                    true
+                }
+            }
+        }
+        mutate { remaining }
+        failed
+    }
+
+    /** Re-opens scheduling if the user backs out of logging out. */
+    suspend fun resume() = lock.withLock { shutDown = false }
+
+    /** After logout: forget everything, including the file. */
+    suspend fun forget() = lock.withLock {
+        shutDown = true
+        _messages.value.forEach { if (it.delivery is ScheduledMessage.Delivery.Device) device.cancel(it.id) }
+        _messages.value = emptyList()
+        withContext(Dispatchers.IO) { file.delete() }
+    }
+
+    override fun close() {
+        scope.cancel()
+    }
+
+    // --- internals, all called with [lock] held ---
+
+    private suspend fun scheduleLocked(roomId: String, text: String, sendAtMillis: Long): ScheduledMessage? {
+        check(!shutDown) { "Signing out, so nothing new can be scheduled." }
         val body = text.trim()
         require(body.isNotEmpty()) { "Nothing to send" }
         val room = room(roomId)
@@ -91,110 +224,11 @@ class MessageScheduler internal constructor(
             return null
         }
         val message = place(room, roomId, body, sendAtMillis)
-        mutex.withLock { mutate { it + message } }
+        // Save first, so a job that starts straight away finds the record.
+        mutate { it + message }
+        if (message.delivery is ScheduledMessage.Delivery.Device) device.enqueue(message.id, sendAtMillis)
         return message
     }
-
-    /** Changes the text and/or time. Server-held messages can't be edited in place, so they're cancelled and re-scheduled. */
-    suspend fun update(id: String, text: String, sendAtMillis: Long): ScheduledMessage? {
-        val existing = find(id)
-        val body = text.trim()
-        require(body.isNotEmpty()) { "Nothing to send" }
-        when (val d = existing.delivery) {
-            is ScheduledMessage.Delivery.Server -> {
-                cancelOnServer(id, d.delayId)
-                mutex.withLock { mutate { list -> list.filterNot { it.id == id } } }
-                return schedule(existing.roomId, body, sendAtMillis)
-            }
-            is ScheduledMessage.Delivery.Device -> {
-                if (ScheduleTiming.shouldSendNow(sendAtMillis, now())) {
-                    mutex.withLock { mutate { list -> list.map { if (it.id == id) it.copy(body = body) else it } } }
-                    sendDue(id)
-                    device.cancel(id)
-                    return null
-                }
-                val updated = existing.copy(body = body, sendAtMillis = sendAtMillis, lastError = null)
-                mutex.withLock { mutate { list -> list.map { if (it.id == id) updated else it } } }
-                device.enqueue(id, sendAtMillis)
-                return updated
-            }
-        }
-    }
-
-    suspend fun cancel(id: String) {
-        val existing = find(id)
-        when (val d = existing.delivery) {
-            is ScheduledMessage.Delivery.Server -> cancelOnServer(id, d.delayId)
-            is ScheduledMessage.Delivery.Device -> device.cancel(id)
-        }
-        mutex.withLock { mutate { list -> list.filterNot { it.id == id } } }
-    }
-
-    suspend fun sendNow(id: String) {
-        val existing = find(id)
-        when (val d = existing.delivery) {
-            is ScheduledMessage.Delivery.Server -> {
-                try {
-                    client.updateDelayedEvent(d.delayId, DelayedEventUpdateAction.SEND)
-                } catch (e: ClientException) {
-                    if (e.isNotFound()) {
-                        mutex.withLock { mutate { list -> list.filterNot { it.id == id } } }
-                        throw AlreadySentException()
-                    }
-                    throw e
-                }
-                mutex.withLock { mutate { list -> list.filterNot { it.id == id } } }
-            }
-            is ScheduledMessage.Delivery.Device -> {
-                // Send first: if the background job is mid-send, this waits for it
-                // and then finds nothing left to do.
-                sendDue(id)
-                device.cancel(id)
-            }
-        }
-    }
-
-    /**
-     * Sends an on-device message now. Called by the background job; throws on
-     * failure so the job retries. Returns quietly if the message was cancelled
-     * or already sent.
-     */
-    suspend fun sendDue(id: String) = sendMutex.withLock {
-        val message = _messages.value.firstOrNull { it.id == id } ?: return@withLock
-        if (message.delivery !is ScheduledMessage.Delivery.Device) return@withLock
-        try {
-            sendRaw(room(message.roomId), message.body)
-        } catch (e: Exception) {
-            mutex.withLock {
-                mutate { list -> list.map { if (it.id == id) it.copy(lastError = e.describe()) else it } }
-            }
-            throw e
-        }
-        mutex.withLock { mutate { list -> list.filterNot { it.id == id } } }
-    }
-
-    /** On logout: cancel what we can on the server, stop local jobs, forget everything. */
-    suspend fun discardAll() {
-        val all = _messages.value
-        all.forEach { m ->
-            when (val d = m.delivery) {
-                is ScheduledMessage.Delivery.Server -> runCatching {
-                    client.updateDelayedEvent(d.delayId, DelayedEventUpdateAction.CANCEL)
-                }
-                is ScheduledMessage.Delivery.Device -> device.cancel(m.id)
-            }
-        }
-        mutex.withLock {
-            _messages.value = emptyList()
-            withContext(Dispatchers.IO) { file.delete() }
-        }
-    }
-
-    override fun close() {
-        scope.cancel()
-    }
-
-    // --- internals ---
 
     private suspend fun place(room: Room, roomId: String, body: String, sendAtMillis: Long): ScheduledMessage {
         val id = UUID.randomUUID().toString()
@@ -210,13 +244,26 @@ class MessageScheduler internal constructor(
                 )
                 serverSupported = true
                 ScheduledMessage.Delivery.Server(delayId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (e is ClientException.MatrixApi && e.code == "M_UNRECOGNIZED") serverSupported = false
                 ScheduledMessage.Delivery.Device(e.fallbackReason())
             }
         }
-        if (delivery is ScheduledMessage.Delivery.Device) device.enqueue(id, sendAtMillis)
         return ScheduledMessage(id, roomId, name, body, sendAtMillis, delivery)
+    }
+
+    private suspend fun sendDeviceLocked(message: ScheduledMessage) {
+        try {
+            sendRaw(room(message.roomId), message.body)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            mutate { list -> list.map { if (it.id == message.id) it.copy(lastError = e.describe()) else it } }
+            throw e
+        }
+        mutate { list -> list.filterNot { it.id == message.id } }
     }
 
     private suspend fun cancelOnServer(id: String, delayId: String) {
@@ -224,7 +271,7 @@ class MessageScheduler internal constructor(
             client.updateDelayedEvent(delayId, DelayedEventUpdateAction.CANCEL)
         } catch (e: ClientException) {
             if (e.isNotFound()) {
-                mutex.withLock { mutate { list -> list.filterNot { it.id == id } } }
+                mutate { list -> list.filterNot { it.id == id } }
                 throw AlreadySentException()
             }
             throw e
@@ -236,22 +283,21 @@ class MessageScheduler internal constructor(
     }
 
     private fun room(roomId: String): Room =
-        client.getRoom(roomId) ?: throw IllegalStateException("You're no longer in that chat.")
+        client.getRoom(roomId) ?: throw PermanentSendException("You're no longer in that chat.")
 
     private fun find(id: String): ScheduledMessage =
         _messages.value.firstOrNull { it.id == id } ?: throw AlreadySentException()
 
-    /** Called with [mutex] held. */
     private suspend fun mutate(change: (List<ScheduledMessage>) -> List<ScheduledMessage>) {
         val before = _messages.value
         val after = change(before).sortedBy { it.sendAtMillis }
         if (after == before) return
-        _messages.value = after
         withContext(Dispatchers.IO) {
             val tmp = File(file.path + ".tmp")
             tmp.writeText(ScheduledMessageCodec.encode(after))
-            tmp.renameTo(file)
+            check(tmp.renameTo(file)) { "Couldn't save scheduled messages" }
         }
+        _messages.value = after
     }
 
     private fun load(): List<ScheduledMessage> =

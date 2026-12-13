@@ -29,7 +29,11 @@ class WorkDeviceScheduler(private val context: Context) : DeviceScheduler {
     private val workManager get() = WorkManager.getInstance(context)
     private val alarms get() = context.getSystemService(AlarmManager::class.java)
 
-    override fun enqueue(id: String, sendAtMillis: Long) = schedule(id, sendAtMillis, ExistingWorkPolicy.REPLACE)
+    override fun enqueue(id: String, sendAtMillis: Long) {
+        // A new time retires any alarm-triggered run queued for the old one.
+        workManager.cancelUniqueWork(nowWorkName(id))
+        schedule(id, sendAtMillis, ExistingWorkPolicy.REPLACE)
+    }
 
     override fun ensure(id: String, sendAtMillis: Long) = schedule(id, sendAtMillis, ExistingWorkPolicy.KEEP)
 
