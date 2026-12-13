@@ -56,7 +56,8 @@ churn (it does, weekly) without rippling through the UI.
 ## Foundation (this PR)
 
 - `MatrixSessionManager` builds a `Client` per account with a SQLite store in
-  `filesDir/sessions/<uuid>`, discovers simplified sliding sync, and does
+  `filesDir/sessions/<uuid>`, discovers simplified sliding sync (stable flag,
+  else the unstable `org.matrix.simplified_msc3575` that Synapse sends), and does
   password login.
 - `SessionStore` keeps the `Session` encrypted with an Android Keystore
   AES-GCM key in `noBackupFilesDir`, and stays current via the SDK's

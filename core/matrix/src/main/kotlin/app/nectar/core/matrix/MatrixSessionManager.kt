@@ -200,7 +200,11 @@ class MatrixSessionManager(
     private fun newBuilder(
         dataPath: String,
         cachePath: String,
-        slidingSync: SlidingSyncVersionBuilder = SlidingSyncVersionBuilder.DISCOVER_STABLE,
+        // DISCOVER takes the stable MSC4186 flag if the server has it, else the
+        // unstable `org.matrix.simplified_msc3575` one. Synapse (as of 1.14x)
+        // and conduwuit only advertise the unstable flag, so DISCOVER_STABLE
+        // refused them.
+        slidingSync: SlidingSyncVersionBuilder = SlidingSyncVersionBuilder.DISCOVER,
     ): ClientBuilder =
         ClientBuilder()
             .sqliteStore(SqliteStoreBuilder(dataPath = dataPath, cachePath = cachePath))
