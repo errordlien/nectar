@@ -80,7 +80,11 @@ class MatrixSessionManager(
 
     suspend fun logout(client: Client) = withContext(Dispatchers.IO) {
         val stored = sessionStore.load()
-        runCatching { client.logout() } // Best-effort server-side; always clear locally.
+        // Best-effort server-side; always clear locally.
+        try {
+            client.logout()
+        } catch (_: Exception) {
+        }
         sessionStore.clear()
         stored?.let {
             File(it.dataPath).deleteRecursively()

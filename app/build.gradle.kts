@@ -5,7 +5,10 @@ plugins {
 
 android {
     namespace = "app.nectar"
-    compileSdk = 37
+    compileSdk {
+        // Compose 1.13 requires the Android 17 QPR1 (37.1) SDK.
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "app.nectar"

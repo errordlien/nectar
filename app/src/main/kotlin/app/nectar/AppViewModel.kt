@@ -86,7 +86,10 @@ class AppViewModel(private val sessionManager: MatrixSessionManager) : ViewModel
     private suspend fun stopSync() {
         syncStateHandle?.cancel()
         syncStateHandle = null
-        runCatching { syncService?.stop() }
+        try {
+            syncService?.stop()
+        } catch (_: Exception) {
+        }
         syncService = null
     }
 
