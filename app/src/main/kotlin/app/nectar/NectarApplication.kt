@@ -6,6 +6,8 @@ import app.nectar.calls.CallNotifier
 import app.nectar.calls.CallRedirector
 import app.nectar.core.matrix.MatrixPlatform
 import app.nectar.core.matrix.MatrixSessionManager
+import app.nectar.scheduling.WorkDeviceScheduler
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,6 +24,10 @@ class NectarApplication : Application() {
 
     // Manual DI for now; swap for Metro/Hilt once there's more than one graph node.
     lateinit var sessionController: SessionController
+        private set
+
+    /** On-device fallback for send-later (WorkManager + exact alarms). */
+    lateinit var deviceScheduler: WorkDeviceScheduler
         private set
 
     /** Call redirect: rings for bridged and Matrix calls, and hands them off. */
@@ -42,7 +48,13 @@ class NectarApplication : Application() {
         super.onCreate()
         val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         MatrixPlatform.init(this, debug = debuggable)
-        sessionController = SessionController(MatrixSessionManager(this, OAuthClient.configuration), appScope)
+        deviceScheduler = WorkDeviceScheduler(this)
+        sessionController = SessionController(
+            sessionManager = MatrixSessionManager(this, OAuthClient.configuration),
+            scope = appScope,
+            scheduledDir = File(filesDir, "scheduled"),
+            deviceScheduler = deviceScheduler,
+        )
         callNotifier = CallNotifier(this, appScope)
         appScope.launch {
             sessionController.session.collectLatest { session ->

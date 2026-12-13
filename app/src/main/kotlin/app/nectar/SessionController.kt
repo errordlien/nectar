@@ -4,6 +4,8 @@ import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.core.matrix.PendingLogin
 import app.nectar.core.matrix.StaleOauthCallbackException
+import app.nectar.core.matrix.scheduling.DeviceScheduler
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -50,6 +52,8 @@ sealed interface AppState {
         val homeserver: String,
         val syncState: SyncServiceState? = null,
         val signingOut: Boolean = false,
+        /** Scheduled messages the server couldn't cancel; non-zero asks the user to confirm logout. */
+        val unsentScheduledOnLogout: Int = 0,
     ) : AppState
 }
 
@@ -66,6 +70,8 @@ sealed interface AppState {
 class SessionController(
     private val sessionManager: MatrixSessionManager,
     private val scope: CoroutineScope,
+    private val scheduledDir: File,
+    private val deviceScheduler: DeviceScheduler,
 ) {
     private val _state = MutableStateFlow<AppState>(AppState.Loading)
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -248,19 +254,39 @@ class SessionController(
         else -> message ?: toString()
     }
 
-    fun logout() {
+/**
+     * Signs out. First cancels scheduled messages held by the server; if some
+     * can't be cancelled (offline, say) it stops and asks, unless [force].
+     */
+    fun logout(force: Boolean = false) {
         val current = _state.value
         if (current !is AppState.LoggedIn || current.signingOut) return
-        _state.value = current.copy(signingOut = true)
+        _state.value = current.copy(signingOut = true, unsentScheduledOnLogout = 0)
         scope.launch {
             mutex.withLock {
                 val active = client ?: return@withLock
+                val scheduler = _session.value?.scheduler
+                if (scheduler != null) {
+                    val stuck = runCatching { scheduler.cancelAllForLogout() }.getOrDefault(0)
+                    if (stuck > 0 && !force) {
+                        scheduler.resume()
+                        _state.update { s ->
+                            if (s is AppState.LoggedIn) s.copy(signingOut = false, unsentScheduledOnLogout = stuck) else s
+                        }
+                        return@withLock
+                    }
+                }
+                runCatching { scheduler?.forget() }
                 client = null
                 stopSync()
                 sessionManager.logout(active)
                 _state.value = AppState.LoggedOut()
             }
         }
+    }
+
+    fun dismissLogoutWarning() {
+        _state.update { s -> if (s is AppState.LoggedIn) s.copy(unsentScheduledOnLogout = 0) else s }
     }
 
     /** Called with [mutex] held. */
@@ -278,7 +304,7 @@ class SessionController(
                 }
             })
             service.start()
-            _session.value = MatrixSession.start(client, service)
+            _session.value = MatrixSession.start(client, service, scheduledDir, deviceScheduler)
         } catch (e: Exception) {
             _state.update { s -> if (s is AppState.LoggedIn) s.copy(syncState = SyncServiceState.ERROR) else s }
         }

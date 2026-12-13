@@ -5,6 +5,9 @@
     <!-- Call redirect: ring for incoming calls, full screen over the lock screen. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Send-later on servers without delayed events: wakes the phone on time
+         through Doze. Optional; the user grants it from the Scheduled screen. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <!-- Android 11+ package visibility: lets Custom Tabs find a browser that supports them. -->
     <queries>
@@ -62,6 +65,10 @@
             android:turnScreenOn="true" />
         <receiver
             android:name=".calls.CallActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".scheduling.ScheduledSendAlarmReceiver"
             android:exported="false" />
     </application>
 </manifest>
