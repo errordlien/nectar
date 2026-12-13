@@ -1,0 +1,241 @@
+package app.nectar.core.matrix.contacts
+
+import app.nectar.core.matrix.rooms.RoomListRepository
+import app.nectar.core.matrix.rooms.RoomSummary
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import org.matrix.rustcomponents.sdk.Client
+
+/**
+ * The merged contact list for one account.
+ *
+ * Identities come from the DM rooms the chat list has loaded: the DM partner
+ * (bridge bots filtered out), its network from the ghost user id, then
+ * enriched in the background with bridgev2 profile fields (phone numbers) and
+ * the room's `m.bridge` state. [ContactGraph] does the merging; the user's
+ * manual decisions are kept in account data so every device agrees.
+ */
+class ContactDirectory internal constructor(
+    private val client: Client,
+    private val rooms: RoomListRepository,
+    ownUserId: String,
+) : AutoCloseable {
+
+    private val ownServer = splitUserId(ownUserId)?.second
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val lookup = BridgeLookup(client)
+    private val writeLock = Mutex()
+
+    private val _state = MutableStateFlow(ContactsState())
+    val state: StateFlow<ContactsState> = _state.asStateFlow()
+
+    /** Null until read from account data. */
+    private val decisions = MutableStateFlow<MergeDecisions?>(null)
+
+    /** Our writes the local store hasn't echoed back yet. Guarded by [writeLock]. */
+    private val pending = PendingDecisions()
+
+    /**
+     * DM rooms seen this session, by room id. Kept when the chat list is
+     * filtered or searched so the contact list doesn't shrink with it.
+     */
+    private val dmRooms = MutableStateFlow<Map<String, RoomSummary>>(emptyMap())
+
+    private val profiles = MutableStateFlow<Map<String, GhostProfile>>(emptyMap())
+    private val bridges = MutableStateFlow<Map<String, RoomBridge>>(emptyMap())
+
+    // Lookups already answered (found or none) or in flight; failures are retried.
+    private val askedProfiles = ConcurrentHashMap.newKeySet<String>()
+    private val askedRooms = ConcurrentHashMap.newKeySet<String>()
+    /** Rooms whose lookups all finished without a transient failure. */
+    private val settled = ConcurrentHashMap.newKeySet<String>()
+    private val inFlight = ConcurrentHashMap.newKeySet<String>()
+    private val lookups = Channel<RoomSummary>(Channel.UNLIMITED)
+
+    @OptIn(FlowPreview::class)
+    internal fun start() {
+        scope.launch {
+            while (true) {
+                reloadDecisions()
+                // Picks up merges made on another device (sync updates the store).
+                delay(DECISIONS_REFRESH_MS)
+            }
+        }
+        scope.launch {
+            rooms.state.collect { list ->
+                val (dms, others) = list.rooms.partition { it.dmPartner != null }
+                // Rooms missing from a filtered list are kept; rooms present but
+                // no longer a one-to-one DM (someone joined) are dropped.
+                val gone = others.mapTo(HashSet()) { it.roomId }
+                dmRooms.update { (it - gone) + dms.associateBy(RoomSummary::roomId) }
+                dms.filter { it.roomId !in settled }.forEach { lookups.trySend(it) }
+            }
+        }
+        scope.launch {
+            val permits = Semaphore(LOOKUP_CONCURRENCY)
+            for (room in lookups) {
+                if (!inFlight.add(room.roomId)) continue
+                launch {
+                    try {
+                        permits.withPermit { enrich(room) }
+                    } finally {
+                        inFlight.remove(room.roomId)
+                    }
+                }
+            }
+        }
+        scope.launch {
+            // Retry lookups that failed (offline, token refreshing).
+            while (true) {
+                delay(LOOKUP_RETRY_MS)
+                dmRooms.value.values.filter { it.roomId !in settled }.forEach { lookups.trySend(it) }
+            }
+        }
+        scope.launch {
+            combine(dmRooms, profiles, bridges, decisions) { dms, profiles, bridges, decisions ->
+                if (decisions == null) return@combine ContactsState(loaded = false)
+                ContactGraph.build(identities(dms.values, profiles, bridges), decisions)
+            }
+                .debounce(REBUILD_DEBOUNCE_MS)
+                .collect { _state.value = it }
+        }
+    }
+
+    /** Merges two people into one, on every device. */
+    suspend fun merge(first: Person, second: Person) = update { it.merge(first.userIds, second.userIds) }
+
+    /** Splits one identity off the person it's merged into. */
+    suspend fun unmerge(person: Person, userId: String) = update { it.unmerge(userId, person.userIds) }
+
+    /** "Not the same person": hides the suggestion for good. */
+    suspend fun dismiss(suggestion: MergeSuggestion) =
+        update { it.separate(suggestion.first.userIds, suggestion.second.userIds) }
+
+    suspend fun accept(suggestion: MergeSuggestion) = merge(suggestion.first, suggestion.second)
+
+    /**
+     * Read-modify-write against the latest synced copy, so a merge made on
+     * another device in the meantime isn't lost. Throws if the server refuses.
+     */
+    private suspend fun update(change: (MergeDecisions) -> MergeDecisions) = writeLock.withLock {
+        // The store only changes when sync echoes our write, so earlier
+        // writes still in flight are replayed on top of it.
+        val current = pending.effective(MergeDecisionsCodec.decode(client.accountData(MergeDecisions.EVENT_TYPE)))
+        val next = change(current)
+        if (next != current) {
+            client.setAccountData(MergeDecisions.EVENT_TYPE, MergeDecisionsCodec.encode(next))
+            pending.add(change)
+        }
+        decisions.value = next
+    }
+
+    private suspend fun reloadDecisions() {
+        try {
+            writeLock.withLock {
+                val stored = MergeDecisionsCodec.decode(client.accountData(MergeDecisions.EVENT_TYPE))
+                decisions.value = pending.effective(stored)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Store unavailable: show automatic merges only rather than nothing.
+            if (decisions.value == null) decisions.value = MergeDecisions()
+        }
+    }
+
+    private fun identities(
+        dms: Collection<RoomSummary>,
+        profiles: Map<String, GhostProfile>,
+        bridges: Map<String, RoomBridge>,
+    ): List<Identity> = dms
+        .sortedByDescending { it.lastMessageTimestampMillis ?: 0L }
+        .mapNotNull { room ->
+            val partner = room.dmPartner ?: return@mapNotNull null
+            val profile = profiles[partner.userId]
+            if (profile?.isBot == true) return@mapNotNull null
+            val bridge = bridges[room.roomId]
+            val fromId = Network.fromUserId(partner.userId, ownServer)
+            val network = profile?.network
+                ?: bridge?.network
+                ?: fromId
+            Identity(
+                userId = partner.userId,
+                network = network,
+                displayName = partner.displayName ?: profile?.displayName ?: room.name,
+                avatarUrl = partner.avatarUrl ?: profile?.avatarUrl ?: room.avatarUrl,
+                identifiers = Identifiers.fromGhostUserId(partner.userId, network) +
+                    profile?.identifiers.orEmpty() +
+                    Identifiers.fromBridgeChannel(network, bridge?.channelId),
+                roomIds = listOf(room.roomId),
+            )
+        }
+
+    private suspend fun enrich(room: RoomSummary) {
+        val partner = room.dmPartner ?: return
+        // Ghosts always live on our own homeserver; don't query the world.
+        if (splitUserId(partner.userId)?.second != ownServer) {
+            settled += room.roomId
+            return
+        }
+        var failed = false
+        if (askedProfiles.add(partner.userId)) {
+            when (val result = lookup.profile(partner.userId)) {
+                is BridgeLookup.Lookup.Found -> profiles.update { it + (partner.userId to result.value) }
+                BridgeLookup.Lookup.None -> Unit
+                BridgeLookup.Lookup.Failed -> {
+                    askedProfiles.remove(partner.userId)
+                    failed = true
+                }
+            }
+        }
+        // Room state is only worth fetching when the profile didn't say which
+        // network this is, or for WhatsApp, where the portal's JID holds the number.
+        val known = profiles.value[partner.userId]
+        val needsBridge = when {
+            failed -> false // try the profile again first
+            known?.network == null -> true
+            else -> known.network == Network.WhatsApp && known.identifiers.isEmpty()
+        }
+        if (needsBridge && askedRooms.add(room.roomId)) {
+            when (val result = lookup.roomBridge(room.roomId)) {
+                is BridgeLookup.Lookup.Found -> bridges.update { it + (room.roomId to result.value) }
+                BridgeLookup.Lookup.None -> Unit
+                BridgeLookup.Lookup.Failed -> {
+                    askedRooms.remove(room.roomId)
+                    failed = true
+                }
+            }
+        }
+        if (!failed) settled += room.roomId
+    }
+
+    override fun close() {
+        lookups.close()
+        scope.cancel()
+    }
+
+    private companion object {
+        const val DECISIONS_REFRESH_MS = 30_000L
+        const val LOOKUP_RETRY_MS = 5 * 60_000L
+        const val LOOKUP_CONCURRENCY = 4
+        const val REBUILD_DEBOUNCE_MS = 300L
+    }
+}

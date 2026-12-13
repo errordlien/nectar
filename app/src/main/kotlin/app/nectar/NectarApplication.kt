@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.pm.ApplicationInfo
 import app.nectar.calls.CallNotifier
 import app.nectar.calls.CallRedirector
+import app.nectar.calls.ContactsCallBack
 import app.nectar.core.matrix.MatrixPlatform
 import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.scheduling.WorkDeviceScheduler
@@ -33,7 +34,12 @@ class NectarApplication : Application() {
     /** Call redirect: rings for bridged and Matrix calls, and hands them off. */
     lateinit var callNotifier: CallNotifier
         private set
-    val callRedirector = CallRedirector()
+    val callRedirector = CallRedirector(
+        // A bridged caller merged with a Matrix account can be called back there.
+        matrixCallBack = ContactsCallBack {
+            if (::sessionController.isInitialized) sessionController.session.value?.contacts?.state?.value else null
+        },
+    )
 
     private val _roomRequests = Channel<String>(Channel.CONFLATED)
 

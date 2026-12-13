@@ -1,0 +1,125 @@
+package app.nectar.core.matrix.contacts
+
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URLEncoder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import org.matrix.rustcomponents.sdk.Client
+
+/** What a bridge ghost's global profile says about it (bridgev2 extra profile fields). */
+data class GhostProfile(
+    val displayName: String?,
+    val avatarUrl: String?,
+    val network: Network?,
+    val identifiers: Set<String>,
+    val isBot: Boolean,
+)
+
+/** A portal room's `m.bridge` / `uk.half-shot.bridge` state (MSC2346). */
+data class RoomBridge(val network: Network, val channelId: String?)
+
+/**
+ * Reads bridge metadata the SDK doesn't expose: custom profile fields and
+ * custom room state (sliding sync only stores the state types it asked for).
+ * Plain client-server API calls with the session's access token.
+ *
+ * Results: a value, [Lookup.None] (asked, server has nothing; cache it), or
+ * [Lookup.Failed] (network/auth trouble; try again later).
+ */
+internal class BridgeLookup(private val client: Client) {
+
+    sealed interface Lookup<out T> {
+        data class Found<T>(val value: T) : Lookup<T>
+        data object None : Lookup<Nothing>
+        data object Failed : Lookup<Nothing>
+    }
+
+    suspend fun profile(userId: String): Lookup<GhostProfile> =
+        get("/_matrix/client/v3/profile/${encode(userId)}") { body -> parseProfile(JSONObject(body)) }
+
+    suspend fun roomBridge(roomId: String): Lookup<RoomBridge> =
+        get("/_matrix/client/v3/rooms/${encode(roomId)}/state") { body -> parseRoomBridge(JSONArray(body)) }
+
+    private suspend fun <T> get(path: String, parse: (String) -> T?): Lookup<T> = withContext(Dispatchers.IO) {
+        val session = try {
+            client.session()
+        } catch (_: Exception) {
+            return@withContext Lookup.Failed
+        }
+        val connection = try {
+            URI(session.homeserverUrl.trimEnd('/') + path).toURL().openConnection() as HttpURLConnection
+        } catch (_: Exception) {
+            return@withContext Lookup.Failed
+        }
+        try {
+            connection.connectTimeout = TIMEOUT_MS
+            connection.readTimeout = TIMEOUT_MS
+            connection.setRequestProperty("Authorization", "Bearer ${session.accessToken}")
+            connection.setRequestProperty("Accept", "application/json")
+            when (connection.responseCode) {
+                200 -> {
+                    val body = connection.inputStream.bufferedReader().use { it.readText() }
+                    val value = try {
+                        parse(body)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (value != null) Lookup.Found(value) else Lookup.None
+                }
+                // Gone, never existed, or we're not allowed to see it: stop asking.
+                403, 404 -> Lookup.None
+                else -> Lookup.Failed // 401 (token mid-refresh), 429, 5xx
+            }
+        } catch (_: IOException) {
+            Lookup.Failed
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    companion object {
+        private const val TIMEOUT_MS = 15_000
+
+        private fun encode(id: String) = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+
+        /** Parses a profile response. Fields are bridgev2's `event.BeeperProfileExtra`. */
+        fun parseProfile(json: JSONObject): GhostProfile {
+            val identifiers = buildSet {
+                json.optJSONArray("com.beeper.bridge.identifiers")?.let { array ->
+                    for (i in 0 until array.length()) {
+                        Identifiers.fromBridgeIdentifier(array.optString(i, ""))?.let(::add)
+                    }
+                }
+            }
+            val network = Network.fromBridgeId(json.optString("com.beeper.bridge.service", ""))
+                ?: Network.fromBridgeId(json.optString("com.beeper.bridge.network", ""))
+            return GhostProfile(
+                displayName = json.optString("displayname", "").ifBlank { null },
+                avatarUrl = json.optString("avatar_url", "").ifBlank { null },
+                network = network,
+                identifiers = identifiers,
+                isBot = json.optBoolean("com.beeper.bridge.is_bridge_bot", false) ||
+                    json.optBoolean("com.beeper.bridge.is_network_bot", false),
+            )
+        }
+
+        /** Picks the bridge info out of a full room state array, or null if it isn't a portal. */
+        fun parseRoomBridge(state: JSONArray): RoomBridge? {
+            for (i in 0 until state.length()) {
+                val event = state.optJSONObject(i) ?: continue
+                val type = event.optString("type")
+                if (type != "m.bridge" && type != "uk.half-shot.bridge") continue
+                val content = event.optJSONObject("content") ?: continue
+                if (content.length() == 0) continue // removed bridge state
+                val protocol = content.optJSONObject("protocol")?.optString("id")
+                val channel = content.optJSONObject("channel")?.optString("id", "")?.ifBlank { null }
+                return RoomBridge(Network.fromBridgeId(protocol) ?: Network.Unknown, channel)
+            }
+            return null
+        }
+    }
+}

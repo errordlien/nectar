@@ -200,6 +200,8 @@ internal suspend fun Room.toSummary(): RoomSummary {
         isInvite = info.membership == Membership.INVITED,
         isFavourite = info.isFavourite,
         heroIds = info.heroes.map { it.userId },
+        heroes = info.heroes.map { RoomHero(it.userId, it.displayName, it.avatarUrl) },
+        serviceMemberIds = info.serviceMembers,
         lastMessage = text,
         lastMessageSender = sender,
         lastMessageTimestampMillis = timestamp,

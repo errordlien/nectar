@@ -93,6 +93,7 @@ fun SignedInRoot(
             roomId == null -> RoomListScreen(
                 account = state,
                 rooms = session.rooms,
+                contacts = session.contacts,
                 scheduledCount = session.scheduler.messages.collectAsStateWithLifecycle().value.size,
                 onOpenRoom = { openRoomId = it },
                 onOpenScheduled = { showScheduled = true },

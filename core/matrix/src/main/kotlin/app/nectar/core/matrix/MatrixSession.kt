@@ -1,6 +1,7 @@
 package app.nectar.core.matrix
 
 import app.nectar.core.matrix.calls.CallWatcher
+import app.nectar.core.matrix.contacts.ContactDirectory
 import app.nectar.core.matrix.media.MediaLoader
 import app.nectar.core.matrix.rooms.RoomListRepository
 import app.nectar.core.matrix.scheduling.DeviceScheduler
@@ -38,6 +39,9 @@ class MatrixSession private constructor(
 
     val userId: String = client.userId()
     val media = MediaLoader(client)
+
+    /** People merged across bridges, plus merge suggestions. */
+    val contacts = ContactDirectory(client, rooms, userId)
 
     /** Incoming calls (bridged call notices and MatrixRTC rings), for call redirect. */
     val calls = CallWatcher(userId)
@@ -95,6 +99,7 @@ class MatrixSession private constructor(
         scope.cancel()
         conversations.toList().forEach { it.close() }
         scheduler.close()
+        contacts.close()
         rooms.close()
     }
 
@@ -121,6 +126,7 @@ class MatrixSession private constructor(
             val scheduler = MessageScheduler(client, scheduledDir, deviceScheduler)
             val session = MatrixSession(client, rooms, scheduler)
             session.watchSendQueues()
+            session.contacts.start()
             try {
                 session.calls.attach(client)
             } catch (e: CancellationException) {
