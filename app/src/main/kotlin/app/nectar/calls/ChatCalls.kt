@@ -48,7 +48,7 @@ object ChatCalls {
                 .filter { !it.isOwn }
                 .map { Network.fromUserId(it.senderId, ownServer) }
                 .firstOrNull { it != Network.Matrix }
-        val routes = CallPlanner.routes(roomId, person, partnerId, chatNetwork)
+        val routes = CallPlanner.routes(roomId, person, partnerId, chatNetwork, partnerName = summary?.dmPartner?.displayName ?: summary?.name)
         return routes.mapNotNull { option(context, it) }
     }
 
@@ -76,16 +76,37 @@ object ChatCalls {
                 isCurrentChat = route.isCurrentChat,
             )
         }
-        val phoneDigits = route.phoneNumber?.removePrefix("+")
+        // WhatsApp, Signal, Telegram, Meta: start the call (or at least open
+        // their chat) through NativeHandoff rather than the app's home screen.
+        fun native(label: String, target: Network, store: String?): ChatCallOption {
+            val handoff = NativeHandoff.build(
+                context,
+                target,
+                route.userId,
+                route.phoneNumber,
+                route.displayName,
+                startCall = true,
+                roomId = route.roomId,
+            )
+            val reach = handoff?.let { NativeHandoff.describe(it.reach, label) }
+            return ChatCallOption(
+                label = label,
+                detail = listOfNotNull(if (route.isCurrentChat) "This chat" else route.phoneNumber, reach).joinToString(" · ").ifEmpty { null },
+                network = network,
+                isPhone = false,
+                intent = handoff?.intent,
+                installIntent = store?.let { storeIntent(pm, it) },
+                isCurrentChat = route.isCurrentChat,
+            )
+        }
         return when (network) {
-            // wa.me opens the chat, where the call button is one tap away.
-            Network.WhatsApp -> app("WhatsApp", CallRedirector.WHATSAPP_PACKAGES, phoneDigits?.let { "https://wa.me/$it" }, "com.whatsapp")
-            Network.Signal -> app("Signal", CallRedirector.SIGNAL_PACKAGES, route.phoneNumber?.let { "https://signal.me/#p/$it" }, "org.thoughtcrime.securesms")
-            Network.Telegram -> app("Telegram", CallRedirector.TELEGRAM_PACKAGES, phoneDigits?.let { "tg://resolve?phone=$it" }, "org.telegram.messenger")
+            Network.WhatsApp -> native("WhatsApp", Network.WhatsApp, "com.whatsapp")
+            Network.Signal -> native("Signal", Network.Signal, "org.thoughtcrime.securesms")
+            Network.Telegram -> native("Telegram", Network.Telegram, "org.telegram.messenger")
             Network.Messenger -> {
                 // mautrix-meta can't tell Messenger from Instagram; prefer whichever is installed.
-                val messenger = app("Messenger", CallRedirector.MESSENGER_PACKAGES, null, "com.facebook.orca")
-                if (messenger.available) messenger else app("Instagram", CallRedirector.INSTAGRAM_PACKAGES, null, null).takeIf { it.available } ?: messenger
+                val messenger = native("Messenger", Network.Messenger, "com.facebook.orca")
+                if (messenger.available) messenger else native("Instagram", Network.Instagram, null).takeIf { it.available } ?: messenger
             }
             Network.Instagram -> app("Instagram", CallRedirector.INSTAGRAM_PACKAGES, null, "com.instagram.android")
             Network.GoogleVoice -> app("Google Voice", listOf(GOOGLE_VOICE), null, GOOGLE_VOICE)

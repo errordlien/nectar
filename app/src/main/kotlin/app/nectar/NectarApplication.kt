@@ -39,11 +39,13 @@ class NectarApplication : Application() {
     /** Call redirect: rings for bridged and Matrix calls, and hands them off. */
     lateinit var callNotifier: CallNotifier
         private set
+    private fun contactsState() =
+        if (::sessionController.isInitialized) sessionController.session.value?.contacts?.state?.value else null
+
     val callRedirector = CallRedirector(
         // A bridged caller merged with a Matrix account can be called back there.
-        matrixCallBack = ContactsCallBack {
-            if (::sessionController.isInitialized) sessionController.session.value?.contacts?.state?.value else null
-        },
+        matrixCallBack = ContactsCallBack(::contactsState),
+        contacts = ::contactsState,
     )
 
     /** Chat notifications from push. */

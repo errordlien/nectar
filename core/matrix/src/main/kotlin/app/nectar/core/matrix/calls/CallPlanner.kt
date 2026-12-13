@@ -21,6 +21,8 @@ data class CallRoute(
     val phoneNumber: String?,
     /** This is the network of the chat that's open. */
     val isCurrentChat: Boolean,
+    /** Their name, to find them in the phone's contacts when there's no number. */
+    val displayName: String? = null,
 ) {
     enum class Kind { App, Phone }
 }
@@ -38,17 +40,19 @@ object CallPlanner {
      * @param person the linked contact for this chat, if it's a one-to-one chat.
      * @param partnerId the other person in a one-to-one chat that isn't linked to anyone.
      * @param chatNetwork which network the open chat is on; null or [Network.Matrix] for plain Matrix.
+     * @param partnerName the unlinked partner's display name.
      */
     fun routes(
         roomId: String,
         person: Person?,
         partnerId: String?,
         chatNetwork: Network?,
+        partnerName: String? = null,
     ): List<CallRoute> {
         val current = chatNetwork ?: Network.Matrix
         val identities: List<Identity> = when {
             person != null -> person.identities
-            partnerId != null -> listOf(Identity(partnerId, current, null, null, roomIds = listOf(roomId)))
+            partnerId != null -> listOf(Identity(partnerId, current, partnerName, null, roomIds = listOf(roomId)))
             // A group: the only option is the group's own network.
             else -> return listOf(CallRoute(CallRoute.Kind.App, current, null, roomId, null, isCurrentChat = true))
         }
@@ -69,6 +73,7 @@ object CallPlanner {
                 roomId = if (isCurrent) roomId else identity.roomIds.firstOrNull(),
                 phoneNumber = identity.phoneNumber(),
                 isCurrentChat = isCurrent,
+                displayName = identity.displayName ?: person?.name ?: partnerName,
             )
         }
         ordered.mapNotNull { it.phoneNumber() }.distinct().forEach { number ->
@@ -77,6 +82,7 @@ object CallPlanner {
         return routes
     }
 
-    private fun Identity.phoneNumber(): String? =
-        identifiers.firstOrNull { it.startsWith("tel:") }?.removePrefix("tel:")
+    // Not every identity went through the contacts directory (an unlinked DM
+    // is built from its partner id alone), so also read the ghost id itself.
+    private fun Identity.phoneNumber(): String? = NativeLinks.phoneNumber(userId, network, identifiers)
 }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import app.nectar.ui.security.UnableToDecryptContent
+import app.nectar.calls.CallPermissions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -230,6 +231,13 @@ fun ConversationScreen(
     fun toast(message: String) {
         scope.launch { snackbar.showSnackbar(message) }
     }
+    fun startCall() {
+        val options = callOptions()
+        if (!placeCallDirectly(context, options)) callPicker = options
+    }
+    // Contacts (to find their "Voice call" row) and phone (Signal and Telegram
+    // guard their call screens with it). Either way, carry on with what we have.
+    val callPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { startCall() }
     fun openAttachment(body: MessageBody.Attachment, share: Boolean = false) {
         if (!share && (body.kind == AttachmentKind.Image || body.kind == AttachmentKind.Sticker)) {
             viewingImage = body
@@ -363,8 +371,12 @@ fun ConversationScreen(
                 },
                 actions = {
                     IconButton(onClick = {
-                        val options = callOptions()
-                        if (!placeCallDirectly(context, options)) callPicker = options
+                        val missing = CallPermissions.missing(context)
+                        if (missing.isNotEmpty() && CallPermissions.wouldHelp(callOptions())) {
+                            callPermissions.launch(missing)
+                        } else {
+                            startCall()
+                        }
                     }) { Icon(Icons.Outlined.Call, "Call") }
                     IconButton(onClick = onOpenScheduled) { Icon(Icons.Outlined.Schedule, "Scheduled messages") }
                     IconButton(onClick = onOpenDetails) { Icon(Icons.Outlined.Info, "Chat info") }

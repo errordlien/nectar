@@ -47,4 +47,11 @@ class CallPlannerTest {
         assertEquals(1, routes.count { it.kind == CallRoute.Kind.App })
         assertEquals("@whatsapp_lid-9:hs", routes.first().userId)
     }
+
+    @Test
+    fun unlinkedWhatsAppDmStillGetsTheNumberFromTheGhostId() {
+        val routes = CallPlanner.routes("!x:hs", null, "@whatsapp_61400000000:hs", Network.WhatsApp, partnerName = "Sam")
+        assertEquals("+61400000000", routes.first().phoneNumber)
+        assertEquals("Sam", routes.first().displayName)
+    }
 }
