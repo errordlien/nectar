@@ -82,6 +82,15 @@ sealed interface MessageBody {
         val width: Int?,
         val height: Int?,
     ) : MessageBody
+    /** A shared location (`m.location`). [description] is the sender's label, if any. */
+    data class Location(
+        val body: String,
+        val geoUri: String,
+        val point: GeoPoint?,
+        val description: String?,
+        /** True when it's the sender's own position rather than a dropped pin. */
+        val isSenderLocation: Boolean,
+    ) : MessageBody
     data object Redacted : MessageBody
     /** Couldn't decrypt (yet). [reason] says why, and whether verifying this device would help. */
     data class UnableToDecrypt(val reason: UtdReason) : MessageBody

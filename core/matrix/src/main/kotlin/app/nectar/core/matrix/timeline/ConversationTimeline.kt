@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.matrix.rustcomponents.sdk.AssetType
 import org.matrix.rustcomponents.sdk.EditedContent
 import org.matrix.rustcomponents.sdk.EventOrTransactionId
 import org.matrix.rustcomponents.sdk.TypingNotificationsListener
@@ -164,6 +165,28 @@ class ConversationTimeline internal constructor(
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         timeline.sendReply(messageEventContentFromMarkdown(trimmed), eventId)
+    }
+
+    /**
+     * Shares a location. [isSenderLocation] marks it as "where I am" rather
+     * than a dropped pin. The text fallback carries an OpenStreetMap link, so
+     * bridges and clients without map support still get something useful.
+     */
+    suspend fun sendLocation(
+        point: GeoPoint,
+        description: String? = null,
+        isSenderLocation: Boolean = true,
+        inReplyTo: String? = null,
+    ) {
+        val label = description?.trim()?.takeIf { it.isNotEmpty() }
+        timeline.sendLocation(
+            body = point.fallbackText(label),
+            geoUri = point.toGeoUri(),
+            description = label,
+            zoomLevel = 15.toUByte(),
+            assetType = if (isSenderLocation) AssetType.SENDER else AssetType.PIN,
+            repliedToEventId = inReplyTo,
+        )
     }
 
     /** Replaces the text of your own message [target]. */

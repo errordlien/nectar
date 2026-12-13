@@ -2,6 +2,7 @@ package app.nectar.core.matrix.timeline
 
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.util.ListDiff
+import org.matrix.rustcomponents.sdk.AssetType
 import org.matrix.rustcomponents.sdk.EmbeddedEventDetails
 import org.matrix.rustcomponents.sdk.EventOrTransactionId
 import org.matrix.rustcomponents.sdk.FormattedBody
@@ -184,7 +185,16 @@ internal object TimelineMapper {
                 height = null,
             )
         }
-        // Location, galleries and custom msgtypes: show the fallback body.
+        is MessageType.Location -> type.content.let {
+            MessageBody.Location(
+                body = it.body,
+                geoUri = it.geoUri,
+                point = GeoPoint.parse(it.geoUri),
+                description = it.description?.takeIf { d -> d.isNotBlank() },
+                isSenderLocation = it.asset == AssetType.SENDER,
+            )
+        }
+        // Galleries and custom msgtypes: show the fallback body.
         else -> MessageBody.Text(content.body)
     }
 
@@ -196,6 +206,7 @@ internal object TimelineMapper {
                 is MessageType.Video -> "🎬 ${type.content.caption ?: "Video"}"
                 is MessageType.Audio -> "🎵 ${type.content.caption ?: "Audio"}"
                 is MessageType.File -> "📎 ${type.content.filename}"
+                is MessageType.Location -> "📍 ${type.content.description?.takeIf { it.isNotBlank() } ?: "Location"}"
                 else -> kind.content.body
             }
             is MsgLikeKind.Sticker -> "Sticker"

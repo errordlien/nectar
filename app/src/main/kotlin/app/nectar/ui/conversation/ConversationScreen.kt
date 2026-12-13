@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.AddReaction
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -133,6 +134,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.scheduling.ScheduledMessage
 import app.nectar.calls.ChatCallOption
+import app.nectar.ui.location.LocationPickerDialog
+import app.nectar.ui.location.OsmMap
+import app.nectar.ui.location.openLocation
 import app.nectar.core.matrix.timeline.AttachmentKind
 import app.nectar.core.matrix.timeline.EventRef
 import app.nectar.core.matrix.timeline.MemberInfo
@@ -200,6 +204,7 @@ fun ConversationScreen(
     var viewingImage by remember { mutableStateOf<MessageBody.Attachment?>(null) }
     var confirmDelete by remember { mutableStateOf<TimelineEntry.Message?>(null) }
     var callPicker by remember { mutableStateOf<List<ChatCallOption>?>(null) }
+    var pickingLocation by remember { mutableStateOf(false) }
 
     LaunchedEffect(error) {
         error?.let {
@@ -263,6 +268,16 @@ fun ConversationScreen(
             onCancelSend = { viewModel.cancelSend(entry.id) },
             onDelete = { confirmDelete = entry },
             onViewSender = { onOpenUser(entry.senderId) },
+        )
+    }
+    if (pickingLocation) {
+        LocationPickerDialog(
+            onSend = { point, mine, label ->
+                pickingLocation = false
+                viewModel.sendLocation(point, mine, label, (replyingTo?.id as? EventRef.Remote)?.eventId)
+                replyingTo = null
+            },
+            onDismiss = { pickingLocation = false },
         )
     }
     callPicker?.let { options ->
@@ -396,6 +411,7 @@ fun ConversationScreen(
                     replyingTo = null
                 },
                 onTyping = viewModel::setTyping,
+                onPickLocation = { pickingLocation = true },
             )
         }
     }
@@ -576,6 +592,7 @@ private fun MessageRow(
     onJumpToReply: (String) -> Unit,
 ) {
     val own = entry.isOwn
+    val context = LocalContext.current
     val showAvatarColumn = !isDirect && !own
     val bubbleColor = if (own) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
     val textColor = if (own) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
@@ -664,7 +681,13 @@ private fun MessageRow(
                             .widthIn(max = 320.dp)
                             .clip(shape)
                             .combinedClickable(
-                                onClick = { (entry.body as? MessageBody.Attachment)?.let(onOpenAttachment) },
+                                onClick = {
+                                    when (val b = entry.body) {
+                                        is MessageBody.Attachment -> onOpenAttachment(b)
+                                        is MessageBody.Location -> b.point?.let { openLocation(context, it, b.description) }
+                                        else -> Unit
+                                    }
+                                },
                                 onLongClick = onLongPress,
                                 onLongClickLabel = "Message options",
                             ),
@@ -857,6 +880,7 @@ private fun MessageContent(body: MessageBody, textColor: Color) {
             fontStyle = if (body.style == TextStyle.Emote) FontStyle.Italic else FontStyle.Normal,
         )
         is MessageBody.Attachment -> Attachment(body)
+        is MessageBody.Location -> LocationContent(body, textColor)
         MessageBody.Redacted -> Text("Message deleted", fontStyle = FontStyle.Italic, color = textColor.copy(alpha = 0.7f))
         is MessageBody.UnableToDecrypt -> UnableToDecryptContent(body.reason)
         is MessageBody.Unsupported -> Text(body.description, fontStyle = FontStyle.Italic, color = textColor.copy(alpha = 0.7f))
@@ -1071,6 +1095,7 @@ private fun Composer(
     onSchedule: (text: String, atMillis: Long, onDone: () -> Unit) -> Unit,
     onAttach: (Uri) -> Unit,
     onTyping: (Boolean) -> Unit,
+    onPickLocation: () -> Unit,
 ) {
     var text by rememberSaveable { mutableStateOf("") }
     var attachMenu by remember { mutableStateOf(false) }
@@ -1128,6 +1153,7 @@ private fun Composer(
                         when (val b = context.body) {
                             is MessageBody.Text -> b.body
                             is MessageBody.Attachment -> b.filename
+                            is MessageBody.Location -> "📍 ${b.description ?: "Location"}"
                             else -> "Message"
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -1162,6 +1188,14 @@ private fun Composer(
                         onClick = {
                             attachMenu = false
                             pickFile.launch(arrayOf("*/*"))
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Location") },
+                        leadingIcon = { Icon(Icons.Outlined.LocationOn, null) },
+                        onClick = {
+                            attachMenu = false
+                            onPickLocation()
                         },
                     )
                 }
@@ -1229,5 +1263,29 @@ private fun Composer(
                 onSchedule(scheduled, at) { if (text == scheduled) text = "" }
             },
         )
+    }
+}
+
+/** A location bubble: map preview with the pin, then its label. Tap opens a map app. */
+@Composable
+private fun LocationContent(body: MessageBody.Location, textColor: Color) {
+    Column {
+        val point = body.point
+        if (point != null) {
+            OsmMap(
+                center = point,
+                zoom = 15,
+                modifier = Modifier.size(width = 240.dp, height = 150.dp).clip(RoundedCornerShape(12.dp)),
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+        Text(
+            body.description ?: if (body.isSenderLocation) "Shared location" else "Pinned location",
+            style = MaterialTheme.typography.bodyLarge,
+            color = textColor,
+        )
+        if (point == null) {
+            Text(body.body, style = MaterialTheme.typography.bodySmall, color = textColor.copy(alpha = 0.7f))
+        }
     }
 }

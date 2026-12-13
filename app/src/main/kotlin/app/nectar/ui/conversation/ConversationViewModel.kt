@@ -13,6 +13,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import app.nectar.core.matrix.timeline.ConversationInfo
 import app.nectar.core.matrix.timeline.ConversationTimeline
 import app.nectar.core.matrix.timeline.EventRef
+import app.nectar.core.matrix.timeline.GeoPoint
 import app.nectar.core.matrix.timeline.MemberInfo
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.prefs.AppPrefs
@@ -191,6 +192,15 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
             }
         }
         return true
+    }
+
+    /** Shares a location (your own position, or a dropped pin). */
+    fun sendLocation(point: GeoPoint, isSenderLocation: Boolean, description: String?, replyTo: String? = null) {
+        val c = conversation.value ?: return
+        viewModelScope.launch {
+            runCatching { c.sendLocation(point, description, isSenderLocation, replyTo) }
+                .onFailure { report("Couldn't send location", it) }
+        }
     }
 
     fun retrySend(target: EventRef) {
