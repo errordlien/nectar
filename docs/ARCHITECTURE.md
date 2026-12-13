@@ -4,8 +4,8 @@ Nectar is a self-hosted, unified Matrix client. Your homeserver plus mautrix
 bridges do the network plumbing; Nectar's job is to make WhatsApp, Signal,
 Telegram, SMS and native Matrix feel like one inbox with one contact list.
 
-Android first. Status: login, sync, chat list and conversations. Everything
-below "Key features" is design, not code yet.
+Android first. Status: login, sync, chat list and conversations, send-later,
+call redirect and contact merging. Each feature section says what's built.
 
 ## Stack (versions checked 13 Dec 2026)
 
@@ -159,16 +159,51 @@ its own DM room.
    to bridge identifiers and pull a real name + photo.
 6. **Manual merge/unmerge.** Always available, always wins.
 
-**Model.** A `Person` has many `Identity` rows (mxid, network, identifiers,
-source, confidence). Auto-merges only happen on exact identifier matches;
-fuzzy matches (same display name) are *suggestions* the user confirms. Merge
-decisions are stored locally and synced across the user's own devices via a
-private account-data event (`app.nectar.contacts`), so it's self-hosted and
-needs no extra server.
+**Built (contact merging PR).** Lives in `:core:matrix/contacts`
+(not a separate `:core:contacts` yet; the pure parts have no FFI imports and
+can move out unchanged).
 
-**UX.** Inbox shows people, not rooms. Opening a person shows a merged
-timeline with a per-message network badge; the composer defaults to the
-network you last talked on with them and lets you switch.
+- *Identities.* `ContactDirectory` takes every DM the chat list has loaded,
+  finds the partner (`RoomSummary.dmPartner`: heroes minus MSC4171 service
+  members and `@<network>bot` bridge bots) and guesses the network from the
+  ghost id prefix on your own server (`whatsapp_`, `signal_`, `telegram_`,
+  `meta_`, `gmessages_`, …).
+- *Enrichment.* In the background (4 at a time, retried on failure) it reads
+  the ghost's global profile over the client-server API. bridgev2 puts
+  `com.beeper.bridge.identifiers` (e.g. `tel:+614…`) and
+  `com.beeper.bridge.service` there (`event.BeeperProfileExtra` in mautrix-go).
+  On a standard Synapse this needs custom profile fields (MSC4133, now in the
+  spec) and, in each bridge's config, `matrix.ghost_extra_profile_info: true`;
+  phone numbers also need `network.phone_numbers_in_profile` style options
+  where the bridge has them (`PhoneNumbersInProfile`). When the profile
+  doesn't name a network, it fetches the room's `m.bridge` /
+  `uk.half-shot.bridge` state; WhatsApp portals' channel id is the contact's
+  JID, which gives the number. The SDK can't do either itself: profiles come
+  back without custom fields, and sliding sync only stores the state types it
+  asked for.
+- *Graph.* `ContactGraph` (pure, unit-tested) merges on shared `tel:`/`mailto:`
+  identifiers and manual links, and never across a separation. Same display
+  name on different networks (ignoring "(WA)"-style tags, case and accents),
+  or a display name that is someone else's phone number, is only a
+  *suggestion*. Names shared by more than 4 people ("Mum") aren't suggested.
+- *Decisions.* `MergeDecisions` is two sets of user-id pairs, links and
+  separations, stored in the global account data event `app.nectar.contacts`
+  (read-modify-write against the synced copy, re-read every 30 s so other
+  devices' merges show up). Unmerge = separate from every other member and
+  re-link the rest; "Not the same" on a suggestion = separate.
+- *UI.* `ChatListGrouping` folds a person's DMs into one chat-list row at the
+  position of their most recent chat, with summed unread counts and a
+  "WhatsApp · Signal, latest on Signal" line. Tapping a merged row opens a
+  network picker (most recent first); long-press opens the person sheet
+  (accounts with Unmerge, "Merge with…"). A banner opens the suggestion
+  review sheet.
+- *Calls.* `ContactsCallBack` fills call redirect's `MatrixCallBack` hook:
+  a bridged caller merged with a Matrix account gets "Call back on Matrix"
+  (via Element X) or "Message on Matrix".
+
+Not yet: a unified merged timeline (the picker stands in for it), the bridge
+provisioning API, Android contacts, renaming a person, and contacts beyond
+the rooms the chat list has paged in.
 
 ### 2. Send later
 
