@@ -21,7 +21,6 @@ dependencyResolutionManagement {
         // Only published as a Maven repo on a GitHub branch.
         maven("https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/") {
             content { includeGroup("rustls") }
-            metadataSources { artifact() }
         }
     }
 }
