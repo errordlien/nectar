@@ -35,7 +35,24 @@ class NativeLinksTest {
         assertNull(NativeLinks.chatLink(Network.Signal, "@signal_x:hs", null))
         assertEquals("tg://user?id=123", NativeLinks.chatLink(Network.Telegram, "@telegram_123:hs", "+61400000000"))
         assertEquals("tg://resolve?phone=61400000000", NativeLinks.chatLink(Network.Telegram, "@telegram_bob:hs", "+61400000000"))
-        assertEquals("https://m.me/100012345", NativeLinks.chatLink(Network.Messenger, "@meta_100012345:hs", null))
+        assertEquals("fb-messenger://user/100012345", NativeLinks.chatLink(Network.Messenger, "@meta_100012345:hs", null))
         assertEquals("https://matrix.to/#/!room:hs", NativeLinks.chatLink(Network.Matrix, "@a:b", null, "!room:hs"))
+    }
+
+    @Test
+    fun messengerFallsBackToMmeAndNeedsTheirId() {
+        assertEquals(
+            listOf("fb-messenger://user/100012345", "https://m.me/100012345"),
+            NativeLinks.chatLinks(Network.Messenger, "@meta_100012345:hs", null),
+        )
+        assertEquals(emptyList<String>(), NativeLinks.chatLinks(Network.Messenger, "@meta_someone:hs", "+61400000000"))
+    }
+
+    @Test
+    fun telegramOffersBothItsLinks() {
+        assertEquals(
+            listOf("tg://user?id=123", "tg://resolve?phone=61400000000"),
+            NativeLinks.chatLinks(Network.Telegram, "@telegram_123:hs", "+61400000000"),
+        )
     }
 }

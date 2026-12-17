@@ -54,4 +54,19 @@ class CallPlannerTest {
         assertEquals("+61400000000", routes.first().phoneNumber)
         assertEquals("Sam", routes.first().displayName)
     }
+
+    @Test
+    fun signalRouteBorrowsTheWhatsAppNumberAndNamesAsHints() {
+        // Signal ghosts are UUIDs and usually carry no number.
+        val bareSignal = Identity("@signal_abc:hs", Network.Signal, "Alex S", null, emptySet(), listOf("!sig:hs"))
+        val person = Person("k", "Alex Smith", null, listOf(bareSignal, wa))
+        val signalRoute = CallPlanner.routes("!sig:hs", person, null, Network.Signal).first()
+        assertEquals(null, signalRoute.phoneNumber)
+        assertEquals(listOf("+61400000000"), signalRoute.otherNumbers)
+        assertEquals("Alex S", signalRoute.displayName)
+        assertEquals(listOf("Alex Smith", "Alex"), signalRoute.otherNames)
+        // The WhatsApp route has the number itself, so nothing extra.
+        val waRoute = CallPlanner.routes("!sig:hs", person, null, Network.Signal).first { it.network == Network.WhatsApp }
+        assertEquals(emptyList<String>(), waRoute.otherNumbers)
+    }
 }

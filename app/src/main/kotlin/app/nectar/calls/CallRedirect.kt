@@ -80,9 +80,14 @@ class CallRedirector(
             }
         }
         // The bridge only knows the ghost; contact merging may know their number.
-        val identity = contacts()?.personForUser(call.callerId)?.identities?.firstOrNull { it.userId == call.callerId }
+        val person = contacts()?.personForUser(call.callerId)
+        val identity = person?.identities?.firstOrNull { it.userId == call.callerId }
         val phone = call.phoneNumber ?: NativeLinks.phoneNumber(call.callerId, network, identity?.identifiers.orEmpty())
         val name = identity?.displayName ?: call.callerName.ifBlank { null }
+        // Their other linked accounts: a Signal caller's WhatsApp number finds them in Signal.
+        val others = person?.identities.orEmpty().filter { it !== identity }
+        val otherNumbers = others.mapNotNull { NativeLinks.phoneNumber(it.userId, it.network, it.identifiers) }.distinct() - listOfNotNull(phone).toSet()
+        val otherNames = (listOfNotNull(person?.name, call.callerName.ifBlank { null }) + others.mapNotNull { it.displayName }).distinct() - listOfNotNull(name).toSet()
         val ringing = call.phase == CallPhase.Ringing
         // While it rings, the network's own app is ringing too: open their chat
         // there, where the live call is. Once it's over, start a call back.
@@ -94,6 +99,8 @@ class CallRedirector(
             name,
             startCall = !ringing,
             video = call.isVideo,
+            otherNumbers = otherNumbers,
+            otherNames = otherNames,
         ) ?: return null
         val app = call.network.displayName
         val label = when {
