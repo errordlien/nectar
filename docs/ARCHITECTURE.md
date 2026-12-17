@@ -347,6 +347,32 @@ a Sygnal-style gateway, so it would be a separate build flavour), quick reply
 and mark-as-read actions, conversation shortcuts/bubbles, multi-account
 instances.
 
+## Sharing into Nectar ("Share via")
+
+Nectar is a share target for text, links, photos, videos and any file
+(`ACTION_SEND` / `ACTION_SEND_MULTIPLE`, `*/*`, on `MainActivity`).
+
+- `share/IncomingShares` reads the intent and copies the files into
+  `cache/incoming-shares/` straight away: the sending app's read grant ends
+  with the activity. Only `content://` URIs from other apps are accepted, so a
+  crafted `file://` or our own FileProvider URI can't leak private files.
+- Without a chosen chat, `ui/share/ShareScreen` ("Send to…") shows a
+  Frequent row and every chat, searchable. Picking one opens the chat with the
+  text in the composer and a "ready to send" bar for the files
+  (`ConversationViewModel.stageShare` / `sendShare`). Files go to the network
+  new messages go to in a linked contact's chat.
+- **Direct Share:** chat shortcuts (`shortcuts/ChatShortcuts`) carry the
+  `app.nectar.category.SHARE_TARGET` category declared in
+  `res/xml/share_targets.xml`, so Android's share sheet offers them. Picking
+  one skips the picker (`EXTRA_SHORTCUT_ID` = `room:<id>`). Android 8-9 get the
+  same through `androidx.sharetarget`.
+- **Most shared people:** `share/ShareHistory` keeps a per-device score per
+  room that halves every 14 days (`core share/ShareRanking`). The top 8, then
+  favourites, then recent one-to-one chats are pushed as shortcuts
+  (`share/DirectShare`) after start-up and after each share, and each share is
+  reported with `reportShortcutUsed` so Android's own ranking learns too.
+  Cleared on sign-out.
+
 ## Encryption: verification, recovery and key storage
 
 Encrypted messages only decrypt once this device has the room keys. A new

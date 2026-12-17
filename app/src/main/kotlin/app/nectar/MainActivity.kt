@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.net.toUri
+import app.nectar.share.IncomingShares
 import app.nectar.ui.NectarApp
 import app.nectar.ui.NectarTheme
 
@@ -31,6 +32,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             handleOauthRedirect(intent)
             handleOpenRoom(intent)
+            handleShare(intent)
             askForNotifications()
         }
         setContent {
@@ -48,6 +50,15 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         handleOauthRedirect(intent)
         handleOpenRoom(intent)
+        handleShare(intent)
+    }
+
+    /** "Share via" Nectar: copy what was shared and let the signed-in UI pick a chat. */
+    private fun handleShare(intent: Intent?) {
+        if (!IncomingShares.isShare(intent)) return
+        val app = application as NectarApplication
+        IncomingShares.parse(this, intent!!, app.appScope)?.let(app::requestShare)
+        setIntent(Intent(this, MainActivity::class.java))
     }
 
     /** A tapped message notification: open that chat. */

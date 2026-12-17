@@ -59,6 +59,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
@@ -86,6 +87,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -211,6 +213,7 @@ fun ConversationScreen(
     val typing by viewModel.typing.collectAsStateWithLifecycle()
     val sendOptions by viewModel.sendOptions.collectAsStateWithLifecycle()
     val sendRoom by viewModel.sendRoom.collectAsStateWithLifecycle()
+    val stagedShare by viewModel.stagedShare.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -441,8 +444,18 @@ fun ConversationScreen(
                     onChoose = viewModel::chooseSendRoom,
                 )
             }
+            stagedShare?.takeIf { it.hasFiles }?.let { share ->
+                SharedFilesBar(
+                    description = share.describeFiles(),
+                    enabled = ready,
+                    onSend = viewModel::sendShare,
+                    onDiscard = viewModel::discardShare,
+                )
+            }
             Composer(
                 enabled = ready,
+                prefill = stagedShare?.text,
+                onPrefillTaken = viewModel::sharedTextTaken,
                 replyingTo = replyingTo,
                 editing = editing,
                 onCancelContext = {
@@ -475,6 +488,31 @@ fun ConversationScreen(
                 },
             )
         }
+    }
+}
+
+/** Files shared from another app, waiting above the composer until you send or drop them. */
+@Composable
+private fun SharedFilesBar(description: String, enabled: Boolean, onSend: () -> Unit, onDiscard: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.secondaryContainer)
+            .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.AttachFile, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            "Shared ${description.ifBlank { "files" }}, ready to send",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onDiscard) { Text("Discard") }
+        Button(onClick = onSend, enabled = enabled) { Text("Send") }
     }
 }
 
@@ -1192,6 +1230,9 @@ private fun ScheduledStrip(scheduled: List<ScheduledMessage>, onOpen: () -> Unit
 @Composable
 private fun Composer(
     enabled: Boolean,
+    /** Text shared from another app, put in the box to edit and send. */
+    prefill: String?,
+    onPrefillTaken: () -> Unit,
     replyingTo: TimelineEntry.Message?,
     editing: TimelineEntry.Message?,
     onCancelContext: () -> Unit,
@@ -1242,6 +1283,11 @@ private fun Composer(
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(onAttach) }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(onAttach) }
 
+    LaunchedEffect(prefill) {
+        if (prefill == null) return@LaunchedEffect
+        text = if (text.isBlank()) prefill else "$text\n$prefill"
+        onPrefillTaken()
+    }
     // Starting an edit puts the message in the box; cancelling clears it.
     LaunchedEffect(editing?.key) {
         val body = editing?.body as? MessageBody.Text

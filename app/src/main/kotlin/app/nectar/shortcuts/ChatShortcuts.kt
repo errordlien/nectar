@@ -11,6 +11,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.app.Person
 import androidx.core.content.LocusIdCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
@@ -30,7 +31,9 @@ import kotlinx.coroutines.withContext
 /**
  * Launcher shortcuts for single chats, like Signal and Element X:
  *  - pinned: "Add to home screen" puts a chat icon on the home screen;
- *  - dynamic: chats you open show up when you long-press the app icon.
+ *  - dynamic: chats you open show up when you long-press the app icon;
+ *  - share: the same shortcuts are Direct Share targets, so the people you
+ *    share with most show at the top of Android's share sheet.
  *
  * Both open [MainActivity] with [MainActivity.ACTION_OPEN_ROOM], the same
  * path a tapped notification takes. The icon is the chat's avatar (or its
@@ -48,6 +51,12 @@ object ChatShortcuts {
     )
 
     fun shortcutId(roomId: String) = "room:$roomId"
+
+    /** The room a shortcut id (e.g. from a Direct Share pick) stands for. */
+    fun roomIdOf(shortcutId: String): String? = shortcutId.removePrefix("room:").takeIf { it != shortcutId && it.isNotBlank() }
+
+    /** Matches the share-target in res/xml/share_targets.xml. */
+    const val SHARE_CATEGORY = "app.nectar.category.SHARE_TARGET"
 
     fun canPin(context: Context): Boolean = ShortcutManagerCompat.isRequestPinShortcutSupported(context)
 
@@ -79,9 +88,33 @@ object ChatShortcuts {
         }
     }
 
-    /** Sign-out: the long-press menu shouldn't keep showing the old account's chats. */
+    /**
+     * Puts [targets] (best first) at the front of Android's share sheet
+     * (Direct Share). They're ordinary chat shortcuts, so they also show in
+     * the app icon's long-press menu; the best one ends up on top.
+     */
+    suspend fun publishShareTargets(context: Context, media: MediaLoader, targets: List<Target>) {
+        for (target in targets.asReversed()) {
+            val info = build(context, media, target)
+            try {
+                ShortcutManagerCompat.pushDynamicShortcut(context, info)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Rate-limited or the launcher refused; try again next time.
+            }
+        }
+    }
+
+    /** Tells Android you shared into [roomId], so it ranks that chat higher in the share sheet. */
+    fun reportShared(context: Context, roomId: String) {
+        runCatching { ShortcutManagerCompat.reportShortcutUsed(context, shortcutId(roomId)) }
+    }
+
+    /** Sign-out: the long-press menu and share sheet shouldn't keep showing the old account's chats. */
     fun clearRecent(context: Context) {
         runCatching { ShortcutManagerCompat.removeAllDynamicShortcuts(context) }
+        runCatching { ShortcutManagerCompat.removeLongLivedShortcuts(context, ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_CACHED).map { it.id }) }
     }
 
     /**
@@ -114,6 +147,9 @@ object ChatShortcuts {
             .setIntent(intent)
             .setLongLived(true)
             .setLocusId(LocusIdCompat(target.roomId))
+            // Also a Direct Share target: picking it in the share sheet opens this chat.
+            .setCategories(setOf(SHARE_CATEGORY))
+            .setPerson(Person.Builder().setName(target.name.ifBlank { "Chat" }).setKey(target.roomId).build())
             .build()
     }
 
