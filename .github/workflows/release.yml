@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: read  # release notes list the PRs in each build
 
 concurrency:
   group: release-${{ github.ref }}
@@ -27,6 +28,9 @@ jobs:
       VERSION_CODE: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history and tags, to work out what changed since the last release.
+          fetch-depth: 0
 
       - name: Work out version
         id: version
@@ -87,6 +91,40 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           rm -f "$RUNNER_TEMP/nectar.p12"
 
+      - name: Write release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ steps.version.outputs.channel }}
+        run: |
+          # Nightly: everything since the previous nightly build.
+          # Tag: everything since the previous v* tag.
+          if [ "$CHANNEL" = nightly ]; then
+            prev=$(git ls-remote origin refs/tags/nightly | cut -f1)
+            if [ "$prev" = "$GITHUB_SHA" ]; then
+              # Rebuild of the same commit: keep the range the last notes used.
+              prev=$(gh release view nightly --json body --jq .body 2>/dev/null \
+                | sed -nE 's/.*nectar-notes-from: ([0-9a-f]{40}).*/\1/p' | head -1)
+              [ -n "$prev" ] || prev=$(git rev-parse "${GITHUB_SHA}^1")
+            fi
+          else
+            prev=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_SHA}^" 2>/dev/null || true)
+            [ -n "$prev" ] && prev=$(git rev-parse "$prev^{commit}")
+          fi
+          # A commit that's gone (force-push) or unknown: fall back to the last v* tag.
+          if [ -n "$prev" ] && ! git cat-file -e "$prev^{commit}" 2>/dev/null; then
+            prev=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA" 2>/dev/null || true)
+          fi
+          echo "Notes cover ${prev:-the whole history}..${GITHUB_SHA}"
+          echo "NOTES_FROM=$prev" >> "$GITHUB_ENV"
+          if ! python3 .github/scripts/release_notes.py "$prev" "$GITHUB_SHA" changes.md; then
+            # Never block a release on the notes: fall back to commit subjects.
+            echo "::warning::Couldn't build PR-based release notes; listing commits instead."
+            { echo "## Commits"; echo
+              git log --no-merges --max-count=100 --format='- %s (%h)' "${prev:+$prev..}$GITHUB_SHA"
+            } > changes.md
+          fi
+          cat changes.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Publish nightly
         if: steps.version.outputs.channel == 'nightly'
         env:
@@ -98,14 +136,18 @@ jobs:
           # the release date changes (Obtainium can use it as the version).
           gh release delete nightly --cleanup-tag --yes || true
           git push origin :refs/tags/nightly 2>/dev/null || true
-          cat > notes.md <<EOF
-          Rolling test build from \`main\` at ${GITHUB_SHA}.
-
-          Version: \`${NAME}\`
-          Signing certificate SHA-256: \`${DIGEST}\`
-
-          Download **nectar.apk** below and open it on your phone. It installs over any earlier Nectar build.
-          EOF
+          {
+            echo "Test build \`${NAME}\`. Changes since the previous nightly:"
+            echo
+            cat changes.md
+            echo
+            echo "---"
+            echo "Built from \`main\` at ${GITHUB_SHA}. Download **nectar.apk** below and open it on your phone; it installs over any earlier Nectar build."
+            echo
+            echo "Signing certificate SHA-256: \`${DIGEST}\`"
+            echo
+            echo "<!-- nectar-notes-from: ${NOTES_FROM} -->"
+          } > notes.md
           gh release create nightly nectar.apk \
             --prerelease \
             --target "$GITHUB_SHA" \
@@ -118,8 +160,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ steps.verify.outputs.digest }}
         run: |
+          {
+            cat changes.md
+            echo
+            echo "---"
+            echo "Signing certificate SHA-256: \`${DIGEST}\`"
+          } > notes.md
           gh release create "$GITHUB_REF_NAME" nectar.apk \
             --verify-tag \
             --title "Nectar ${GITHUB_REF_NAME}" \
-            --generate-notes \
-            --notes "Signing certificate SHA-256: \`${DIGEST}\`"
+            --notes-file notes.md
