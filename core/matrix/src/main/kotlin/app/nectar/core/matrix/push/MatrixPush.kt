@@ -44,13 +44,20 @@ class MatrixPush(
     @Volatile private var closed = false
 
     /**
-     * Tells the homeserver to push to [endpoint] through [gatewayUrl].
-     * `event_id_only` keeps message content off the gateway and push server:
-     * the app fetches and decrypts the event itself.
+     * Tells the homeserver to push to [pushkey] (a UnifiedPush endpoint or an
+     * FCM token) through [gatewayUrl], under [appId]. `event_id_only` keeps
+     * message content off the gateway, Google and the push server: the app
+     * fetches and decrypts the event itself.
      */
-    suspend fun registerPusher(endpoint: String, gatewayUrl: String, deviceName: String, lang: String) {
+    suspend fun registerPusher(
+        pushkey: String,
+        gatewayUrl: String,
+        deviceName: String,
+        lang: String,
+        appId: String = APP_ID,
+    ) {
         client.setPusher(
-            identifiers = PusherIdentifiers(pushkey = endpoint, appId = APP_ID),
+            identifiers = PusherIdentifiers(pushkey = pushkey, appId = appId),
             kind = PusherKind.Http(HttpPusherData(url = gatewayUrl, format = PushFormat.EVENT_ID_ONLY, defaultPayload = null)),
             appDisplayName = APP_NAME,
             deviceDisplayName = deviceName,
@@ -61,10 +68,13 @@ class MatrixPush(
         )
     }
 
-    /** Stops pushes to [endpoint]. Already gone counts as success. */
-    suspend fun removePusher(endpoint: String) {
-        client.deletePusher(PusherIdentifiers(pushkey = endpoint, appId = APP_ID))
+    /** Stops pushes to [pushkey]. Already gone counts as success. */
+    suspend fun removePusher(pushkey: String, appId: String = APP_ID) {
+        client.deletePusher(PusherIdentifiers(pushkey = pushkey, appId = appId))
     }
+
+    /** The homeserver's base URL, for guessing where its push gateway lives. */
+    val homeserverUrl: String get() = client.homeserver()
 
     /**
      * Fetches and decrypts the event a push pointed at. Null when it shouldn't
@@ -178,8 +188,18 @@ class MatrixPush(
     }
 
     companion object {
-        /** Pusher app id. Stays the same across builds so re-registering replaces, not duplicates. */
+        /** UnifiedPush pusher app id. Stays the same across builds so re-registering replaces, not duplicates. */
         const val APP_ID = "app.nectar.android"
+
+        /**
+         * Google (FCM) pusher app id. Separate from [APP_ID] because the push
+         * gateway (Sygnal) picks the Firebase project by app id: its config
+         * needs an `apps:` entry with exactly this key.
+         */
+        const val APP_ID_FCM = "app.nectar.android.fcm"
+
+        /** Every app id Nectar registers pushers under. */
+        val APP_IDS = setOf(APP_ID, APP_ID_FCM)
         private const val APP_NAME = "Nectar"
 
         /** Plain-text preview of [content], or null if it isn't worth a notification. */

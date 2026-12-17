@@ -3,6 +3,38 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+/**
+ * Google (FCM) push settings, read from the Firebase console's
+ * google-services.json: `app/google-services.json` if present, else the
+ * NECTAR_GOOGLE_SERVICES_JSON environment variable (a CI secret). We read it
+ * here instead of applying the google-services plugin so that a build
+ * without it still works: the app just falls back to UnifiedPush.
+ * None of these values are secret; they ship inside every APK.
+ */
+data class FirebaseConfig(val projectId: String, val appId: String, val apiKey: String, val senderId: String)
+
+fun firebaseConfig(packageName: String): FirebaseConfig? {
+    val text = file("google-services.json").takeIf { it.isFile }?.readText()
+        ?: System.getenv("NECTAR_GOOGLE_SERVICES_JSON")?.takeIf { it.isNotBlank() }
+        ?: return null
+    val root = groovy.json.JsonSlurper().parseText(text) as Map<*, *>
+    val project = root["project_info"] as? Map<*, *> ?: return null
+    val client = (root["client"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>().firstOrNull {
+        val info = it["client_info"] as? Map<*, *>
+        (info?.get("android_client_info") as? Map<*, *>)?.get("package_name") == packageName
+    } ?: error("google-services.json has no Android app with package name $packageName")
+    val appId = (client["client_info"] as Map<*, *>)["mobilesdk_app_id"] as String
+    val apiKey = ((client["api_key"] as List<*>).first() as Map<*, *>)["current_key"] as String
+    return FirebaseConfig(
+        projectId = project["project_id"] as String,
+        appId = appId,
+        apiKey = apiKey,
+        senderId = project["project_number"].toString(),
+    )
+}
+
+fun String.quoted() = "\"" + replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 android {
     namespace = "app.nectar"
     compileSdk {
@@ -18,6 +50,18 @@ android {
         // published APK installs over the previous one.
         versionCode = providers.gradleProperty("nectar.versionCode").orNull?.toInt() ?: 1
         versionName = providers.gradleProperty("nectar.versionName").orNull ?: "0.1.0"
+
+        val firebase = firebaseConfig("app.nectar")
+        buildConfigField("String", "FCM_PROJECT_ID", (firebase?.projectId ?: "").quoted())
+        buildConfigField("String", "FCM_APP_ID", (firebase?.appId ?: "").quoted())
+        buildConfigField("String", "FCM_API_KEY", (firebase?.apiKey ?: "").quoted())
+        buildConfigField("String", "FCM_SENDER_ID", (firebase?.senderId ?: "").quoted())
+        // Default Google push gateway (Sygnal). Empty means "the homeserver's
+        // own /_matrix/push/v1/notify". Users can still change it in the app.
+        val gateway = providers.gradleProperty("nectar.fcmGateway").orNull
+            ?: System.getenv("NECTAR_FCM_GATEWAY")?.takeIf { it.isNotBlank() }
+            ?: ""
+        buildConfigField("String", "FCM_GATEWAY", gateway.quoted())
     }
 
     // Release signing comes from the environment (CI secrets), never from the
@@ -54,6 +98,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -69,6 +114,8 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.sharetarget)
     implementation(libs.unifiedpush.connector)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

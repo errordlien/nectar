@@ -38,4 +38,26 @@ class PushGatewayTest {
         assertFalse(PushGateway.isMatrixGateway("<html>404</html>"))
         assertFalse(PushGateway.isMatrixGateway(null))
     }
+
+    @Test
+    fun `fcm gateway defaults to the homeserver origin`() {
+        assertEquals(
+            "https://matrix.example.org/_matrix/push/v1/notify",
+            PushGateway.forHomeserver("https://matrix.example.org/"),
+        )
+        assertEquals(
+            "https://hs.example:8448/_matrix/push/v1/notify",
+            PushGateway.forHomeserver("https://hs.example:8448/some/path"),
+        )
+        assertNull(PushGateway.forHomeserver("nonsense"))
+    }
+
+    @Test
+    fun `validates gateway urls`() {
+        assertTrue(PushGateway.isValidUrl("https://push.example.org/_matrix/push/v1/notify"))
+        assertTrue(PushGateway.isValidUrl("http://192.168.1.5:5000/_matrix/push/v1/notify"))
+        assertFalse(PushGateway.isValidUrl("push.example.org"))
+        assertFalse(PushGateway.isValidUrl("ftp://push.example.org"))
+        assertFalse(PushGateway.isValidUrl(""))
+    }
 }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
+import app.nectar.BuildConfig
 import app.nectar.SessionController
 import app.nectar.calls.CallNotifier
 import app.nectar.core.matrix.push.MatrixPush
@@ -31,6 +32,15 @@ import org.json.JSONObject
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.UnifiedPush
 import org.unifiedpush.android.connector.data.ResolvedDistributor
+
+/** How pushes reach this phone. */
+enum class PushTransport {
+    /** Google's Firebase Cloud Messaging, through the user's Sygnal gateway. */
+    GOOGLE,
+
+    /** A UnifiedPush distributor app (ntfy, NextPush, Sunup, …). */
+    UNIFIED_PUSH,
+}
 
 /** Where push stands, for the Notifications screen. */
 sealed interface PushStatus {
@@ -62,13 +72,18 @@ data class PushCheck(
 )
 
 /**
- * UnifiedPush for Nectar: picks the distributor, registers the Matrix pusher
- * with the homeserver, and turns pushes into notifications.
+ * Push for Nectar: registers the Matrix pusher with the homeserver and turns
+ * pushes into notifications. Google push (FCM) is the default wherever the
+ * build has a Firebase project and the phone has Play services; a UnifiedPush
+ * app is the alternative (and the only option on phones without Google).
  *
- * Flow: [UnifiedPush.register] → distributor calls back with an endpoint →
- * we find the Matrix gateway for it → `set_pusher` on the homeserver. Later
- * the homeserver pushes `{room_id, event_id}` through the gateway; we fetch and
- * decrypt that event with the SDK and show it (or ring, for calls).
+ * Google: FCM token → `set_pusher` with the Sygnal gateway (by default the
+ * homeserver's own `/_matrix/push/v1/notify`) under [MatrixPush.APP_ID_FCM].
+ * UnifiedPush: [UnifiedPush.register] → distributor calls back with an
+ * endpoint → we find the Matrix gateway for it → `set_pusher`.
+ * Either way the homeserver later pushes `{room_id, event_id}` through the
+ * gateway; we fetch and decrypt that event with the SDK and show it (or ring,
+ * for calls).
  */
 class PushManager(
     private val context: Context,
@@ -85,12 +100,46 @@ class PushManager(
     private val _status = MutableStateFlow<PushStatus>(PushStatus.Idle)
     val status: StateFlow<PushStatus> = _status.asStateFlow()
 
+    /** True if this build and phone can use Google push. */
+    val googleAvailable: Boolean by lazy { GooglePush.isAvailable(context) }
+
+    private val _transport = MutableStateFlow(currentTransport())
+
+    /** Which push service is in use (or would be, once turned on). */
+    val transport: StateFlow<PushTransport> = _transport.asStateFlow()
+
+    private fun currentTransport(): PushTransport {
+        val saved = prefs.getString(KEY_TRANSPORT, null)
+        return when {
+            saved == TRANSPORT_UP -> PushTransport.UNIFIED_PUSH
+            googleAvailable -> PushTransport.GOOGLE
+            else -> PushTransport.UNIFIED_PUSH
+        }
+    }
+
+    private fun setTransport(transport: PushTransport) {
+        prefs.edit()
+            .putString(KEY_TRANSPORT, if (transport == PushTransport.GOOGLE) TRANSPORT_GOOGLE else TRANSPORT_UP)
+            .putBoolean(KEY_OFF, false)
+            .apply()
+        _transport.value = transport
+    }
+
     /** Called once the account's session is up (sign-in, or app start). */
     fun onSignedIn() {
         if (prefs.getBoolean(KEY_OFF, false)) {
             _status.value = PushStatus.Off
             return
         }
+        _transport.value = currentTransport()
+        if (_transport.value == PushTransport.GOOGLE) {
+            // Moving over from a UnifiedPush app: let it drop our subscription.
+            if (UnifiedPush.getAckDistributor(context) != null) runCatching { UnifiedPush.unregister(context) }
+            // Re-register every start, which repairs a pusher the server dropped.
+            registerGoogle()
+            return
+        }
+        GooglePush.setEnabled(false)
         val saved = UnifiedPush.getAckDistributor(context)
         if (saved != null) {
             // Re-register every start: the distributor re-sends the endpoint and
@@ -112,27 +161,42 @@ class PushManager(
     /** Signed out: the server dropped our pushers with the device; drop the registration too. */
     fun onSignedOut() {
         runCatching { UnifiedPush.unregister(context) }
-        prefs.edit().remove(KEY_ENDPOINT).remove(KEY_GATEWAY).apply()
+        GooglePush.setEnabled(false)
+        prefs.edit().remove(KEY_ENDPOINT).remove(KEY_GATEWAY).remove(KEY_APP_ID).apply()
         messages.clearAll()
         _status.value = PushStatus.Idle
     }
 
-    /** "Choose push service": the user's default distributor, or the OS chooser. */
+    /** "Turn on": Google push where available, else the user's default distributor or the OS chooser. */
     fun choose(activity: Activity) {
-        prefs.edit().putBoolean(KEY_OFF, false).apply()
+        if (currentTransport() == PushTransport.GOOGLE) {
+            useGoogle()
+            return
+        }
+        setTransport(PushTransport.UNIFIED_PUSH)
         UnifiedPush.tryUseCurrentOrDefaultDistributor(activity) { ok ->
             val distributor = UnifiedPush.getAckDistributor(context) ?: UnifiedPush.getSavedDistributor(context)
             if (ok && distributor != null) register(distributor) else refreshIdleStatus()
         }
     }
 
-    /** "Change push service": always offers the choice again. */
+    /** "Use a UnifiedPush app": always offers the choice of distributor. */
     fun change(activity: Activity) {
-        prefs.edit().putBoolean(KEY_OFF, false).apply()
+        setTransport(PushTransport.UNIFIED_PUSH)
+        GooglePush.setEnabled(false)
         UnifiedPush.tryPickDistributor(activity) { ok ->
             val distributor = UnifiedPush.getSavedDistributor(context)
             if (ok && distributor != null) register(distributor) else refreshIdleStatus()
         }
+    }
+
+    /** "Use Google push": switches from a UnifiedPush app to FCM. */
+    fun useGoogle() {
+        if (!googleAvailable) return
+        setTransport(PushTransport.GOOGLE)
+        // Our onUnregistered ignores this now that Google is the transport.
+        runCatching { UnifiedPush.unregister(context) }
+        registerGoogle()
     }
 
     /** Stops push for this device: removes the pusher, then the registration. */
@@ -143,38 +207,126 @@ class PushManager(
             mutex.withLock {
                 removeCurrentPusher()
                 runCatching { UnifiedPush.unregister(context) }
+                GooglePush.setEnabled(false)
+                GooglePush.deleteToken()
             }
         }
     }
 
-    // ---- From NectarPushService -------------------------------------------------
+    /**
+     * The gateway Google push goes through: the user's own setting, else the
+     * build's default, else the homeserver's `/_matrix/push/v1/notify`.
+     */
+    fun googleGateway(): String? =
+        prefs.getString(KEY_FCM_GATEWAY, null)?.ifBlank { null }
+            ?: BuildConfig.FCM_GATEWAY.ifBlank { null }
+            ?: sessions.push.value?.homeserverUrl?.let(PushGateway::forHomeserver)
+
+    /** True if the user set their own gateway for Google push. */
+    val googleGatewayIsCustom: Boolean get() = !prefs.getString(KEY_FCM_GATEWAY, null).isNullOrBlank()
+
+    /**
+     * Sets (or with null, resets) the Google push gateway and re-registers.
+     * A bare origin gets the standard notify path. Returns false for a URL
+     * that isn't http(s).
+     */
+    fun setGoogleGateway(url: String?): Boolean {
+        val value = url?.trim()?.ifBlank { null }?.let { raw ->
+            if (!PushGateway.isValidUrl(raw)) return false
+            val path = runCatching { java.net.URI(raw).path }.getOrNull()
+            if (path.isNullOrEmpty() || path == "/") raw.trimEnd('/') + PushGateway.NOTIFY_PATH else raw
+        }
+        prefs.edit().apply { if (value == null) remove(KEY_FCM_GATEWAY) else putString(KEY_FCM_GATEWAY, value) }.apply()
+        if (_transport.value == PushTransport.GOOGLE && !prefs.getBoolean(KEY_OFF, false)) registerGoogle()
+        return true
+    }
+
+    // ---- Google push (from NectarFcmService) --------------------------------------
+
+    fun onNewFcmToken(token: String) {
+        if (prefs.getBoolean(KEY_OFF, false) || _transport.value != PushTransport.GOOGLE) return
+        scope.launch { registerWithHomeserver(token, MatrixPush.APP_ID_FCM, GooglePush.LABEL) { googleGateway() } }
+    }
+
+    fun onFcmMessage(data: Map<String, String>) {
+        PushPayload.fromData(data)?.let(::onPayload)
+    }
+
+    private fun registerGoogle() {
+        _status.value = PushStatus.Registering(GooglePush.LABEL)
+        GooglePush.setEnabled(true)
+        scope.launch {
+            val token = try {
+                GooglePush.token()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _status.value = PushStatus.Failed(
+                    GooglePush.LABEL,
+                    "Google push couldn't give Nectar a token: ${e.message ?: e}. Check Google Play services is up to date and signed in.",
+                )
+                return@launch
+            }
+            registerWithHomeserver(token, MatrixPush.APP_ID_FCM, GooglePush.LABEL) { googleGateway() }
+        }
+    }
+
+    // ---- UnifiedPush (from NectarPushService) --------------------------------------
 
     fun onNewEndpoint(endpoint: String) {
+        if (_transport.value != PushTransport.UNIFIED_PUSH) return
+        val distributor = UnifiedPush.getAckDistributor(context)
         scope.launch {
-            mutex.withLock {
-                if (prefs.getBoolean(KEY_OFF, false)) return@withLock
-                val distributor = UnifiedPush.getAckDistributor(context)
-                val push = sessions.awaitPush() ?: return@withLock
-                try {
-                    val gateway = discoverGateway(endpoint)
-                    push.registerPusher(endpoint, gateway, deviceName(), Locale.getDefault().toLanguageTag())
-                    val old = prefs.getString(KEY_ENDPOINT, null)
-                    if (old != null && old != endpoint) runCatching { push.removePusher(old) }
-                    prefs.edit().putString(KEY_ENDPOINT, endpoint).putString(KEY_GATEWAY, gateway).apply()
-                    _status.value = PushStatus.Active(label(distributor), gateway)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
+            registerWithHomeserver(endpoint, MatrixPush.APP_ID, label(distributor)) { discoverGateway(endpoint) }
+        }
+    }
+
+    /**
+     * `set_pusher` for [pushkey], replacing whichever pusher this phone had
+     * before (another endpoint, or the other push service).
+     */
+    private suspend fun registerWithHomeserver(
+        pushkey: String,
+        appId: String,
+        label: String,
+        gatewayFor: suspend () -> String?,
+    ) {
+        mutex.withLock {
+            if (prefs.getBoolean(KEY_OFF, false)) return
+            val push = sessions.awaitPush() ?: return
+            try {
+                val gateway = gatewayFor() ?: run {
                     _status.value = PushStatus.Failed(
-                        distributor?.let(::label),
-                        "Your homeserver didn't accept the push registration: ${e.message ?: e}",
+                        label,
+                        "Nectar doesn't know where your push gateway is. Set it under Gateway below.",
                     )
+                    return
                 }
+                push.registerPusher(pushkey, gateway, deviceName(), Locale.getDefault().toLanguageTag(), appId)
+                val oldKey = prefs.getString(KEY_ENDPOINT, null)
+                val oldApp = prefs.getString(KEY_APP_ID, null) ?: MatrixPush.APP_ID
+                if (oldKey != null && (oldKey != pushkey || oldApp != appId)) {
+                    runCatching { push.removePusher(oldKey, oldApp) }
+                }
+                prefs.edit()
+                    .putString(KEY_ENDPOINT, pushkey)
+                    .putString(KEY_GATEWAY, gateway)
+                    .putString(KEY_APP_ID, appId)
+                    .apply()
+                _status.value = PushStatus.Active(label, gateway)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _status.value = PushStatus.Failed(
+                    label,
+                    "Your homeserver didn't accept the push registration: ${e.message ?: e}",
+                )
             }
         }
     }
 
     fun onRegistrationFailed(reason: FailedReason) {
+        if (_transport.value != PushTransport.UNIFIED_PUSH) return
         val distributor = UnifiedPush.getSavedDistributor(context)?.let(::label)
         _status.value = PushStatus.Failed(
             distributor,
@@ -188,6 +340,7 @@ class PushManager(
     }
 
     fun onUnregistered() {
+        if (_transport.value != PushTransport.UNIFIED_PUSH) return
         scope.launch {
             mutex.withLock {
                 removeCurrentPusher()
@@ -196,9 +349,13 @@ class PushManager(
         }
     }
 
-    /** A push arrived. Runs the fetch under a wake lock; the connector only holds one for 10 s. */
+    /** A UnifiedPush message arrived. */
     fun onMessage(content: ByteArray) {
-        val payload = PushPayload.parse(content.decodeToString()) ?: return
+        PushPayload.parse(content.decodeToString())?.let(::onPayload)
+    }
+
+    /** A push arrived. Runs the fetch under a wake lock; the connector only holds one for 10 s. */
+    private fun onPayload(payload: PushPayload) {
         val eventId = payload.eventId
         if (eventId != null && eventId.startsWith(TEST_EVENT_PREFIX)) {
             pendingTest?.takeIf { it.first == eventId }?.second?.complete(Unit)
@@ -286,6 +443,7 @@ class PushManager(
      */
     suspend fun runChecks(): List<PushCheck> {
         val checks = mutableListOf<PushCheck>()
+        val google = _transport.value == PushTransport.GOOGLE
 
         val canShow = messages.canShow()
         checks += PushCheck(
@@ -301,15 +459,27 @@ class PushManager(
             "Battery",
             if (unrestricted) true else null,
             if (unrestricted) "Nectar isn't battery-restricted." else
-                "Android may delay Nectar in the background. If notifications come late, set Nectar's battery use to Unrestricted. Your push app (e.g. ntfy) needs this too.",
+                "Android may delay Nectar in the background. If notifications come late, set Nectar's battery use to Unrestricted." +
+                    if (google) "" else " Your push app (e.g. ntfy) needs this too.",
         )
+
+        if (google) {
+            checks += PushCheck(
+                "Google Play services",
+                GooglePush.hasPlayServices(context),
+                if (GooglePush.hasPlayServices(context)) "Installed." else
+                    "Not on this phone, so Google push can't work. Use a UnifiedPush app instead.",
+            )
+        }
 
         val status = _status.value
         val endpoint = prefs.getString(KEY_ENDPOINT, null)
         val gateway = prefs.getString(KEY_GATEWAY, null)
+        val appId = prefs.getString(KEY_APP_ID, null) ?: MatrixPush.APP_ID
+        val connectedTitle = if (google) "Google push connected" else "Push app connected"
         if (status !is PushStatus.Active || endpoint == null || gateway == null) {
             checks += PushCheck(
-                "Push app connected",
+                connectedTitle,
                 false,
                 when (status) {
                     PushStatus.NoDistributor -> "No UnifiedPush app is installed. Install ntfy, then tap Turn on."
@@ -317,18 +487,22 @@ class PushManager(
                     PushStatus.Off -> "Push is switched off in Nectar."
                     is PushStatus.Registering -> "Still waiting for ${status.distributor} to answer. Open it and check it's running."
                     is PushStatus.Failed -> status.message
-                    is PushStatus.Active -> "Registered, but the endpoint wasn't saved. Tap Change push app."
+                    is PushStatus.Active -> "Registered, but the endpoint wasn't saved. Tap Try again."
                 },
             )
             checks += syncCheck()
             return checks
         }
-        checks += PushCheck("Push app connected", true, "${status.distributor}, endpoint ${shorten(endpoint)}")
+        checks += PushCheck(
+            connectedTitle,
+            true,
+            if (google) "Token ${shorten(endpoint)}" else "${status.distributor}, endpoint ${shorten(endpoint)}",
+        )
 
         val push = sessions.push.value
         if (push != null) {
             checks += try {
-                val mine = push.pushers().filter { it.appId == MatrixPush.APP_ID }
+                val mine = push.pushers().filter { it.appId == appId }
                 val match = mine.firstOrNull { it.pushkey == endpoint }
                 when {
                     match != null -> PushCheck(
@@ -339,12 +513,12 @@ class PushManager(
                     mine.isNotEmpty() -> PushCheck(
                         "Homeserver knows this phone",
                         false,
-                        "The homeserver has a Nectar pusher, but for a different endpoint. Tap Change push app to re-register.",
+                        "The homeserver has a Nectar pusher, but for a different ${if (google) "token" else "endpoint"}. Re-register with Try again or by turning push off and on.",
                     )
                     else -> PushCheck(
                         "Homeserver knows this phone",
                         false,
-                        "The homeserver has no Nectar pusher (it may have dropped it after failed pushes). Tap Change push app to re-register.",
+                        "The homeserver has no Nectar pusher (it may have dropped it after failed pushes). Re-register by turning push off and on.",
                     )
                 }
             } catch (e: CancellationException) {
@@ -354,7 +528,7 @@ class PushManager(
             }
         }
 
-        checks += testPush(endpoint, gateway)
+        checks += testPush(endpoint, gateway, appId, google)
 
         val last = prefs.getLong(KEY_LAST_PUSH_AT, 0L)
         checks += PushCheck(
@@ -378,7 +552,7 @@ class PushManager(
     )
 
     /** Posts a fake notification for our pushkey to the gateway and waits for it to come back. */
-    private suspend fun testPush(endpoint: String, gateway: String): PushCheck = withContext(Dispatchers.IO) {
+    private suspend fun testPush(endpoint: String, gateway: String, appId: String, google: Boolean): PushCheck = withContext(Dispatchers.IO) {
         val eventId = TEST_EVENT_PREFIX + System.currentTimeMillis()
         val arrived = CompletableDeferred<Unit>()
         pendingTest = eventId to arrived
@@ -393,7 +567,7 @@ class PushManager(
                         "devices",
                         JSONArray().put(
                             JSONObject()
-                                .put("app_id", MatrixPush.APP_ID)
+                                .put("app_id", appId)
                                 .put("pushkey", endpoint)
                                 .put("data", JSONObject().put("format", "event_id_only")),
                         ),
@@ -415,7 +589,12 @@ class PushManager(
                     connection.disconnect()
                 }
             } catch (e: Exception) {
-                return@withContext PushCheck("Test push", false, "Couldn't reach the gateway $gateway: ${e.message ?: e}")
+                return@withContext PushCheck(
+                    "Test push",
+                    false,
+                    "Couldn't reach the gateway $gateway: ${e.message ?: e}" +
+                        if (google) ". Check Sygnal is running and your reverse proxy sends this URL to it." else "",
+                )
             }
             if (code !in 200..299) {
                 return@withContext PushCheck("Test push", false, "The gateway $gateway answered $code: ${answer.take(200)}")
@@ -425,18 +604,31 @@ class PushManager(
                 return@withContext PushCheck(
                     "Test push",
                     false,
-                    "The gateway rejected this phone's endpoint, so the push app registration is stale. Tap Change push app.",
+                    if (google) {
+                        "The gateway rejected this phone's token. Check Sygnal's config has an apps: entry named $appId " +
+                            "using the same Firebase project as this build, and look at Sygnal's log for the reason."
+                    } else {
+                        "The gateway rejected this phone's endpoint, so the push app registration is stale. Tap Change push app."
+                    },
                 )
             }
             val ok = withTimeoutOrNull(TEST_WAIT_MS) { arrived.await() } != null
             if (ok) {
-                messages.showTest("Push works: the gateway, your push app and Nectar are connected.")
+                messages.showTest(
+                    if (google) "Push works: the gateway, Google and Nectar are connected."
+                    else "Push works: the gateway, your push app and Nectar are connected.",
+                )
                 PushCheck("Test push", true, "Sent through the gateway and received by Nectar.")
             } else {
                 PushCheck(
                     "Test push",
                     false,
-                    "The gateway took it but it never arrived. Check your push app is running, connected to its server, and not battery-restricted.",
+                    if (google) {
+                        "The gateway took it but it never arrived. Check Sygnal's log: the Firebase project id or service " +
+                            "account key may not match this build's Firebase project."
+                    } else {
+                        "The gateway took it but it never arrived. Check your push app is running, connected to its server, and not battery-restricted."
+                    },
                 )
             }
         } finally {
@@ -449,6 +641,7 @@ class PushManager(
     // ---- Helpers ------------------------------------------------------------------
 
     private fun register(distributor: String) {
+        GooglePush.setEnabled(false)
         _status.value = PushStatus.Registering(label(distributor))
         UnifiedPush.register(context, messageForDistributor = "Nectar")
     }
@@ -463,8 +656,9 @@ class PushManager(
     /** Called with [mutex] held. */
     private suspend fun removeCurrentPusher() {
         val endpoint = prefs.getString(KEY_ENDPOINT, null) ?: return
-        sessions.push.value?.let { push -> runCatching { push.removePusher(endpoint) } }
-        prefs.edit().remove(KEY_ENDPOINT).remove(KEY_GATEWAY).apply()
+        val appId = prefs.getString(KEY_APP_ID, null) ?: MatrixPush.APP_ID
+        sessions.push.value?.let { push -> runCatching { push.removePusher(endpoint, appId) } }
+        prefs.edit().remove(KEY_ENDPOINT).remove(KEY_GATEWAY).remove(KEY_APP_ID).apply()
     }
 
     /** The push server's own Matrix gateway if it has one, else UnifiedPush's public one. */
@@ -508,6 +702,11 @@ class PushManager(
         const val KEY_ENDPOINT = "endpoint"
         const val KEY_GATEWAY = "gateway"
         const val KEY_OFF = "off"
+        const val KEY_APP_ID = "app_id"
+        const val KEY_TRANSPORT = "transport"
+        const val KEY_FCM_GATEWAY = "fcm_gateway"
+        const val TRANSPORT_GOOGLE = "google"
+        const val TRANSPORT_UP = "unifiedpush"
         const val FETCH_WAKE_MS = 60_000L
         const val KEY_LAST_PUSH_AT = "last_push_at"
         const val KEY_SYNC_SEEN = "sync_seen"

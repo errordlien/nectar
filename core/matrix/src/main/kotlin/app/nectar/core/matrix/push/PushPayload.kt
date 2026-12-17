@@ -39,5 +39,18 @@ data class PushPayload(
             if (roomId == null && eventId == null && unread == null) return null
             return PushPayload(roomId, eventId, unread)
         }
+
+        /**
+         * Parses an FCM data message as Sygnal sends it: the notification's
+         * fields flattened into string key/values (`event_id`, `room_id`,
+         * `unread`, `prio`, …). Returns null for anything else.
+         */
+        fun fromData(data: Map<String, String>): PushPayload? {
+            val roomId = data["room_id"]?.ifBlank { null }
+            val eventId = data["event_id"]?.ifBlank { null }
+            val unread = data["unread"]?.trim()?.toIntOrNull()?.takeIf { it >= 0 }
+            if (roomId == null && eventId == null && unread == null) return null
+            return PushPayload(roomId, eventId, unread)
+        }
     }
 }

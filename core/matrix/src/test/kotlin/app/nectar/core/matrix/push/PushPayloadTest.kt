@@ -41,4 +41,33 @@ class PushPayloadTest {
         assertNull(PushPayload.parse("{}"))
         assertNull(PushPayload.parse("""{"notification":{}}"""))
     }
+
+    @Test
+    fun `parses an fcm data message from sygnal`() {
+        val data = mapOf(
+            "event_id" to "\$ev:hs",
+            "room_id" to "!room:hs",
+            "prio" to "high",
+            "unread" to "2",
+            "missed_calls" to "0",
+        )
+        val payload = PushPayload.fromData(data)!!
+        assertEquals("!room:hs", payload.roomId)
+        assertEquals("\$ev:hs", payload.eventId)
+        assertEquals(2, payload.unread)
+        assertFalse(payload.isBadgeOnly)
+    }
+
+    @Test
+    fun `fcm badge update has only a count`() {
+        val payload = PushPayload.fromData(mapOf("unread" to "0", "prio" to "high"))!!
+        assertTrue(payload.isBadgeOnly)
+        assertEquals(0, payload.unread)
+    }
+
+    @Test
+    fun `fcm message without matrix fields is ignored`() {
+        assertNull(PushPayload.fromData(mapOf("prio" to "high")))
+        assertNull(PushPayload.fromData(emptyMap()))
+    }
 }

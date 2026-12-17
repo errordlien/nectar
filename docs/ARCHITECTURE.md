@@ -307,12 +307,34 @@ pinned it down, so the pieces are kept separate enough to rework.
 calls, and outgoing "call this person" that picks the best channel for a merged
 contact.
 
-### 4. Push notifications (UnifiedPush)
+### 4. Push notifications (Google FCM, or UnifiedPush)
 
-Messages, invites and calls arrive while Nectar is closed, with no Google
-services in the default build.
+Messages, invites and calls arrive while Nectar is closed. Google push (FCM) is
+the default when the build carries a Firebase project and the phone has Play
+services; a UnifiedPush app (ntfy etc.) is the alternative and the only option
+on de-Googled phones. Users switch in Settings → Notifications.
 
-**How it flows:**
+**Google push (FCM):**
+
+- The build reads `google-services.json` (`app/google-services.json`, or the
+  `NECTAR_GOOGLE_SERVICES_JSON` CI secret) into `BuildConfig`; `GooglePush`
+  initialises Firebase by hand, so there's no google-services plugin and a
+  build without the file still works (UnifiedPush only). Token auto-init is
+  off until the user is on Google push.
+- The FCM token is the pushkey, under app id `app.nectar.android.fcm`. The
+  gateway is the user's own Sygnal (Synapse can't talk to FCM, and only a
+  server holding the Firebase service-account key can send). Default URL:
+  the in-app setting, else `NECTAR_FCM_GATEWAY` (repo variable), else
+  `<homeserver origin>/_matrix/push/v1/notify`, so a reverse proxy routing
+  that path to Sygnal needs no app setup.
+- Sygnal config: `apps: {app.nectar.android.fcm: {type: gcm, api_version: v1,
+  project_id: …, service_account_file: …}}`. Sygnal flattens the
+  notification into FCM data (`event_id`, `room_id`, `unread`, …), read by
+  `PushPayload.fromData`; from there it's step 4 below via `NectarFcmService`.
+- Firebase is proprietary, so an F-Droid build would need a flavour without
+  it. Not done.
+
+**UnifiedPush flow:**
 
 1. `PushManager` (`:app/push`) picks a UnifiedPush distributor (ntfy, NextPush,
    Sunup, …). If the user has one default or only one installed, it's silent;
@@ -342,8 +364,7 @@ services in the default build.
 gateway) and point the ntfy Android app at it; nothing else is needed. Synapse
 must be able to reach the gateway URL.
 
-**Not built yet:** an FCM fallback (needs Play services, a Firebase project and
-a Sygnal-style gateway, so it would be a separate build flavour), quick reply
+**Not built yet:** quick reply
 and mark-as-read actions, conversation shortcuts/bubbles, multi-account
 instances.
 
@@ -408,8 +429,7 @@ Nectar; the flow and SDK settings are ported from
    megabridge) versions? That decides how much contact data we get for free.
 3. Is your homeserver on MAS/OAuth login? If so, OAuth login jumps to the top
    of the list.
-4. Push: UnifiedPush is built (see above). Is an FCM fallback flavour wanted
-   for phones without a UnifiedPush app?
+4. Push: Google (FCM) and UnifiedPush are both built (see above).
 
 ## Sources
 

@@ -74,6 +74,11 @@ jobs:
           NECTAR_KEYSTORE_PASSWORD: ${{ secrets.NECTAR_KEYSTORE_PASSWORD }}
           NECTAR_KEY_ALIAS: ${{ secrets.NECTAR_KEY_ALIAS }}
           NECTAR_KEY_PASSWORD: ${{ secrets.NECTAR_KEY_PASSWORD }}
+          # Google push: the Firebase console's google-services.json (not secret,
+          # it ships in the APK) and an optional default Sygnal URL. Without
+          # them the APK only offers UnifiedPush.
+          NECTAR_GOOGLE_SERVICES_JSON: ${{ secrets.NECTAR_GOOGLE_SERVICES_JSON }}
+          NECTAR_FCM_GATEWAY: ${{ vars.NECTAR_FCM_GATEWAY }}
         run: |
           ./gradlew assembleRelease --stacktrace \
             -Pnectar.versionCode=${{ steps.version.outputs.code }} \
