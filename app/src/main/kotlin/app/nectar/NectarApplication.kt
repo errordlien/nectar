@@ -124,6 +124,7 @@ class NectarApplication : Application() {
                 if (push != null && push !== registeredFor) {
                     registeredFor = push
                     pushManager.onSignedIn()
+                    pushManager.watchSync(push)
                 } else if (loggedOut && registeredFor != null) {
                     registeredFor = null
                     pushManager.onSignedOut()

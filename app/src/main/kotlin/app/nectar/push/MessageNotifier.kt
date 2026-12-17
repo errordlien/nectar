@@ -24,6 +24,26 @@ class MessageNotifier(private val context: Context) {
 
     private val manager = NotificationManagerCompat.from(context)
 
+    /**
+     * Events notified recently, oldest first. Push and sync can both report the
+     * same event; this drops the second even if the first was swiped away.
+     */
+    private val recent = LinkedHashSet<String>()
+
+    @Synchronized
+    private fun firstTime(eventId: String): Boolean {
+        if (!recent.add(eventId)) return false
+        while (recent.size > RECENT_MAX) recent.remove(recent.first())
+        return true
+    }
+
+    /** Whether Android will actually show a message notification right now. */
+    fun canShow(): Boolean {
+        if (!manager.areNotificationsEnabled()) return false
+        val channel = manager.getNotificationChannel(CHANNEL_MESSAGES) ?: return true
+        return channel.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
     init {
         createChannels()
     }
@@ -34,8 +54,9 @@ class MessageNotifier(private val context: Context) {
         val tag = messageTag(message.roomId)
         val existing = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == ID }?.notification
         val shownIds = existing?.extras?.getStringArrayList(EXTRA_EVENT_IDS).orEmpty()
-        // The same event can be pushed twice (retries, re-registration).
+        // The same event can be pushed twice (retries, re-registration), or come from push and sync.
         if (message.eventId in shownIds) return
+        if (!firstTime(message.eventId)) return
 
         val me = Person.Builder().setName("You").setKey(ownUserId).build()
         val style = existing?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
@@ -70,6 +91,7 @@ class MessageNotifier(private val context: Context) {
     @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
     fun showInvite(invite: PushNotification.Invite) {
         if (!manager.areNotificationsEnabled()) return
+        if (!firstTime(invite.eventId)) return
         val text = if (invite.isDirect) {
             "${invite.inviterName} wants to chat"
         } else {
@@ -84,6 +106,44 @@ class MessageNotifier(private val context: Context) {
             .setContentIntent(openRoom(invite.roomId))
             .build()
         manager.notify(inviteTag(invite.roomId), ID, notification)
+    }
+
+    /**
+     * Something new in [roomId] that couldn't be fetched or decrypted. Skipped
+     * if the room already shows a real notification; a later real one replaces it.
+     */
+    @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
+    fun showFallback(roomId: String, eventId: String) {
+        if (!manager.areNotificationsEnabled()) return
+        val tag = messageTag(roomId)
+        if (manager.activeNotifications.any { it.tag == tag && it.id == ID }) return
+        // Not recorded as shown: the real message may still arrive by sync and should replace this.
+        if (synchronized(this) { eventId in recent }) return
+        val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("New message")
+            .setContentText("Open Nectar to read it")
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .setContentIntent(openRoom(roomId))
+            .build()
+        manager.notify(tag, ID, notification)
+    }
+
+    /** The troubleshooter's test: proves the channel shows and sounds. */
+    @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
+    fun showTest(text: String): Boolean {
+        if (!manager.areNotificationsEnabled()) return false
+        val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("Nectar test notification")
+            .setContentText(text)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .setTimeoutAfter(60_000)
+            .build()
+        manager.notify(TEST_TAG, ID, notification)
+        return true
     }
 
     /** The room was opened: its notifications have been seen. */
@@ -130,6 +190,8 @@ class MessageNotifier(private val context: Context) {
         const val INVITE_PREFIX = "invite:"
         const val EXTRA_EVENT_IDS = "app.nectar.EVENT_IDS"
         const val MAX_MESSAGES = 8
+        const val RECENT_MAX = 500
+        const val TEST_TAG = "test"
 
         fun messageTag(roomId: String) = MESSAGE_PREFIX + roomId
         fun inviteTag(roomId: String) = INVITE_PREFIX + roomId
