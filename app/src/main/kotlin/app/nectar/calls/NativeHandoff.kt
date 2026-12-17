@@ -12,7 +12,11 @@ import app.nectar.core.matrix.contacts.Network
  */
 enum class HandoffReach { Call, Chat, AppHome }
 
-data class Handoff(val intent: Intent, val reach: HandoffReach)
+/**
+ * [trace] says what was tried and why each step failed, in plain words, so a
+ * hand-off that lands on the app's home screen can be explained on screen.
+ */
+data class Handoff(val intent: Intent, val reach: HandoffReach, val trace: List<String> = emptyList())
 
 /**
  * Builds the best intent for reaching one person in their network's own app.
@@ -52,25 +56,44 @@ object NativeHandoff {
         val nativeId = userId?.let { NativeLinks.nativeId(it, network) }
         val numbers = (listOfNotNull(phoneNumber) + otherNumbers).distinct()
         val names = (listOfNotNull(name) + otherNames).filter { it.isNotBlank() }.distinct()
+        val trace = mutableListOf<String>()
+        trace += "Bridge account: ${userId ?: "unknown"}"
+        trace += "${network.label} id usable in links: ${nativeId ?: "no"}"
+        trace += "Phone number from this account: ${phoneNumber ?: "none"}"
+        if (otherNumbers.isNotEmpty()) trace += "Numbers from their linked accounts: ${otherNumbers.joinToString()}"
+        trace += "Names tried: ${names.joinToString().ifEmpty { "none" }}"
+        trace += "App: $pkg"
 
-        fun firstLink(links: List<String>): Intent? = links.asSequence()
-            .map { Intent(Intent.ACTION_VIEW, it.toUri()).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-            .firstOrNull { it.resolveActivity(pm) != null }
+        fun firstLink(links: List<String>): Intent? {
+            for (link in links) {
+                val intent = Intent(Intent.ACTION_VIEW, link.toUri()).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (intent.resolveActivity(pm) != null) {
+                    trace += "Link $link: the app accepts it"
+                    return intent
+                }
+                trace += "Link $link: the app doesn't accept it"
+            }
+            return null
+        }
+        fun done(intent: Intent, reach: HandoffReach) = Handoff(intent, reach, trace.toList())
 
         if (startCall && ContactAppLinks.supports(network)) {
             val action = if (video) ContactAppLinks.Action.VideoCall else ContactAppLinks.Action.VoiceCall
-            ContactAppLinks.intent(context, network, action, numbers, nativeId, names)?.let {
-                return Handoff(it, HandoffReach.Call)
+            ContactAppLinks.intent(context, network, action, numbers, nativeId, names, trace)?.let {
+                return done(it, HandoffReach.Call)
             }
         }
-        firstLink(NativeLinks.chatLinks(network, userId, phoneNumber, roomId))?.let { return Handoff(it, HandoffReach.Chat) }
+        val links = NativeLinks.chatLinks(network, userId, phoneNumber, roomId)
+        if (links.isEmpty()) trace += "No chat link: need a ${if (network == Network.Messenger) "numeric Meta id" else "phone number"}"
+        firstLink(links)?.let { return done(it, HandoffReach.Chat) }
         if (ContactAppLinks.supports(network)) {
-            ContactAppLinks.intent(context, network, ContactAppLinks.Action.Chat, numbers, nativeId, names)?.let {
-                return Handoff(it, HandoffReach.Chat)
+            ContactAppLinks.intent(context, network, ContactAppLinks.Action.Chat, numbers, nativeId, names, trace)?.let {
+                return done(it, HandoffReach.Chat)
             }
         }
-        firstLink(otherNumbers.flatMap { NativeLinks.chatLinks(network, null, it) })?.let { return Handoff(it, HandoffReach.Chat) }
-        return pm.getLaunchIntentForPackage(pkg)?.let { Handoff(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), HandoffReach.AppHome) }
+        firstLink(otherNumbers.flatMap { NativeLinks.chatLinks(network, null, it) })?.let { return done(it, HandoffReach.Chat) }
+        trace += "Nothing found, so only the app's home screen"
+        return pm.getLaunchIntentForPackage(pkg)?.let { done(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), HandoffReach.AppHome) }
     }
 
     fun packagesFor(network: Network): List<String>? = when (network) {
