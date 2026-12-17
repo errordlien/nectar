@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Direct Share: the people and groups Nectar offers at the top of Android's
+  share sheet. ChatShortcuts publishes chat shortcuts with this category;
+  picking one opens MainActivity with the shared content and the chat's
+  shortcut id. Keep the category in sync with ChatShortcuts.SHARE_CATEGORY.
+-->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="app.nectar.MainActivity">
+        <data android:mimeType="text/*" />
+        <data android:mimeType="image/*" />
+        <data android:mimeType="video/*" />
+        <data android:mimeType="audio/*" />
+        <data android:mimeType="application/*" />
+        <data android:mimeType="*/*" />
+        <category android:name="app.nectar.category.SHARE_TARGET" />
+    </share-target>
+</shortcuts>

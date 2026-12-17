@@ -11,6 +11,8 @@ import app.nectar.core.matrix.push.MatrixPush
 import app.nectar.push.MessageNotifier
 import app.nectar.push.PushManager
 import app.nectar.scheduling.WorkDeviceScheduler
+import app.nectar.share.IncomingShare
+import app.nectar.share.ShareHistory
 import app.nectar.shortcuts.ChatShortcuts
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -81,6 +83,15 @@ class NectarApplication : Application() {
         _roomRequests.trySend(roomId)
     }
 
+    private val _shareRequests = Channel<IncomingShare>(Channel.CONFLATED)
+
+    /** Things shared into Nectar from other apps ("Share via"), waiting for a chat. */
+    val shareRequests: Flow<IncomingShare> = _shareRequests.receiveAsFlow()
+
+    fun requestShare(share: IncomingShare) {
+        _shareRequests.trySend(share)
+    }
+
     override fun onCreate() {
         super.onCreate()
         val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -114,7 +125,12 @@ class NectarApplication : Application() {
         }
         appScope.launch {
             // The app icon's long-press menu shouldn't keep a signed-out account's chats.
-            sessionController.state.collect { if (it is AppState.LoggedOut) ChatShortcuts.clearRecent(this@NectarApplication) }
+            sessionController.state.collect {
+                if (it is AppState.LoggedOut) {
+                    ChatShortcuts.clearRecent(this@NectarApplication)
+                    ShareHistory.get(this@NectarApplication).clear()
+                }
+            }
         }
         appScope.launch {
             var registeredFor: MatrixPush? = null

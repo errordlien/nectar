@@ -75,6 +75,25 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="io.github.errordlien.nectar" />
             </intent-filter>
+            <!-- "Share via" Nectar from other apps: text, links, photos, videos and files. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <!-- Direct Share: frequent chats at the top of the share sheet (see ChatShortcuts). -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/share_targets" />
+            <!-- Same on Android 8-9, through androidx.sharetarget. -->
+            <meta-data
+                android:name="android.service.chooser.chooser_target_service"
+                android:value="androidx.sharetarget.ChooserTargetServiceCompat" />
         </activity>
         <activity
             android:name=".calls.IncomingCallActivity"

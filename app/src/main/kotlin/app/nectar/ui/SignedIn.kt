@@ -47,6 +47,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,6 +68,13 @@ import app.nectar.ui.contacts.ContactsScreen
 import app.nectar.ui.conversation.ConversationScreen
 import app.nectar.ui.conversation.ConversationViewModel
 import app.nectar.shortcuts.ChatShortcuts
+import app.nectar.share.DirectShare
+import app.nectar.share.IncomingShare
+import app.nectar.share.ShareHistory
+import app.nectar.ui.share.ShareScreen
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import app.nectar.ui.media.LocalMediaLoader
 import app.nectar.ui.components.isWideWindow
 import app.nectar.ui.profile.UserProfileSheet
@@ -89,13 +98,14 @@ private enum class Tab(val label: String, val icon: ImageVector, val selectedIco
 /**
  * Screens pushed over the tabs, as strings so the stack survives process
  * death in saved state: `room:<id>`, `details:<id>`, `scheduled:<id>`,
- * `start`.
+ * `start`, `share` (picking a chat for something shared from another app).
  */
 private object Route {
     fun room(id: String) = "room:$id"
     fun details(id: String) = "details:$id"
     fun scheduled(id: String) = "scheduled:$id"
     const val START = "start"
+    const val SHARE = "share"
 }
 
 /**
@@ -136,10 +146,16 @@ fun SignedInRoot(
 
     var tab by rememberSaveable { mutableStateOf(Tab.Chats) }
     var stack by rememberSaveable { mutableStateOf(listOf<String>()) }
+    /** Something shared from another app while its chat picker is open. Not saved: its files are only in memory. */
+    var sharing by remember { mutableStateOf<IncomingShare?>(null) }
     fun push(route: String) {
         stack = stack + route
     }
     fun pop() {
+        if (stack.lastOrNull() == Route.SHARE) {
+            sharing?.discard()
+            sharing = null
+        }
         stack = stack.dropLast(1)
     }
     fun openRoom(roomId: String) {
@@ -152,6 +168,37 @@ fun SignedInRoot(
     val conversations = viewModel { ConversationViewModel(app) }
     LaunchedEffect(Unit) {
         (app as NectarApplication).roomRequests.collect { openRoom(it) }
+    }
+
+    // "Share via" Nectar: straight into the chat picked in Android's share
+    // sheet, else our own picker first.
+    val shareScope = rememberCoroutineScope()
+    fun deliverShare(roomId: String, share: IncomingShare) {
+        sharing = null
+        conversations.stageShare(roomId, share)
+        ShareHistory.get(app).record(roomId)
+        ChatShortcuts.reportShared(app, roomId)
+        shareScope.launch { DirectShare.publish(app, session, prefs.mergeContactsInChatList, force = true) }
+        openRoom(roomId)
+    }
+    LaunchedEffect(Unit) {
+        (app as NectarApplication).shareRequests.collect { share ->
+            // Our own shortcut picked in the share sheet: that chat, no picker.
+            val direct = share.roomId
+            if (direct != null) {
+                deliverShare(direct, share)
+            } else {
+                sharing?.takeIf { it !== share }?.discard()
+                sharing = share
+                stack = listOf(Route.SHARE)
+            }
+        }
+    }
+    // Keep the share sheet's Direct Share row current once the chat list has loaded.
+    LaunchedEffect(session) {
+        session.rooms.state.first { it.loaded }
+        delay(5_000)
+        DirectShare.publish(app, session, prefs.mergeContactsInChatList)
     }
     LifecycleResumeEffect(openRoomId) {
         (app as NectarApplication).visibleRoomId = openRoomId
@@ -212,6 +259,21 @@ fun SignedInRoot(
                 }
                 top.startsWith("scheduled:") -> ScheduledScreen(session.scheduler, roomId = top.removePrefix("scheduled:"), onBack = ::pop)
                 top == Route.START -> StartChatScreen(session, onBack = ::pop, onOpenRoom = ::openRoom)
+                top == Route.SHARE -> {
+                    val share = sharing
+                    if (share == null) {
+                        // Process death lost what was shared; nothing to pick a chat for.
+                        LaunchedEffect(top) { pop() }
+                    } else {
+                        ShareScreen(
+                            session = session,
+                            share = share,
+                            mergeContacts = prefs.mergeContactsInChatList,
+                            onPick = { deliverShare(it, share) },
+                            onCancel = ::pop,
+                        )
+                    }
+                }
                 else -> LaunchedEffect(top) { pop() }
             }
             return@CompositionLocalProvider

@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import app.nectar.share.IncomingShare
 import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -491,6 +492,50 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         }
     }
 
+    private val _stagedShare = MutableStateFlow<Pair<String, IncomingShare>?>(null)
+
+    /**
+     * Something shared from another app, waiting in this chat for you to send
+     * it (files) or edit it in the composer (text). Null in other chats.
+     */
+    val stagedShare: StateFlow<IncomingShare?> = combine(_stagedShare, openRoom) { staged, open ->
+        staged?.takeIf { it.first == open?.second }?.second
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Holds [share] for [roomId] until it's sent or discarded; replaces (and discards) an older one. */
+    fun stageShare(roomId: String, share: IncomingShare) {
+        _stagedShare.value?.second?.takeIf { it !== share }?.discard()
+        _stagedShare.value = roomId to share
+    }
+
+    /** The composer took the shared text; only files (if any) stay staged. */
+    fun sharedTextTaken() {
+        val (roomId, share) = _stagedShare.value ?: return
+        _stagedShare.value = if (share.hasFiles) roomId to IncomingShare(null, share.fileTypes, share.files, share.roomId) else null
+    }
+
+    fun discardShare() {
+        _stagedShare.value?.second?.discard()
+        _stagedShare.value = null
+    }
+
+    /** Sends the staged files, one message each, to wherever new messages go in this chat. */
+    fun sendShare() {
+        val share = _stagedShare.value?.second ?: return
+        val c = sendPart()?.timeline ?: return
+        _stagedShare.value = null
+        viewModelScope.launch {
+            runCatching {
+                val files = share.files.await()
+                if (files.size < share.fileTypes.size) report("Couldn't send", IllegalStateException("${share.fileTypes.size - files.size} of the shared files couldn't be read"))
+                for (shared in files) {
+                    val upload = withContext(Dispatchers.IO) { describe(shared.file, shared.mimetype) }
+                    c.sendAttachment(upload.file, upload.mimetype, width = upload.width, height = upload.height, inReplyTo = null)
+                }
+            }.onFailure { report("Couldn't send what you shared", it) }
+        }
+    }
+
     /** Copies a picked file into app storage (the SDK needs a path) and sends it. */
     fun sendAttachment(uri: Uri, replyTo: String? = null) {
         val c = partFor(replyTo)?.timeline ?: return
@@ -525,7 +570,11 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         val file = File(File(dir, UUID.randomUUID().toString()).apply { mkdirs() }, name.replace('/', '_'))
         resolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
             ?: error("Couldn't read the file")
+        return describe(file, mimetype)
+    }
 
+    /** Image and video dimensions for [file], so it previews at the right size. */
+    private fun describe(file: File, mimetype: String?): Upload {
         var width: Int? = null
         var height: Int? = null
         when {
