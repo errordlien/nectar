@@ -232,6 +232,8 @@ fun SignedInRoot(
                 Tab.Chats -> RoomListScreen(
                     session = session,
                     mergeContacts = prefs.mergeContactsInChatList,
+                    sort = prefs.chatListSort,
+                    onSortChange = { sort -> AppPrefs.get(context).update { it.copy(chatListSort = sort) } },
                     onOpenRoom = ::openRoom,
                     onOpenDetails = { push(Route.details(it)) },
                     onStartChat = { push(Route.START) },
