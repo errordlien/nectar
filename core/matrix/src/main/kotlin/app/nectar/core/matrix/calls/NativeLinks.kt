@@ -36,22 +36,33 @@ object NativeLinks {
     }
 
     /**
-     * A link that opens a chat with this contact in the network's own app, or
-     * null when nothing we know can address them (the app then opens on its
-     * home screen, or the Android contacts lookup finds them by name).
+     * The best link that opens a chat with this contact in the network's own
+     * app, or null when nothing we know can address them (the app then opens
+     * on its home screen, or the Android contacts lookup finds them by name).
      */
-    fun chatLink(network: Network, userId: String?, phoneNumber: String?, roomId: String? = null): String? {
+    fun chatLink(network: Network, userId: String?, phoneNumber: String?, roomId: String? = null): String? =
+        chatLinks(network, userId, phoneNumber, roomId).firstOrNull()
+
+    /**
+     * Every link that might open this contact's chat, best first. The caller
+     * uses the first one the installed app handles.
+     */
+    fun chatLinks(network: Network, userId: String?, phoneNumber: String?, roomId: String? = null): List<String> {
         val digits = phoneNumber?.removePrefix("+")?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
         val native = userId?.let { nativeId(it, network) }
         return when (network) {
-            Network.WhatsApp -> (digits ?: native)?.let { "https://wa.me/$it" }
-            Network.Signal -> digits?.let { "https://signal.me/#p/+$it" }
+            Network.WhatsApp -> listOfNotNull((digits ?: native)?.let { "https://wa.me/$it" })
+            // Signal's ids are UUIDs, so only a number addresses them. Signal opens
+            // signal.me/#p/+<e164> itself and says so if the number isn't on Signal.
+            Network.Signal -> listOfNotNull(digits?.let { "https://signal.me/#p/+$it" })
             // tg://user?id= works for anyone your account has talked to, which is
             // everyone in a bridged DM; resolve?phone= also works for contacts.
-            Network.Telegram -> native?.let { "tg://user?id=$it" } ?: digits?.let { "tg://resolve?phone=$it" }
-            Network.Messenger -> native?.let { "https://m.me/$it" }
-            Network.Matrix -> (roomId ?: userId)?.let { "https://matrix.to/#/$it" }
-            else -> null
+            Network.Telegram -> listOfNotNull(native?.let { "tg://user?id=$it" }, digits?.let { "tg://resolve?phone=$it" })
+            // Messenger's own scheme goes straight to the thread. m.me is an https
+            // link the app may not claim (a browser then gets it), so it's second.
+            Network.Messenger -> native?.let { listOf("fb-messenger://user/$it", "https://m.me/$it") }.orEmpty()
+            Network.Matrix -> listOfNotNull((roomId ?: userId)?.let { "https://matrix.to/#/$it" })
+            else -> emptyList()
         }
     }
 }

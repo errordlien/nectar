@@ -23,6 +23,14 @@ data class CallRoute(
     val isCurrentChat: Boolean,
     /** Their name, to find them in the phone's contacts when there's no number. */
     val displayName: String? = null,
+    /**
+     * Numbers the person's other linked accounts revealed (say, their WhatsApp
+     * number on a Signal route). Usually the same phone, so they're good hints
+     * for finding them in the phone's contacts or the app, but not proof.
+     */
+    val otherNumbers: List<String> = emptyList(),
+    /** The person's other names (merged name, other networks' names), for the same lookup. */
+    val otherNames: List<String> = emptyList(),
 ) {
     enum class Kind { App, Phone }
 }
@@ -60,23 +68,30 @@ object CallPlanner {
             ?: identities.firstOrNull { it.network == current }
         val ordered = listOfNotNull(inThisChat) + identities.filter { it !== inThisChat }
 
+        val allNumbers = ordered.mapNotNull { it.phoneNumber() }.distinct()
+        val allNames = (listOfNotNull(person?.name, partnerName) + ordered.mapNotNull { it.displayName }).distinct()
+
         val routes = mutableListOf<CallRoute>()
         val seen = mutableSetOf<Network>()
         ordered.forEach { identity ->
             // One route per network; several accounts on one network open the same app.
             if (!seen.add(identity.network)) return@forEach
             val isCurrent = identity === inThisChat
+            val number = identity.phoneNumber()
+            val name = identity.displayName ?: person?.name ?: partnerName
             routes += CallRoute(
                 kind = CallRoute.Kind.App,
                 network = identity.network,
                 userId = identity.userId,
                 roomId = if (isCurrent) roomId else identity.roomIds.firstOrNull(),
-                phoneNumber = identity.phoneNumber(),
+                phoneNumber = number,
                 isCurrentChat = isCurrent,
-                displayName = identity.displayName ?: person?.name ?: partnerName,
+                displayName = name,
+                otherNumbers = allNumbers - listOfNotNull(number).toSet(),
+                otherNames = allNames - listOfNotNull(name).toSet(),
             )
         }
-        ordered.mapNotNull { it.phoneNumber() }.distinct().forEach { number ->
+        allNumbers.forEach { number ->
             routes += CallRoute(CallRoute.Kind.Phone, null, null, null, number, isCurrentChat = false)
         }
         return routes

@@ -63,15 +63,18 @@ internal object ContactAppLinks {
      * An intent that does [action] with this person in the network's app, or
      * null if the phone's contacts don't have them on that network (or we
      * can't look). Tries, in order: the network's own id in the row (Telegram
-     * user id, WhatsApp number JID), the phone number, then a unique name match.
+     * user id, WhatsApp number JID), each phone number, then a unique match on
+     * each name. [phoneNumbers] and [names] are best first: the account's own,
+     * then what the person's other linked accounts know (a Signal contact's
+     * WhatsApp number is almost always their Signal number too).
      */
     fun intent(
         context: Context,
         network: Network,
         action: Action,
-        phoneNumber: String?,
+        phoneNumbers: List<String>,
         nativeId: String?,
-        name: String?,
+        names: List<String>,
     ): Intent? {
         val kinds = KINDS[network] ?: return null
         if (!canReadContacts(context)) return null
@@ -85,8 +88,8 @@ internal object ContactAppLinks {
         val pkg = kinds.pkg.firstOrNull { pm.getLaunchIntentForPackage(it) != null } ?: return null
         val rowId = runCatching {
             byNativeId(context, network, mime, nativeId)
-                ?: byPhone(context, mime, phoneNumber)
-                ?: byName(context, mime, name)
+                ?: phoneNumbers.firstNotNullOfOrNull { byPhone(context, mime, it) }
+                ?: names.firstNotNullOfOrNull { byName(context, mime, it) }
         }.getOrNull() ?: return null
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, rowId), mime)
@@ -107,17 +110,22 @@ internal object ContactAppLinks {
     }
 
     /** The contacts that have this number, then their row of [mime]. */
-    private fun byPhone(context: Context, mime: String, phoneNumber: String?): Long? {
-        phoneNumber ?: return null
+    private fun byPhone(context: Context, mime: String, phoneNumber: String): Long? {
         val contactIds = mutableSetOf<Long>()
         val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(phoneNumber))
         context.contentResolver.query(uri, arrayOf(ContactsContract.PhoneLookup._ID), null, null, null)?.use { c ->
             while (c.moveToNext()) contactIds += c.getLong(0)
         }
         if (contactIds.isEmpty()) {
-            // WhatsApp's own row for this number, even if the number is saved differently.
+            // The app's own row for this number, even if the number is saved
+            // differently or not at all: WhatsApp keeps the JID in data1, Signal
+            // and Telegram's call rows the E.164 number.
             val digits = phoneNumber.removePrefix("+")
-            return firstRow(context, "${ContactsContract.Data.MIMETYPE}=? AND ${ContactsContract.Data.DATA1}=?", arrayOf(mime, "$digits@s.whatsapp.net"))
+            return firstRow(
+                context,
+                "${ContactsContract.Data.MIMETYPE}=? AND ${ContactsContract.Data.DATA1} IN (?,?,?)",
+                arrayOf(mime, "$digits@s.whatsapp.net", "+$digits", digits),
+            )
         }
         val placeholders = contactIds.joinToString(",") { "?" }
         return firstRow(
@@ -132,7 +140,7 @@ internal object ContactAppLinks {
      * privacy ids, Signal's UUIDs): the one contact on that network whose name
      * matches. Two matches means we can't tell, so we don't guess.
      */
-    private fun byName(context: Context, mime: String, name: String?): Long? {
+    private fun byName(context: Context, mime: String, name: String): Long? {
         val wanted = Identifiers.name(name) ?: return null
         val matches = mutableMapOf<Long, Long>() // contact id -> row id
         context.contentResolver.query(

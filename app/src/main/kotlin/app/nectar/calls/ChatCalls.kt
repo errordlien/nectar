@@ -87,6 +87,8 @@ object ChatCalls {
                 route.displayName,
                 startCall = true,
                 roomId = route.roomId,
+                otherNumbers = route.otherNumbers,
+                otherNames = route.otherNames,
             )
             val reach = handoff?.let { NativeHandoff.describe(it.reach, label) }
             return ChatCallOption(

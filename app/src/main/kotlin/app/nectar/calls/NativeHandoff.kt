@@ -21,11 +21,16 @@ data class Handoff(val intent: Intent, val reach: HandoffReach)
  * Best first:
  * 1. Their "Voice call" row in the phone's contacts (WhatsApp, Signal,
  *    Telegram add these). Starts the call. Needs the contacts permission.
- * 2. A chat link (wa.me, signal.me, tg://user, m.me) from their number or
- *    network id.
+ * 2. A chat link (wa.me, signal.me, tg://user, fb-messenger://user) from
+ *    their number or network id.
  * 3. Their "Message" row in the phone's contacts, found by number or name.
  *    Covers WhatsApp privacy ids and Signal contacts without a number.
- * 4. The app's home screen.
+ * 4. A chat link built from a number one of their other linked accounts
+ *    revealed. Signal's bridge rarely knows numbers, but their WhatsApp one
+ *    usually is their Signal number.
+ * 5. The app's home screen.
+ *
+ * The contact lookups in 1 and 3 also try [otherNumbers] and [otherNames].
  */
 object NativeHandoff {
 
@@ -38,27 +43,33 @@ object NativeHandoff {
         startCall: Boolean,
         video: Boolean = false,
         roomId: String? = null,
+        otherNumbers: List<String> = emptyList(),
+        otherNames: List<String> = emptyList(),
     ): Handoff? {
         val pm = context.packageManager
         val packages = packagesFor(network) ?: return null
         val pkg = packages.firstOrNull { pm.getLaunchIntentForPackage(it) != null } ?: return null
         val nativeId = userId?.let { NativeLinks.nativeId(it, network) }
+        val numbers = (listOfNotNull(phoneNumber) + otherNumbers).distinct()
+        val names = (listOfNotNull(name) + otherNames).filter { it.isNotBlank() }.distinct()
+
+        fun firstLink(links: List<String>): Intent? = links.asSequence()
+            .map { Intent(Intent.ACTION_VIEW, it.toUri()).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            .firstOrNull { it.resolveActivity(pm) != null }
 
         if (startCall && ContactAppLinks.supports(network)) {
             val action = if (video) ContactAppLinks.Action.VideoCall else ContactAppLinks.Action.VoiceCall
-            ContactAppLinks.intent(context, network, action, phoneNumber, nativeId, name)?.let {
+            ContactAppLinks.intent(context, network, action, numbers, nativeId, names)?.let {
                 return Handoff(it, HandoffReach.Call)
             }
         }
-        NativeLinks.chatLink(network, userId, phoneNumber, roomId)?.let { link ->
-            val intent = Intent(Intent.ACTION_VIEW, link.toUri()).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (intent.resolveActivity(pm) != null) return Handoff(intent, HandoffReach.Chat)
-        }
+        firstLink(NativeLinks.chatLinks(network, userId, phoneNumber, roomId))?.let { return Handoff(it, HandoffReach.Chat) }
         if (ContactAppLinks.supports(network)) {
-            ContactAppLinks.intent(context, network, ContactAppLinks.Action.Chat, phoneNumber, nativeId, name)?.let {
+            ContactAppLinks.intent(context, network, ContactAppLinks.Action.Chat, numbers, nativeId, names)?.let {
                 return Handoff(it, HandoffReach.Chat)
             }
         }
+        firstLink(otherNumbers.flatMap { NativeLinks.chatLinks(network, null, it) })?.let { return Handoff(it, HandoffReach.Chat) }
         return pm.getLaunchIntentForPackage(pkg)?.let { Handoff(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), HandoffReach.AppHome) }
     }
 
