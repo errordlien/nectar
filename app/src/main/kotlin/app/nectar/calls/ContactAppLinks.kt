@@ -75,27 +75,53 @@ internal object ContactAppLinks {
         phoneNumbers: List<String>,
         nativeId: String?,
         names: List<String>,
+        trace: MutableList<String> = mutableListOf(),
     ): Intent? {
         val kinds = KINDS[network] ?: return null
-        if (!canReadContacts(context)) return null
+        val what = when (action) {
+            Action.Chat -> "\"Message\""
+            Action.VoiceCall -> "\"Voice call\""
+            Action.VideoCall -> "\"Video call\""
+        }
+        if (!canReadContacts(context)) {
+            trace += "Phone contacts: no permission, so no $what row lookup"
+            return null
+        }
         val mime = when (action) {
             Action.Chat -> kinds.chat
             Action.VoiceCall -> kinds.voice
             Action.VideoCall -> kinds.video
         }
-        if (action != Action.Chat && kinds.callNeedsCallPhone && !granted(context, Manifest.permission.CALL_PHONE)) return null
+        if (action != Action.Chat && kinds.callNeedsCallPhone && !granted(context, Manifest.permission.CALL_PHONE)) {
+            trace += "Phone permission not granted, which ${network.label} needs to start calls"
+            return null
+        }
         val pm = context.packageManager
         val pkg = kinds.pkg.firstOrNull { pm.getLaunchIntentForPackage(it) != null } ?: return null
+        val rows = runCatching { countRows(context, mime) }.getOrDefault(0)
+        if (rows == 0) {
+            trace += "Phone contacts: ${network.label} has added no $what rows (is its contact sync on?)"
+            return null
+        }
         val rowId = runCatching {
             byNativeId(context, network, mime, nativeId)
                 ?: phoneNumbers.firstNotNullOfOrNull { byPhone(context, mime, it) }
                 ?: names.firstNotNullOfOrNull { byName(context, mime, it) }
-        }.getOrNull() ?: return null
+        }.getOrNull()
+        if (rowId == null) {
+            trace += "Phone contacts: none of ${network.label}'s $rows $what rows match their number or name"
+            return null
+        }
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, rowId), mime)
             .setPackage(pkg)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return intent.takeIf { it.resolveActivity(pm) != null }
+        if (intent.resolveActivity(pm) == null) {
+            trace += "Phone contacts: found their $what row, but ${network.label} won't open it"
+            return null
+        }
+        trace += "Phone contacts: found their $what row"
+        return intent
     }
 
     /** Telegram rows carry the Telegram user id in data1; WhatsApp rows the JID `<number>@s.whatsapp.net`. */
@@ -156,6 +182,15 @@ internal object ContactAppLinks {
         }
         return matches.values.singleOrNull()
     }
+
+    private fun countRows(context: Context, mime: String): Int =
+        context.contentResolver.query(
+            ContactsContract.Data.CONTENT_URI,
+            arrayOf(ContactsContract.Data._ID),
+            "${ContactsContract.Data.MIMETYPE}=?",
+            arrayOf(mime),
+            null,
+        )?.use { it.count } ?: 0
 
     private fun firstRow(context: Context, selection: String, args: Array<String>): Long? =
         context.contentResolver.query(

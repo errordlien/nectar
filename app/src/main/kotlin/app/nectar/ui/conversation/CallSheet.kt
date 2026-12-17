@@ -24,20 +24,29 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import app.nectar.calls.ChatCallOption
+import app.nectar.calls.HandoffReach
 import app.nectar.ui.components.NetworkBadge
 
 /**
  * What the call button does: with one way to call, go straight there; with a
  * linked contact (several networks) or a missing app, let the user pick.
  * Returns true if it launched something, false if the picker should show.
+ * A hand-off that couldn't find the person shows the picker too, so the user
+ * sees why instead of landing on the app's home screen unexplained.
  */
 fun placeCallDirectly(context: Context, options: List<ChatCallOption>): Boolean {
     val apps = options.filter { !it.isPhone }
-    val only = apps.singleOrNull()?.takeIf { it.available } ?: return false
+    val only = apps.singleOrNull()?.takeIf { it.available && it.reach != HandoffReach.AppHome } ?: return false
     return launch(context, only)
 }
 
@@ -91,6 +100,9 @@ fun CallPickerSheet(
                         detail?.let {
                             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        if (option.available && option.reach == HandoffReach.AppHome && option.trace.isNotEmpty()) {
+                            HandoffTrace(option)
+                        }
                     }
                     if (option.available) {
                         Icon(Icons.Outlined.Call, null, tint = MaterialTheme.colorScheme.primary)
@@ -114,6 +126,26 @@ fun CallPickerSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             )
+        }
+    }
+}
+
+/** "Why?" under an option that can only open the app's home screen: what was tried, copyable for a bug report. */
+@Composable
+private fun HandoffTrace(option: ChatCallOption) {
+    var open by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    Row {
+        TextButton(onClick = { open = !open }) { Text(if (open) "Hide details" else "Why?") }
+        if (open) {
+            TextButton(onClick = {
+                clipboard.setText(AnnotatedString("${option.label} hand-off\n" + option.trace.joinToString("\n")))
+            }) { Text("Copy") }
+        }
+    }
+    if (open) {
+        option.trace.forEach { line ->
+            Text("• $line", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

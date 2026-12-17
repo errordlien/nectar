@@ -26,8 +26,14 @@ jobs:
       # reaches the published nightly.
       - name: Build debug and release APKs and run unit tests
         run: ./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace
+      # Each debug APK is ~200 MB, so keep them briefly: the default 90 days
+      # filled the repo's Actions storage quota and turned every build red.
+      # Signed test builds live on the nightly release instead, so a failed
+      # upload (quota) mustn't fail a build whose compile and tests passed.
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: nectar-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 3

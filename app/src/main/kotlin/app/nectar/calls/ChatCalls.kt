@@ -22,6 +22,10 @@ data class ChatCallOption(
     val intent: Intent?,
     val installIntent: Intent? = null,
     val isCurrentChat: Boolean = false,
+    /** How far the hand-off gets, for apps that go through [NativeHandoff]. */
+    val reach: HandoffReach? = null,
+    /** What the hand-off tried, shown when it can only open the app's home screen. */
+    val trace: List<String> = emptyList(),
 ) {
     val available: Boolean get() = intent != null
 }
@@ -99,6 +103,8 @@ object ChatCalls {
                 intent = handoff?.intent,
                 installIntent = store?.let { storeIntent(pm, it) },
                 isCurrentChat = route.isCurrentChat,
+                reach = handoff?.reach,
+                trace = handoff?.trace.orEmpty(),
             )
         }
         return when (network) {
