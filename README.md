@@ -53,7 +53,11 @@ and install them.
    never changes name, but its date does).
    For tagged releases only, leave both off.
 
-Each release lists the signing certificate's SHA-256, if you want to check it
+Each release's notes list what's in it: every pull request merged since the
+previous nightly (or, for a tag, since the previous tag), with the "What
+changed" part of its description, plus any commits pushed without a PR.
+
+Each release also lists the signing certificate's SHA-256, if you want to check it
 (for example with AppVerifier).
 
 ### Signing key (maintainers)
