@@ -1,8 +1,13 @@
 package app.nectar.core.matrix.push
 
 import app.nectar.core.matrix.calls.NotificationCalls
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.HttpPusherData
 import org.matrix.rustcomponents.sdk.MessageLikeEventContent
@@ -15,6 +20,7 @@ import org.matrix.rustcomponents.sdk.NotificationStatus
 import org.matrix.rustcomponents.sdk.PushFormat
 import org.matrix.rustcomponents.sdk.PusherIdentifiers
 import org.matrix.rustcomponents.sdk.PusherKind
+import org.matrix.rustcomponents.sdk.SyncNotificationListener
 import org.matrix.rustcomponents.sdk.SyncService
 import org.matrix.rustcomponents.sdk.TimelineEventContent
 
@@ -62,16 +68,65 @@ class MatrixPush(
 
     /**
      * Fetches and decrypts the event a push pointed at. Null when it shouldn't
-     * notify after all (push rules filtered it, it was redacted, or it can't be
-     * found), or for event types Nectar doesn't show.
+     * notify after all (push rules filtered it, or it was redacted), or for
+     * event types Nectar doesn't show. An event the SDK can't find still gets a
+     * [PushNotification.Fallback]: the homeserver said something is new, and a
+     * vague notification beats a silently lost one. Throws on network or SDK
+     * errors, which the caller also turns into a fallback.
      */
     suspend fun fetch(roomId: String, eventId: String): PushNotification? {
-        val notifications = notifications() ?: return null
+        val notifications = notifications() ?: return PushNotification.Fallback(roomId, eventId)
         val item = when (val status = notifications.getNotification(roomId, eventId)) {
             is NotificationStatus.Event -> status.item
-            else -> return null // Filtered out by push rules, redacted, or not found.
+            NotificationStatus.EventNotFound -> return PushNotification.Fallback(roomId, eventId)
+            else -> return null // Filtered out by push rules, or redacted.
         }
         return toNotification(item, roomId, eventId)
+    }
+
+    /**
+     * Notifies from sync too, not only from push: while the app is running,
+     * every event the account's push rules say should notify is handed to
+     * [onNotification]. This keeps notifications working when push is broken
+     * or not set up; when push works too, the notifier drops the duplicate.
+     * Calls are left out: the call watcher already rings for them from sync.
+     */
+    suspend fun watchSync(onNotification: (PushNotification, timestampMillis: Long?) -> Unit) {
+        client.registerNotificationHandler(object : SyncNotificationListener {
+            override fun onNotification(notification: NotificationItem, roomId: String) {
+                if (closed) return
+                val raw = runCatching { JSONObject(notification.rawEvent) }.getOrNull()
+                val eventId = raw?.optString("event_id")?.ifBlank { null }
+                    ?: (notification.event as? NotificationEvent.Timeline)?.event?.eventId()
+                    ?: return
+                val timestamp = raw?.optLong("origin_server_ts", 0L)?.takeIf { it > 0 }
+                val result = runCatching { toNotification(notification, roomId, eventId) }.getOrNull() ?: return
+                if (result is PushNotification.Call) return
+                onNotification(result, timestamp)
+            }
+        })
+    }
+
+    /**
+     * The pushers the homeserver holds for this account (`GET /pushers`), to
+     * check that this phone's registration is really there. The SDK has no
+     * call for it, so this is a plain authenticated request.
+     */
+    suspend fun pushers(): List<ServerPusher> = withContext(Dispatchers.IO) {
+        val token = client.session().accessToken
+        val base = client.homeserver().trimEnd('/')
+        val connection = URL("$base/_matrix/client/v3/pushers").openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 15_000
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            val code = connection.responseCode
+            if (code != 200) error("The homeserver answered $code")
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            ServerPusher.parseList(body)
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private suspend fun notifications(): NotificationClient? = mutex.withLock {

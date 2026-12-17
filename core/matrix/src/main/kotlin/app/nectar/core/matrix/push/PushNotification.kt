@@ -37,4 +37,13 @@ sealed interface PushNotification {
         val isDirect: Boolean,
         val inviterName: String,
     ) : PushNotification
+
+    /**
+     * Something new arrived but the event couldn't be fetched or decrypted
+     * (offline, the SDK couldn't find it, or the session wasn't ready in time).
+     */
+    data class Fallback(
+        override val roomId: String,
+        override val eventId: String,
+    ) : PushNotification
 }

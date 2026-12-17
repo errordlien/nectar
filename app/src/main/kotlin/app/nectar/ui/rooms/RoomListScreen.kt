@@ -1,12 +1,12 @@
 package app.nectar.ui.rooms
 
-import app.nectar.ui.components.readableWidth
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,9 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -32,13 +29,13 @@ import androidx.compose.material.icons.outlined.AddToHomeScreen
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MarkChatRead
 import androidx.compose.material.icons.outlined.MarkChatUnread
-import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
@@ -70,22 +67,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.nectar.NectarApplication
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.contacts.ChatListGrouping
 import app.nectar.core.matrix.contacts.ChatListItem
-import app.nectar.shortcuts.ChatShortcuts
 import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.rooms.NotificationLevel
 import app.nectar.core.matrix.rooms.RoomFilter
 import app.nectar.core.matrix.rooms.RoomSummary
-import app.nectar.ui.components.ScrollingSheet
+import app.nectar.push.PushStatus
+import app.nectar.shortcuts.ChatShortcuts
 import app.nectar.ui.components.ActionRunner
 import app.nectar.ui.components.BadgedAvatar
+import app.nectar.ui.components.ScrollingSheet
 import app.nectar.ui.components.SettingsRow
+import app.nectar.ui.components.readableWidth
 import app.nectar.ui.components.rememberActionRunner
 import app.nectar.ui.contacts.PersonSheet
 import app.nectar.ui.contacts.SuggestionsSheet
@@ -107,7 +110,10 @@ fun RoomListScreen(
     onOpenDetails: (roomId: String) -> Unit,
     onStartChat: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenNotifications: () -> Unit,
 ) {
+    val pushStatus by (LocalContext.current.applicationContext as NectarApplication)
+        .pushManager.status.collectAsStateWithLifecycle()
     val rooms = session.rooms
     val contacts = session.contacts
     val state by rooms.state.collectAsStateWithLifecycle()
@@ -271,6 +277,9 @@ fun RoomListScreen(
                     )
                 }
             }
+            pushProblem(pushStatus)?.let { problem ->
+                PushBanner(problem, onFix = onOpenNotifications)
+            }
             if (people.suggestions.isNotEmpty() && mergeContacts) {
                 SuggestionsBanner(people.suggestions.size, onReview = { reviewing = true })
             }
@@ -300,6 +309,35 @@ fun RoomListScreen(
                     onNearEnd = rooms::loadMore,
                 )
             }
+        }
+    }
+}
+
+/** Why messages won't notify while Nectar is closed, or null if push is fine (or deliberately off). */
+private fun pushProblem(status: PushStatus): String? = when (status) {
+    PushStatus.NoDistributor -> "Install a push app like ntfy to get messages while Nectar is closed"
+    PushStatus.NotChosen -> "Pick a push app to get messages while Nectar is closed"
+    is PushStatus.Failed -> "Push isn't working: tap to see why"
+    else -> null
+}
+
+@Composable
+private fun PushBanner(text: String, onFix: () -> Unit) {
+    Card(
+        onClick = onFix,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.NotificationsOff, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Notifications", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+            TextButton(onClick = onFix) { Text("Fix") }
         }
     }
 }

@@ -236,6 +236,7 @@ fun SignedInRoot(
                     onOpenDetails = { push(Route.details(it)) },
                     onStartChat = { push(Route.START) },
                     onOpenSettings = { tab = Tab.Settings },
+                    onOpenNotifications = { showNotifications = true },
                 )
                 Tab.Contacts -> ContactsScreen(session.contacts, onOpenRoom = ::openRoom)
                 Tab.Scheduled -> ScheduledScreen(session.scheduler, roomId = null, onBack = null)
