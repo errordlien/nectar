@@ -26,8 +26,13 @@ jobs:
       # reaches the published nightly.
       - name: Build debug and release APKs and run unit tests
         run: ./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace
+      # Convenience copy only (the signed nightly release is the real download),
+      # so keep it briefly and don't fail the build when the account's artifact
+      # storage quota is full.
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: nectar-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 3
