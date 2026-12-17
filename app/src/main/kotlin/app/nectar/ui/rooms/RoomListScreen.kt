@@ -22,10 +22,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ExitToApp
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.AddToHomeScreen
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Link
@@ -42,6 +46,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -78,6 +84,8 @@ import app.nectar.NectarApplication
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.contacts.ChatListGrouping
 import app.nectar.core.matrix.contacts.ChatListItem
+import app.nectar.core.matrix.contacts.ChatListOrdering
+import app.nectar.core.matrix.contacts.ChatListSort
 import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.rooms.NotificationLevel
 import app.nectar.core.matrix.rooms.RoomFilter
@@ -106,6 +114,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 fun RoomListScreen(
     session: MatrixSession,
     mergeContacts: Boolean,
+    sort: ChatListSort,
+    onSortChange: (ChatListSort) -> Unit,
     onOpenRoom: (roomId: String) -> Unit,
     onOpenDetails: (roomId: String) -> Unit,
     onStartChat: () -> Unit,
@@ -123,16 +133,29 @@ fun RoomListScreen(
     if (filter == RoomFilter.Favourites) filter = RoomFilter.All
     var query by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(filter, query) { rooms.setFilter(filter, query) }
+    /** Bridge filter, separate from [filter]: null is every network. Not kept across restarts. */
+    var bridgeName by rememberSaveable { mutableStateOf<String?>(null) }
+    val bridge = bridgeName?.let { name -> Network.entries.firstOrNull { it.name == name } }
+    // Our own sorting and the bridge filter need every room, not just the first page.
+    LaunchedEffect(sort, bridge) { rooms.setLoadAll(sort.needsAllRooms || bridge != null) }
     val people by contacts.state.collectAsStateWithLifecycle()
     val favouriteRooms by rooms.favourites.collectAsStateWithLifecycle()
-    val favourites = remember(favouriteRooms, people, mergeContacts) {
-        ChatListGrouping.group(favouriteRooms, people, mergeContacts)
+    val favourites = remember(favouriteRooms, people, mergeContacts, bridge) {
+        ChatListOrdering.filter(ChatListGrouping.group(favouriteRooms, people, mergeContacts), bridge, session.userId)
     }
     // While not searching, favourites live in the row above the filters instead of the list.
     val showFavouritesRow = query.isBlank() && favourites.isNotEmpty()
-    val items = remember(state.rooms, people, mergeContacts, showFavouritesRow) {
-        val grouped = ChatListGrouping.group(state.rooms, people, mergeContacts)
-        if (showFavouritesRow) grouped.filterNot { item -> item.rooms.any { it.isFavourite } } else grouped
+    val grouped = remember(state.rooms, people, mergeContacts) {
+        ChatListGrouping.group(state.rooms, people, mergeContacts)
+    }
+    val bridgeOptions = remember(grouped, bridge) {
+        val found = ChatListOrdering.availableNetworks(grouped, session.userId)
+        // Keep the current pick listed even if a narrower filter hid its chats.
+        if (bridge != null && bridge !in found) found + bridge else found
+    }
+    val items = remember(grouped, showFavouritesRow, bridge, sort) {
+        val visible = if (showFavouritesRow) grouped.filterNot { item -> item.rooms.any { it.isFavourite } } else grouped
+        ChatListOrdering.sort(ChatListOrdering.filter(visible, bridge, session.userId), sort)
     }
     // A linked contact opens as one chat that merges all their networks.
     val openItem: (ChatListItem) -> Unit = { item -> onOpenRoom(item.primary.roomId) }
@@ -269,6 +292,8 @@ fun RoomListScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                SortChip(sort, onSortChange)
+                BridgeChip(bridge, bridgeOptions, onPick = { bridgeName = it?.name })
                 RoomFilter.entries.filter { it != RoomFilter.All && it != RoomFilter.Favourites }.forEach { option ->
                     FilterChip(
                         selected = filter == option,
@@ -283,13 +308,22 @@ fun RoomListScreen(
             if (people.suggestions.isNotEmpty() && mergeContacts) {
                 SuggestionsBanner(people.suggestions.size, onReview = { reviewing = true })
             }
+            val unfiltered = filter == RoomFilter.All && query.isBlank() && bridge == null
             when {
                 state.rooms.isEmpty() && !state.loaded -> Box(Modifier.fillMaxSize(), Alignment.Center) {
                     CircularProgressIndicator()
                 }
-                state.rooms.isEmpty() -> EmptyState(
-                    if (filter == RoomFilter.All && query.isBlank()) "No chats yet" else "No chats match",
-                    if (filter == RoomFilter.All && query.isBlank()) "Start one with New chat, or connect a bridge on your server." else null,
+                state.rooms.isEmpty() || (items.isEmpty() && !showFavouritesRow) -> EmptyState(
+                    when {
+                        unfiltered -> "No chats yet"
+                        bridge != null && filter == RoomFilter.All && query.isBlank() -> "No ${bridge.label} chats"
+                        else -> "No chats match"
+                    },
+                    when {
+                        unfiltered -> "Start one with New chat, or connect a bridge on your server."
+                        bridge != null -> "Showing ${bridge.label} only. Pick All networks to see everything."
+                        else -> null
+                    },
                 )
                 else -> RoomList(
                     items = items,
@@ -485,6 +519,71 @@ private fun RoomList(
 fun itemNetworks(item: ChatListItem, ownUserId: String): List<Network> =
     item.person?.networks?.takeIf { it.isNotEmpty() }
         ?: listOfNotNull(Network.forRoom(item.primary, ownUserId))
+
+/** Picks the chat list order. Highlighted when it isn't the default (Recent). */
+@Composable
+private fun SortChip(sort: ChatListSort, onChange: (ChatListSort) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = sort != ChatListSort.Recent,
+            onClick = { open = true },
+            label = { Text(sort.label) },
+            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = "Sort", Modifier.size(18.dp)) },
+            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null, Modifier.size(18.dp)) },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            ChatListSort.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.label) },
+                    onClick = {
+                        open = false
+                        onChange(option)
+                    },
+                    trailingIcon = if (option == sort) {
+                        { Icon(Icons.Filled.Check, contentDescription = "Selected") }
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Narrows the list to one network, on top of the other filters and in any
+ * sort order. Lists only the networks your chats are on.
+ */
+@Composable
+private fun BridgeChip(bridge: Network?, options: List<Network>, onPick: (Network?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = bridge != null,
+            onClick = { open = true },
+            label = { Text(bridge?.label ?: "All networks") },
+            leadingIcon = { Icon(Icons.Outlined.Hub, contentDescription = "Network", Modifier.size(18.dp)) },
+            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null, Modifier.size(18.dp)) },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            (listOf<Network?>(null) + options).forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option?.label ?: "All networks") },
+                    onClick = {
+                        open = false
+                        onPick(option)
+                    },
+                    trailingIcon = if (option == bridge) {
+                        { Icon(Icons.Filled.Check, contentDescription = "Selected") }
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

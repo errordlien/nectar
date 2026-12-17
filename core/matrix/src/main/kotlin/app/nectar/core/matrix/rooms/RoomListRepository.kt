@@ -67,6 +67,16 @@ class RoomListRepository internal constructor(
     private var filter = RoomFilter.All
     private var query = ""
 
+    /** Rooms on the account, once sliding sync has said. */
+    @Volatile private var maxRooms: Int? = null
+
+    /**
+     * Keep the whole list loaded instead of one page. Sorting by anything but
+     * recency, or filtering by bridge, happens on our side and is only right
+     * over every room.
+     */
+    @Volatile private var loadAll = false
+
     private val updates = Channel<List<RoomListEntriesUpdate>>(Channel.UNLIMITED)
     private val favouriteUpdates = Channel<List<RoomListEntriesUpdate>>(Channel.UNLIMITED)
 
@@ -99,6 +109,7 @@ class RoomListRepository internal constructor(
         controller = result.controller()
         // Nothing is emitted until a filter is set.
         applyFilter()
+        fillIfLoadingAll()
         startFavourites(list)
     }
 
@@ -148,6 +159,27 @@ class RoomListRepository internal constructor(
 
     /** Looks up a room the list already knows about. */
     internal fun room(roomId: String): Room = roomListService.room(roomId)
+
+    /**
+     * Loads the whole chat list instead of a page at a time, for orders and
+     * filters the SDK can't apply itself. Turning it off keeps what's loaded.
+     */
+    fun setLoadAll(enabled: Boolean) {
+        if (loadAll == enabled) return
+        loadAll = enabled
+        fillIfLoadingAll()
+    }
+
+    /**
+     * The SDK grows its window a page per call and stops at the room count,
+     * so enough calls to cover every room load them all; extra calls do nothing.
+     */
+    private fun fillIfLoadingAll() {
+        if (!loadAll) return
+        val c = controller ?: return
+        val max = maxRooms ?: return
+        repeat(max / PAGE_SIZE + 1) { c.addOnePage() }
+    }
 
     /**
      * Joined members other than [ownUserId], fetched from the server if the
@@ -203,6 +235,10 @@ class RoomListRepository internal constructor(
 
     private fun onLoadingState(state: RoomListLoadingState) {
         val loaded = state is RoomListLoadingState.Loaded
+        if (state is RoomListLoadingState.Loaded) {
+            maxRooms = state.maximumNumberOfRooms?.toInt()
+            fillIfLoadingAll()
+        }
         _state.update { it.copy(loaded = loaded) }
     }
 

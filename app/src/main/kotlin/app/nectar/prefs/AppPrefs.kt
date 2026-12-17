@@ -2,6 +2,7 @@ package app.nectar.prefs
 
 import android.content.Context
 import android.content.SharedPreferences
+import app.nectar.core.matrix.contacts.ChatListSort
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +20,8 @@ data class Prefs(
     val showLinkPreviews: Boolean = true,
     /** Show one row per person across bridges in the chat list. */
     val mergeContactsInChatList: Boolean = true,
+    /** Chat list order; most recent message first unless changed. */
+    val chatListSort: ChatListSort = ChatListSort.Recent,
 )
 
 class AppPrefs private constructor(private val sp: SharedPreferences) {
@@ -34,6 +37,7 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
             .putBoolean(TYPING, next.sendTypingNotifications)
             .putBoolean(LINK_PREVIEWS, next.showLinkPreviews)
             .putBoolean(MERGE, next.mergeContactsInChatList)
+            .putString(CHAT_SORT, next.chatListSort.name)
             .apply()
         _state.value = next
     }
@@ -45,6 +49,8 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
         sendTypingNotifications = sp.getBoolean(TYPING, true),
         showLinkPreviews = sp.getBoolean(LINK_PREVIEWS, true),
         mergeContactsInChatList = sp.getBoolean(MERGE, true),
+        chatListSort = runCatching { ChatListSort.valueOf(sp.getString(CHAT_SORT, null) ?: "") }
+            .getOrDefault(ChatListSort.Recent),
     )
 
     companion object {
@@ -54,6 +60,7 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
         private const val TYPING = "send_typing"
         private const val LINK_PREVIEWS = "link_previews"
         private const val MERGE = "merge_contacts_in_list"
+        private const val CHAT_SORT = "chat_list_sort"
 
         @Volatile private var instance: AppPrefs? = null
 
