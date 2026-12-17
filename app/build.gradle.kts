@@ -116,6 +116,7 @@ dependencies {
     implementation(libs.unifiedpush.connector)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
+    implementation(libs.androidx.fragment)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

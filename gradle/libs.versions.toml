@@ -18,6 +18,9 @@ matrixRustSdk = "26.12.02"
 unifiedpush = "3.3.6"
 # Google push (FCM). BoM 35.3.0 = firebase-messaging 26.0.3 (2026-12-09).
 firebaseBom = "35.3.0"
+# Play services (via Firebase) pulls in an old androidx.fragment, which fails
+# lint's ActivityResult check; pin a current one.
+fragment = "1.9.2"
 junit = "4.13.2"
 orgJson = "20260814"
 
@@ -39,6 +42,7 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 unifiedpush-connector = { module = "org.unifiedpush.android:connector", version.ref = "unifiedpush" }
 firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "firebaseBom" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
+androidx-fragment = { module = "androidx.fragment:fragment-ktx", version.ref = "fragment" }
 matrix-rust-sdk = { module = "org.matrix.rustcomponents:sdk-android", version.ref = "matrixRustSdk" }
 junit = { module = "junit:junit", version.ref = "junit" }
 # Real org.json for JVM unit tests (android.jar only has stubs).
