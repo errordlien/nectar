@@ -11,6 +11,7 @@ import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
+import androidx.core.app.RemoteInput
 import app.nectar.MainActivity
 import app.nectar.core.matrix.push.PushNotification
 
@@ -24,6 +25,10 @@ import app.nectar.core.matrix.push.PushNotification
  * A notification stays until the user swipes it away, taps it, or opens that
  * chat in Nectar ([clearRoom]). New messages are added to it, never replace
  * it, and nothing else (read receipts from other devices, sync, push) clears it.
+ *
+ * Each one carries a Reply action (inline in the shade, by voice in Android
+ * Auto) and an invisible Mark-as-read action that only Android Auto shows.
+ * Both are what Android Auto needs to read the chat aloud in the car.
  */
 class MessageNotifier(private val context: Context) {
 
@@ -125,6 +130,35 @@ class MessageNotifier(private val context: Context) {
         post(roomId, existing, style, shownIds, noisy = true, whenMillis = now, person = null)
     }
 
+    /**
+     * A reply sent from the notification (shade or Android Auto): added to the
+     * conversation as your own message, which also tells Android the reply went
+     * through. Quiet, and never a new notification if it was swiped away.
+     */
+    @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
+    fun showOwnReply(roomId: String, text: String, ownUserId: String) {
+        if (!manager.areNotificationsEnabled()) return
+        val existing = activeRoomNotification(roomId) ?: return
+        val shownIds = existing.extras?.getStringArrayList(EXTRA_EVENT_IDS).orEmpty()
+        val style = roomStyle(existing, ownUserId)
+        val now = System.currentTimeMillis()
+        // A null sender is the device user (MessagingStyle's "me").
+        style.addMessage(NotificationCompat.MessagingStyle.Message(text, now, null as Person?))
+        post(roomId, existing, style, shownIds, noisy = false, whenMillis = now, person = null)
+    }
+
+    /** A notification reply couldn't be sent: say so in the conversation, so it isn't silently lost. */
+    @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
+    fun showReplyFailed(roomId: String) {
+        if (!manager.areNotificationsEnabled()) return
+        val existing = activeRoomNotification(roomId)
+        val shownIds = existing?.extras?.getStringArrayList(EXTRA_EVENT_IDS).orEmpty()
+        val style = roomStyle(existing, ownUserId = "")
+        val now = System.currentTimeMillis()
+        style.addMessage(NotificationCompat.MessagingStyle.Message("Your reply wasn't sent. Open Nectar to try again.", now, NECTAR_SENDER))
+        post(roomId, existing, style, shownIds, noisy = true, whenMillis = now, person = null)
+    }
+
     private fun activeRoomNotification(roomId: String): Notification? {
         val tag = messageTag(roomId)
         return manager.activeNotifications.firstOrNull { it.tag == tag && it.id == ID }?.notification
@@ -171,6 +205,8 @@ class MessageNotifier(private val context: Context) {
             .setOnlyAlertOnce(false)
             .setSilent(!noisy)
             .setContentIntent(openRoom(roomId))
+            .addAction(replyAction(roomId))
+            .addInvisibleAction(markReadAction(roomId))
             .apply { person?.let(::addPerson) }
             .addExtras(Bundle().apply { putStringArrayList(EXTRA_EVENT_IDS, ArrayList(eventIds.takeLast(MAX_IDS))) })
             .build()
@@ -215,6 +251,44 @@ class MessageNotifier(private val context: Context) {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
+    /** Reply without opening the app. Android Auto requires exactly this shape: one RemoteInput, no UI, mutable intent. */
+    private fun replyAction(roomId: String): NotificationCompat.Action {
+        val intent = Intent(context, MessageActionReceiver::class.java)
+            .setAction(MessageActionReceiver.ACTION_REPLY)
+            .putExtra(MessageActionReceiver.EXTRA_ROOM_ID, roomId)
+        // Mutable so Android (and Android Auto) can fill in the typed or spoken reply.
+        val pending = PendingIntent.getBroadcast(
+            context,
+            requestCode(roomId, REQUEST_REPLY),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        val input = RemoteInput.Builder(MessageActionReceiver.KEY_REPLY_TEXT).setLabel("Reply").build()
+        return NotificationCompat.Action.Builder(android.R.drawable.ic_menu_send, "Reply", pending)
+            .addRemoteInput(input)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+            .setShowsUserInterface(false)
+            .setAllowGeneratedReplies(true)
+            .build()
+    }
+
+    /** Shown only by Android Auto (invisible on the phone): marks the chat read and clears this notification. */
+    private fun markReadAction(roomId: String): NotificationCompat.Action {
+        val intent = Intent(context, MessageActionReceiver::class.java)
+            .setAction(MessageActionReceiver.ACTION_MARK_READ)
+            .putExtra(MessageActionReceiver.EXTRA_ROOM_ID, roomId)
+        val pending = PendingIntent.getBroadcast(
+            context,
+            requestCode(roomId, REQUEST_MARK_READ),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Action.Builder(android.R.drawable.ic_menu_view, "Mark as read", pending)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
+            .setShowsUserInterface(false)
+            .build()
+    }
+
     private fun createChannels() {
         val system = context.getSystemService(NotificationManager::class.java)
         system.createNotificationChannel(
@@ -243,6 +317,16 @@ class MessageNotifier(private val context: Context) {
         const val MAX_IDS = 100
         const val RECENT_MAX = 500
         const val TEST_TAG = "test"
+        const val REQUEST_REPLY = 1
+        const val REQUEST_MARK_READ = 2
+
+        /** Stable per room and action, so each chat's actions keep their own PendingIntent. */
+        fun requestCode(roomId: String, action: Int) = roomId.hashCode() * 31 + action
+
+        val NECTAR_SENDER: Person = Person.Builder()
+            .setName("Nectar")
+            .setKey("app.nectar.system")
+            .build()
 
         val PLACEHOLDER_SENDER: Person = Person.Builder()
             .setName("New message")

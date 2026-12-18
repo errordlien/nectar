@@ -115,6 +115,11 @@
             android:name=".calls.CallActionReceiver"
             android:exported="false" />
 
+        <!-- Reply and mark-as-read from a message notification, on the phone or in Android Auto. -->
+        <receiver
+            android:name=".push.MessageActionReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".scheduling.ScheduledSendAlarmReceiver"
             android:exported="false" />
@@ -143,6 +148,11 @@
                 <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
             </intent-filter>
         </service>
+        <!-- Android Auto: chat notifications in the car, read aloud and answered by voice. -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
         <!-- Hands downloaded attachments to other apps (open, share). -->
         <provider
             android:name="androidx.core.content.FileProvider"

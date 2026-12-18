@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Auto: Nectar's chat notifications are read aloud in the car and can
+     be answered by voice. Needs the reply and mark-as-read actions MessageNotifier adds. -->
+<automotiveApp>
+    <uses name="notification" />
+</automotiveApp>
