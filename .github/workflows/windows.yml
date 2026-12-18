@@ -34,11 +34,11 @@ jobs:
       - name: Core tests and desktop compile
         run: ./gradlew -p desktop :core:test :app:compileKotlin --stacktrace
 
-  sdk:
+  # One Windows job, so the DLL never has to travel as an artifact (the repo's
+  # artifact storage quota is small and shared with the Android builds).
+  windows:
     runs-on: windows-latest
     timeout-minutes: 150
-    outputs:
-      commit: ${{ steps.commit.outputs.commit }}
     steps:
       - uses: actions/checkout@v4
       - name: Find the matrix-rust-sdk commit
@@ -47,9 +47,9 @@ jobs:
         run: echo "commit=$(desktop/scripts/build-sdk.sh --print-commit)" >> "$GITHUB_OUTPUT"
       - name: Restore the SDK DLL
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
-          path: sdk-out
+          path: desktop/app/resources/windows-x64/matrix_sdk_ffi.dll
           key: matrix-sdk-ffi-windows-x64-${{ steps.commit.outputs.commit }}-${{ hashFiles('desktop/scripts/build-sdk.sh') }}
       - name: Install NASM (aws-lc)
         if: steps.cache.outputs.cache-hit != 'true'
@@ -57,7 +57,7 @@ jobs:
       - name: Install Rust
         if: steps.cache.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@stable
-      - name: Build matrix_sdk_ffi.dll
+      - name: Build matrix_sdk_ffi.dll (~50 min, once per SDK version)
         if: steps.cache.outputs.cache-hit != 'true'
         shell: bash
         env:
@@ -65,24 +65,15 @@ jobs:
           NECTAR_SDK_WORKDIR: C:/mrs
         run: |
           git config --global core.longpaths true
-          desktop/scripts/build-sdk.sh sdk-out
-      - uses: actions/upload-artifact@v4
+          desktop/scripts/build-sdk.sh desktop/app/resources/windows-x64
+          rm -f desktop/app/resources/windows-x64/matrix-rust-sdk.commit
+      # Saved straight away, so a later failure doesn't throw away the 50-minute build.
+      - name: Cache the SDK DLL
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
         with:
-          name: matrix-sdk-ffi-windows-x64
-          path: sdk-out/
-          if-no-files-found: error
-          retention-days: 3
-
-  package:
-    needs: [check, sdk]
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: matrix-sdk-ffi-windows-x64
-          path: desktop/app/resources/windows-x64
+          path: desktop/app/resources/windows-x64/matrix_sdk_ffi.dll
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -117,7 +108,9 @@ jobs:
           cp desktop/app/build/compose/binaries/main/msi/*.msi dist/nectar-windows.msi
           cp desktop/app/build/compose/binaries/main/exe/*.exe dist/nectar-windows-setup.exe
           ls -l dist
+      # Best effort: the artifact quota is often full; on main the release gets them anyway.
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: nectar-windows
           path: dist/
