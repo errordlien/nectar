@@ -422,6 +422,55 @@ Nectar; the flow and SDK settings are ported from
 - Undecryptable messages show the SDK's UTD cause in plain words
   (`UtdReason`) with "Verify to decrypt" when verifying could help.
 
+## Windows desktop app
+
+`desktop/` is a separate Gradle build (`./gradlew -p desktop …`) so it needs
+no Android SDK, using Compose Multiplatform 1.13 for the UI.
+
+```
+desktop/sdk    matrix-rust-sdk's Kotlin bindings, compiled for the JVM
+desktop/core   :core:matrix's own sources (no copy), minus four Android-only files
+desktop/app    Compose desktop UI, tray, notifications, DPAPI session store, packaging
+```
+
+**The SDK on Windows.** matrix-rust-sdk only ships Android binaries. The
+UniFFI-generated Kotlin inside `sdk-android-<version>-sources.jar` is plain
+JNA apart from picking Android's SystemCleaner, which `desktop/sdk` patches to
+`java.lang.ref.Cleaner` while unpacking. The native half,
+`matrix_sdk_ffi.dll`, is built by `desktop/scripts/build-sdk.sh` from the
+matrix-rust-sdk commit named in matrix-rust-components-kotlin's `sdk-v<version>`
+tag, with the same features (`sentry,experimental-x509-identity-verification`).
+UniFFI checksums every function when the library loads, so a mismatch fails
+the smoke test (`desktop/sdk` NativeSdkSmokeTest) rather than at runtime.
+Bumping `matrixRustSdk` in the version catalog updates both halves.
+
+**Shared code.** `desktop/core` compiles `core/matrix/src/main/kotlin` and its
+unit tests directly. Only `KeystoreSessionStore`, `MatrixPlatform` and the two
+rustls/JNI shims are excluded; everything else must stay free of `android.*`
+(Android-only APIs belong in `:app` or behind an interface like
+`SessionStore` or `DeviceScheduler`). `SessionController` moved from `:app` to
+`:core:matrix` for this.
+
+**Platform pieces in `desktop/app`:**
+
+- Session store: DPAPI (`CryptProtectData`, tied to the Windows user), in
+  `%APPDATA%\Nectar`; caches and rotated SDK logs in `%LOCALAPPDATA%\Nectar`.
+- OAuth/SSO: a loopback redirect (`http://127.0.0.1:<random port>/oauth-callback`,
+  RFC 8252 §7.3) instead of Android's private-use URI scheme. The browser is
+  the user's default one.
+- Send later: server-held (MSC4140) messages work as on Android. On-device ones
+  are timers that run while Nectar is open or in the tray, and go out at the
+  next start if Nectar was closed.
+- Notifications: sync-based (`MatrixPush.watchSync`) Windows notifications
+  while Nectar runs. No push service exists for desktop apps.
+- Packaging: jpackage via Compose (`packageMsi`, `packageExe`), per-user
+  install, bundled JDK 21 runtime, fixed upgrade UUID so MSIs upgrade in place.
+  Not code-signed.
+
+Not ported yet: call redirect (no native apps to hand off to), voice recording,
+location picker map, polls creation, Direct Share/Android Auto, emoji device
+verification (recovery key works), room details/settings, contacts screen.
+
 ## Open questions
 
 1. What exactly do you want "call redirect" to do? (Interpretation above; a first cut is built.)

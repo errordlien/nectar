@@ -1,0 +1,146 @@
+name: Windows
+
+# Builds Nectar for Windows: the Matrix Rust SDK as a DLL (cached per SDK
+# commit, so only an SDK bump pays the ~30-60 min Rust build), then the
+# Compose desktop app packaged as an MSI and an EXE installer.
+# On main the installers are added to the rolling "nightly" release next to
+# nectar.apk; on a v* tag, to that release.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write  # attach installers to releases
+
+jobs:
+  # Fast feedback on Linux: shared core tests (same as Android's) and the desktop UI compile.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Core tests and desktop compile
+        run: ./gradlew -p desktop :core:test :app:compileKotlin --stacktrace
+
+  sdk:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find the matrix-rust-sdk commit
+        id: commit
+        shell: bash
+        run: echo "commit=$(desktop/scripts/build-sdk.sh --print-commit)" >> "$GITHUB_OUTPUT"
+      - name: Restore the SDK DLL
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: sdk-out
+          key: matrix-sdk-ffi-windows-x64-${{ steps.commit.outputs.commit }}-${{ hashFiles('desktop/scripts/build-sdk.sh') }}
+      - name: Install NASM (aws-lc)
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: ilammy/setup-nasm@v1
+      - name: Install Rust
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - name: Build matrix_sdk_ffi.dll
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          # Short path: some C build scripts trip over Windows' 260-character limit.
+          NECTAR_SDK_WORKDIR: C:/mrs
+        run: |
+          git config --global core.longpaths true
+          desktop/scripts/build-sdk.sh sdk-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrix-sdk-ffi-windows-x64
+          path: sdk-out/
+          if-no-files-found: error
+          retention-days: 3
+
+  package:
+    needs: [check, sdk]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: matrix-sdk-ffi-windows-x64
+          path: desktop/app/resources/windows-x64
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Work out version
+        id: version
+        shell: bash
+        run: |
+          # MSI versions must be MAJOR.MINOR.BUILD (BUILD <= 65535).
+          if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF_NAME#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            v="${GITHUB_REF_NAME#v}"
+          else
+            v="1.0.${{ github.run_number }}"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Desktop version $v"
+      - name: Smoke-test the DLL with the bindings
+        shell: bash
+        run: |
+          export NECTAR_SDK_LIB_DIR="$(cygpath -w "$PWD/desktop/app/resources/windows-x64")"
+          ./gradlew -p desktop :sdk:test --stacktrace
+          grep -q 'tests="1" skipped="0" failures="0" errors="0"' desktop/sdk/build/test-results/test/*.xml \
+            || { echo "::error::The SDK smoke test didn't run or failed"; exit 1; }
+      - name: Build installers
+        shell: bash
+        run: ./gradlew -p desktop :app:packageMsi :app:packageExe -Pnectar.desktopVersion=${{ steps.version.outputs.version }} --stacktrace
+      - name: Collect installers
+        shell: bash
+        run: |
+          mkdir dist
+          cp desktop/app/build/compose/binaries/main/msi/*.msi dist/nectar-windows.msi
+          cp desktop/app/build/compose/binaries/main/exe/*.exe dist/nectar-windows-setup.exe
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nectar-windows
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+      - name: Attach to the release
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # release.yml recreates the release for this commit; wait for it so
+          # the installers don't land on a release that's about to be replaced.
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then tag="$GITHUB_REF_NAME"; else tag=nightly; fi
+          for i in $(seq 1 90); do
+            target=$(gh release view "$tag" --json targetCommitish --jq .targetCommitish 2>/dev/null || true)
+            if [ "$tag" != nightly ] && [ -n "$target" ]; then break; fi
+            if [ "$target" = "$GITHUB_SHA" ]; then break; fi
+            target=""
+            sleep 30
+          done
+          if [ -z "$target" ]; then
+            echo "::warning::Release '$tag' for $GITHUB_SHA didn't appear in 45 minutes; installers are only in this run's artifacts."
+            exit 0
+          fi
+          gh release upload "$tag" dist/nectar-windows.msi dist/nectar-windows-setup.exe --clobber

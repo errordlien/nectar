@@ -1,8 +1,8 @@
 package app.nectar.core.matrix
 
-import android.content.Context
-import android.net.Uri
 import java.io.File
+import java.net.URI
+import java.net.URLDecoder
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -73,11 +73,16 @@ class PendingLogin internal constructor(
  * keep several clients side by side.
  */
 class MatrixSessionManager(
-    private val context: Context,
+    /** Parent of each session's persistent store (Android: filesDir). */
+    private val filesDir: File,
+    /** Parent of each session's cache store (Android: cacheDir). */
+    private val cacheDir: File,
     private val oauthConfiguration: OAuthConfiguration,
     /** Where the homeserver sends the browser back after legacy SSO (an app-scheme URI). */
     private val ssoRedirectUri: String,
-    private val sessionStore: SessionStore = SessionStore(context),
+    private val sessionStore: SessionStore,
+    /** Shown in the user's session list, e.g. "Nectar Android". */
+    private val deviceName: String,
 ) {
 
     /** Restores the last session, or returns null if there isn't one. */
@@ -190,7 +195,7 @@ class MatrixSessionManager(
         pending.client.login(
             username = username.trim(),
             password = password,
-            initialDeviceName = DEVICE_NAME,
+            initialDeviceName = deviceName,
             deviceId = null,
         )
         persist(pending)
@@ -282,7 +287,7 @@ class MatrixSessionManager(
         return pending.client
     }
 
-    private fun stateOf(url: String): String? = Uri.parse(url).getQueryParameter("state")
+    private fun stateOf(url: String): String? = queryParameter(url, "state")
 
     private suspend fun abortQuietly(pending: PendingLogin, data: OAuthAuthorizationData) {
         try {
@@ -357,12 +362,20 @@ class MatrixSessionManager(
 
     private fun newSessionDirs(): SessionDirs {
         val id = UUID.randomUUID().toString()
-        val data = File(context.filesDir, "sessions/$id").apply { mkdirs() }
-        val cache = File(context.cacheDir, "sessions/$id").apply { mkdirs() }
+        val data = File(filesDir, "sessions/$id").apply { mkdirs() }
+        val cache = File(cacheDir, "sessions/$id").apply { mkdirs() }
         return SessionDirs(data, cache)
     }
 
-    private companion object {
-        const val DEVICE_NAME = "Nectar Android"
+    internal companion object {
+        /** First value of query parameter [name] in [url], decoded; null if absent or unparseable. */
+        fun queryParameter(url: String, name: String): String? {
+            val query = runCatching { URI(url).rawQuery }.getOrNull() ?: return null
+            return query.split('&').firstNotNullOfOrNull { pair ->
+                val key = pair.substringBefore('=')
+                if (URLDecoder.decode(key, "UTF-8") != name) return@firstNotNullOfOrNull null
+                URLDecoder.decode(pair.substringAfter('=', ""), "UTF-8")
+            }
+        }
     }
 }

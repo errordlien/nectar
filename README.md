@@ -1,6 +1,6 @@
 # Nectar
 
-A self-hosted, unified Matrix client for Android: one inbox and one contact
+A self-hosted, unified Matrix client for Android and Windows: one inbox and one contact
 list across WhatsApp, Signal, Telegram and native Matrix (via mautrix
 bridges), with send-later and call redirect.
 
@@ -83,6 +83,41 @@ base64 -w0 nectar.p12   # paste into NECTAR_KEYSTORE_BASE64
 Keep a backup of the keystore somewhere safe. If it's lost, phones must
 uninstall Nectar (and log in again) to take builds signed with a new key.
 Never commit it.
+
+## Installing on Windows
+
+The Windows app shares the Android app's Matrix layer (login, sync, contact
+merging, send-later, encryption) with a desktop UI: chats on the left, the
+conversation on the right, notifications while it runs (it stays in the system
+tray when you close the window).
+
+Every push to `main` adds two installers to the same nightly release, a few
+minutes after the APK:
+
+- `nectar-windows.msi`: the usual Windows installer. A newer one upgrades in place.
+- `nectar-windows-setup.exe`: the same app as a setup program.
+
+Both install for your user only (no admin needed). They aren't code-signed
+yet, so Windows SmartScreen says "Windows protected your PC": choose
+**More info → Run anyway**.
+
+Not on Windows (yet): call redirect, Android Auto, share sheet, voice
+recording, and notifications while Nectar is fully closed (desktop apps get
+no push; keep it in the tray).
+
+### Building the Windows app
+
+The desktop app is its own Gradle build in `desktop/` (no Android SDK needed):
+
+```sh
+desktop/scripts/build-sdk.sh desktop/app/resources/windows-x64   # Rust SDK, once per SDK version
+./gradlew -p desktop :app:run                                     # run from source
+./gradlew -p desktop :app:packageMsi                              # installer (on Windows)
+```
+
+`build-sdk.sh` needs Rust and, on Windows, Visual Studio's C++ build tools and
+NASM. CI ([windows.yml](.github/workflows/windows.yml)) builds the DLL once per
+SDK version and caches it. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#windows-desktop-app).
 
 ## Licence
 

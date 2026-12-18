@@ -149,6 +149,8 @@ jobs:
             echo "---"
             echo "Built from \`main\` at ${GITHUB_SHA}. Download **nectar.apk** below and open it on your phone; it installs over any earlier Nectar build."
             echo
+            echo "Windows: **nectar-windows.msi** (or **nectar-windows-setup.exe**) is added here a few minutes after the APK. SmartScreen will warn because it isn't code-signed yet: More info → Run anyway."
+            echo
             echo "Signing certificate SHA-256: \`${DIGEST}\`"
             echo
             echo "<!-- nectar-notes-from: ${NOTES_FROM} -->"

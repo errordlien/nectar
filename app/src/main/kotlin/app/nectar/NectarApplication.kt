@@ -5,8 +5,11 @@ import android.content.pm.ApplicationInfo
 import app.nectar.calls.CallNotifier
 import app.nectar.calls.CallRedirector
 import app.nectar.calls.ContactsCallBack
+import app.nectar.core.matrix.AppState
+import app.nectar.core.matrix.KeystoreSessionStore
 import app.nectar.core.matrix.MatrixPlatform
 import app.nectar.core.matrix.MatrixSessionManager
+import app.nectar.core.matrix.SessionController
 import app.nectar.core.matrix.push.MatrixPush
 import app.nectar.push.GooglePush
 import app.nectar.push.MessageNotifier
@@ -100,7 +103,14 @@ class NectarApplication : Application() {
         GooglePush.init(this)
         deviceScheduler = WorkDeviceScheduler(this)
         sessionController = SessionController(
-            sessionManager = MatrixSessionManager(this, OAuthClient.configuration, OAuthClient.SSO_REDIRECT_URI),
+            sessionManager = MatrixSessionManager(
+                filesDir = filesDir,
+                cacheDir = cacheDir,
+                oauthConfiguration = OAuthClient.configuration,
+                ssoRedirectUri = OAuthClient.SSO_REDIRECT_URI,
+                sessionStore = KeystoreSessionStore(this),
+                deviceName = "Nectar Android",
+            ),
             scope = appScope,
             scheduledDir = File(filesDir, "scheduled"),
             deviceScheduler = deviceScheduler,

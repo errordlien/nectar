@@ -8,3 +8,7 @@ build/
 .externalNativeBuild/
 .cxx/
 .kotlin/
+# Native SDK for the desktop app (built in CI).
+/desktop/app/resources/*/*.dll
+/desktop/app/resources/*/*.so
+/desktop/app/resources/*/*.dylib
