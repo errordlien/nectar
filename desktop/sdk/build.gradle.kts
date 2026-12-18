@@ -20,7 +20,7 @@ kotlin {
     }
 }
 
-val sdkSources: Configuration by configurations.creating {
+val sdkSources: Configuration = configurations.create("sdkSources") {
     isCanBeConsumed = false
     isTransitive = false
 }
@@ -35,7 +35,7 @@ dependencies {
 // imports and @RequiresApi lines (left blank so line numbers match upstream) and
 // swaps Android's SystemCleaner for the JDK's Cleaner. If an SDK bump brings
 // other Android calls, compiling this module fails and points at them.
-val extractSdkSources by tasks.registering(Sync::class) {
+val extractSdkSources = tasks.register<Sync>("extractSdkSources") {
     // Resolved while configuring (one small jar); the configuration cache keeps it.
     from(zipTree(sdkSources.singleFile)) {
         include("main/**/*.kt")
