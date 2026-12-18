@@ -10,12 +10,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,18 +29,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.push.PushCheck
 import app.nectar.push.PushManager
 import app.nectar.push.PushStatus
+import app.nectar.push.PushTransport
 import kotlinx.coroutines.launch
 
 /** Push status, and choosing or switching off the push service. */
 @Composable
 fun NotificationsDialog(push: PushManager, onDismiss: () -> Unit) {
     val status by push.status.collectAsStateWithLifecycle()
+    val transport by push.transport.collectAsStateWithLifecycle()
+    val google = transport == PushTransport.GOOGLE
     val context = LocalContext.current
     val activity = context.findActivity()
     val scope = rememberCoroutineScope()
@@ -52,10 +58,16 @@ fun NotificationsDialog(push: PushManager, onDismiss: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(describe(status), style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "Nectar uses UnifiedPush, so no Google services are involved. Your homeserver only " +
-                        "sends which message is new; Nectar fetches and decrypts it on this phone.",
+                    if (google) {
+                        "Nectar uses Google push, through your own push gateway (Sygnal). Your homeserver only " +
+                            "sends which message is new, so Google never sees content; Nectar fetches and decrypts it on this phone."
+                    } else {
+                        "Nectar uses UnifiedPush, so no Google services are involved. Your homeserver only " +
+                            "sends which message is new; Nectar fetches and decrypts it on this phone."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                 )
+                if (google && status !is PushStatus.Off) GatewayEditor(push)
                 HorizontalDivider()
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(
@@ -102,8 +114,8 @@ fun NotificationsDialog(push: PushManager, onDismiss: () -> Unit) {
                     enabled = activity != null,
                 ) { Text("Turn on") }
                 is PushStatus.Failed -> TextButton(
-                    onClick = { activity?.let(push::change) },
-                    enabled = activity != null,
+                    onClick = { if (google) push.useGoogle() else activity?.let(push::change) },
+                    enabled = google || activity != null,
                 ) { Text("Try again") }
                 is PushStatus.Active, is PushStatus.Registering -> TextButton(onClick = onDismiss) { Text("Done") }
             }
@@ -111,8 +123,11 @@ fun NotificationsDialog(push: PushManager, onDismiss: () -> Unit) {
         dismissButton = {
             when (status) {
                 is PushStatus.Active, is PushStatus.Registering, is PushStatus.Failed -> Column {
+                    if (!google && push.googleAvailable) {
+                        TextButton(onClick = push::useGoogle) { Text("Use Google push") }
+                    }
                     TextButton(onClick = { activity?.let(push::change) }, enabled = activity != null) {
-                        Text("Change push app")
+                        Text(if (google) "Use a UnifiedPush app instead" else "Change push app")
                     }
                     TextButton(onClick = push::turnOff) { Text("Turn off") }
                 }
@@ -120,6 +135,53 @@ fun NotificationsDialog(push: PushManager, onDismiss: () -> Unit) {
             }
         },
     )
+}
+
+/** Shows the Google push gateway, and lets the user point it somewhere else. */
+@Composable
+private fun GatewayEditor(push: PushManager) {
+    var editing by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Gateway", style = MaterialTheme.typography.titleSmall)
+        if (!editing) {
+            Text(
+                push.googleGateway() ?: "Not set",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row {
+                TextButton(onClick = {
+                    text = push.googleGateway().orEmpty()
+                    error = null
+                    editing = true
+                }) { Text("Change") }
+                if (push.googleGatewayIsCustom) {
+                    TextButton(onClick = { push.setGoogleGateway(null) }) { Text("Use default") }
+                }
+            }
+        } else {
+            OutlinedTextField(
+                value = text,
+                onValueChange = {
+                    text = it
+                    error = null
+                },
+                label = { Text("Sygnal URL") },
+                placeholder = { Text("https://matrix.example.org/_matrix/push/v1/notify") },
+                singleLine = true,
+                isError = error != null,
+                supportingText = error?.let { message -> @Composable { Text(message) } },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            )
+            Row {
+                TextButton(onClick = {
+                    if (push.setGoogleGateway(text)) editing = false else error = "Enter an http(s) URL."
+                }) { Text("Save") }
+                TextButton(onClick = { editing = false }) { Text("Cancel") }
+            }
+        }
+    }
 }
 
 private fun describe(status: PushStatus): String = when (status) {

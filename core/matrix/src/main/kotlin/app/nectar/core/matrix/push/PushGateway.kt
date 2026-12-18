@@ -40,6 +40,25 @@ object PushGateway {
         return "$scheme://$hostPart$port$NOTIFY_PATH"
     }
 
+    /**
+     * Where Nectar expects the Google (FCM) gateway by default: the
+     * homeserver's own origin at [NOTIFY_PATH]. Synapse doesn't serve that
+     * path, so a reverse proxy can route it to Sygnal and the app needs no
+     * setup. Null if [homeserver] isn't an http(s) URL.
+     */
+    fun forHomeserver(homeserver: String): String? = discoveryUrl(homeserver)
+
+    /** True if [url] looks like a usable gateway URL (http or https, with a host). */
+    fun isValidUrl(url: String): Boolean {
+        val uri = try {
+            URI(url.trim())
+        } catch (_: Exception) {
+            return false
+        }
+        val scheme = uri.scheme?.lowercase()
+        return (scheme == "https" || scheme == "http") && !uri.host.isNullOrBlank()
+    }
+
     /** True if [body] is a discovery response saying this server is a Matrix gateway. */
     fun isMatrixGateway(body: String?): Boolean {
         if (body.isNullOrBlank()) return false

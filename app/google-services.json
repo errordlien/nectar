@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "770346612014",
+    "project_id": "nectar-bd9c2",
+    "storage_bucket": "nectar-bd9c2.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:770346612014:android:ceae936c93932653fcb6bf",
+        "android_client_info": {
+          "package_name": "app.nectar"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDXZ15EppTwDKCFr8dL1K6XMDpl9hMZAEc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

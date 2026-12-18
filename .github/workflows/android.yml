@@ -25,6 +25,9 @@ jobs:
       # assembleRelease (unsigned here) catches R8/minify breakage before it
       # reaches the published nightly.
       - name: Build debug and release APKs and run unit tests
+        env:
+          NECTAR_GOOGLE_SERVICES_JSON: ${{ secrets.NECTAR_GOOGLE_SERVICES_JSON }}
+          NECTAR_FCM_GATEWAY: ${{ vars.NECTAR_FCM_GATEWAY }}
         run: ./gradlew assembleDebug assembleRelease testDebugUnitTest --stacktrace
       # Each debug APK is ~200 MB, so keep them briefly: the default 90 days
       # filled the repo's Actions storage quota and turned every build red.

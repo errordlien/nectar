@@ -228,7 +228,7 @@ fun SettingsScreen(
             HorizontalDivider()
 
             SectionHeader("Account")
-            SettingsRow(Icons.Outlined.Notifications, "Notifications", "Push via UnifiedPush, no Google services", onClick = onOpenNotifications)
+            SettingsRow(Icons.Outlined.Notifications, "Notifications", "Push via Google, or a UnifiedPush app", onClick = onOpenNotifications)
             SettingsRow(
                 Icons.Outlined.Security,
                 "Security & encryption",

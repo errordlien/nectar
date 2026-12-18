@@ -111,6 +111,22 @@
             android:name=".scheduling.ScheduledSendAlarmReceiver"
             android:exported="false" />
 
+        <!-- Push: Google (FCM), relayed by the user's Sygnal gateway. -->
+        <service
+            android:name=".push.NectarFcmService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <!-- Only fetch an FCM token once the user is on Google push (PushManager turns it on). -->
+        <meta-data
+            android:name="firebase_messaging_auto_init_enabled"
+            android:value="false" />
+        <meta-data
+            android:name="firebase_analytics_collection_enabled"
+            android:value="false" />
+
         <!-- Push: UnifiedPush distributors (ntfy, NextPush, Sunup, …) deliver here. -->
         <service
             android:name=".push.NectarPushService"

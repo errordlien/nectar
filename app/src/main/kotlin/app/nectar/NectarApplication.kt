@@ -8,6 +8,7 @@ import app.nectar.calls.ContactsCallBack
 import app.nectar.core.matrix.MatrixPlatform
 import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.core.matrix.push.MatrixPush
+import app.nectar.push.GooglePush
 import app.nectar.push.MessageNotifier
 import app.nectar.push.PushManager
 import app.nectar.scheduling.WorkDeviceScheduler
@@ -54,7 +55,7 @@ class NectarApplication : Application() {
     lateinit var messageNotifier: MessageNotifier
         private set
 
-    /** UnifiedPush registration and push handling. */
+    /** Push registration (Google or UnifiedPush) and push handling. */
     lateinit var pushManager: PushManager
         private set
 
@@ -96,6 +97,7 @@ class NectarApplication : Application() {
         super.onCreate()
         val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         MatrixPlatform.init(this, debug = debuggable)
+        GooglePush.init(this)
         deviceScheduler = WorkDeviceScheduler(this)
         sessionController = SessionController(
             sessionManager = MatrixSessionManager(this, OAuthClient.configuration, OAuthClient.SSO_REDIRECT_URI),
