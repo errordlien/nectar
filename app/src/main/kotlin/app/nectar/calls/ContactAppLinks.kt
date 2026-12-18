@@ -168,7 +168,8 @@ internal object ContactAppLinks {
      */
     private fun byName(context: Context, mime: String, name: String): Long? {
         val wanted = Identifiers.name(name) ?: return null
-        val matches = mutableMapOf<Long, Long>() // contact id -> row id
+        val exact = mutableMapOf<Long, Long>() // contact id -> row id
+        val loose = mutableMapOf<Long, Long>()
         context.contentResolver.query(
             ContactsContract.Data.CONTENT_URI,
             arrayOf(ContactsContract.Data._ID, ContactsContract.Data.CONTACT_ID, ContactsContract.Data.DISPLAY_NAME),
@@ -177,10 +178,16 @@ internal object ContactAppLinks {
             null,
         )?.use { c ->
             while (c.moveToNext()) {
-                if (Identifiers.name(c.getString(2)) == wanted) matches.putIfAbsent(c.getLong(1), c.getLong(0))
+                val rowName = c.getString(2)
+                if (Identifiers.name(rowName) == wanted) {
+                    exact.putIfAbsent(c.getLong(1), c.getLong(0))
+                } else if (Identifiers.namesLikelySame(rowName, name)) {
+                    loose.putIfAbsent(c.getLong(1), c.getLong(0))
+                }
             }
         }
-        return matches.values.singleOrNull()
+        // Exact first; a near match ("Rob" for "Robert") only when it's the only one.
+        return if (exact.isNotEmpty()) exact.values.singleOrNull() else loose.values.singleOrNull()
     }
 
     private fun countRows(context: Context, mime: String): Int =

@@ -106,6 +106,25 @@ object Identifiers {
         return folded
     }
 
+    /**
+     * A looser match than equal [name]s, for finding someone in the phone's
+     * contacts when nothing exact fits: same surname and a first name that
+     * is a prefix of the other ("Rob Langford" / "Robert Langford"), or every
+     * word of a two-plus-word name inside the other ("Robert Langford" /
+     * "Robert J Langford"). Callers only trust it when exactly one contact fits.
+     */
+    fun namesLikelySame(a: String?, b: String?): Boolean {
+        val x = name(a)?.split(' ') ?: return false
+        val y = name(b)?.split(' ') ?: return false
+        if (x == y) return true
+        val (short, long) = if (x.size <= y.size) x to y else y to x
+        if (short.size >= 2 && long.containsAll(short)) return true
+        if (x.size < 2 || y.size < 2 || x.last() != y.last()) return false
+        val f1 = x.first()
+        val f2 = y.first()
+        return f1.length >= 2 && f2.length >= 2 && (f1.startsWith(f2) || f2.startsWith(f1))
+    }
+
     private const val PHONE_SEPARATORS = " -.()/ "
     private val TRAILING_TAG = Regex("""[(\[]([^()\[\]]{1,20})[)\]]\s*$""")
     private val NETWORK_TAGS: Set<String> = buildSet {
