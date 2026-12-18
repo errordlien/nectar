@@ -139,6 +139,49 @@ class MatrixPush(
         }
     }
 
+    /** How the account's default rule for ordinary messages notifies (see [MessageRule]). */
+    suspend fun messageRule(): MessageRule = withContext(Dispatchers.IO) {
+        val (code, body) = request("GET", MessageRule.RULE_PATH)
+        if (code != 200) error("The homeserver answered $code")
+        MessageRule.parse(body)
+    }
+
+    /**
+     * Makes ordinary messages notify with a sound, so their pushes go high
+     * priority and arrive straight away while the phone is idle. This is an
+     * account setting: other Matrix apps will make a sound for them too.
+     */
+    suspend fun makeMessageRuleLoud() = withContext(Dispatchers.IO) {
+        val (code, body) = request("PUT", MessageRule.RULE_PATH + "/actions", MessageRule.loudActions())
+        if (code !in 200..299) error("The homeserver answered $code: ${body.take(200)}")
+        // A rule switched off stays off until enabled again.
+        val (enabledCode, enabledBody) = request("PUT", MessageRule.RULE_PATH + "/enabled", """{"enabled":true}""")
+        if (enabledCode !in 200..299) error("The homeserver answered $enabledCode: ${enabledBody.take(200)}")
+    }
+
+    /** A plain authenticated client-server API call, for endpoints the SDK doesn't wrap. */
+    private fun request(method: String, path: String, body: String? = null): Pair<Int, String> {
+        val token = client.session().accessToken
+        val base = client.homeserver().trimEnd('/')
+        val connection = URL("$base/_matrix/client/v3/$path").openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 15_000
+            connection.requestMethod = method
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.outputStream.use { it.write(body.toByteArray()) }
+            }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            return code to (stream?.bufferedReader()?.use { it.readText() } ?: "")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     private suspend fun notifications(): NotificationClient? = mutex.withLock {
         if (closed) return null
         notificationClient ?: client.notificationClient(NotificationProcessSetup.SingleProcess(syncService))

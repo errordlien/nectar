@@ -99,8 +99,37 @@ fun NotificationsDialog(push: PushManager, onDismiss: () -> Unit) {
                         Text(check.detail, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                if (checks?.any { it.ok != true && (it.title.startsWith("Android") || it.title == "Battery") } == true) {
-                    TextButton(onClick = { context.openAppSettings() }) { Text("Open Nectar's Android settings") }
+                if (checks?.any { it.ok == false && it.title == PushManager.INSTANT_CHECK } == true) {
+                    var fixing by remember { mutableStateOf(false) }
+                    var failed by remember { mutableStateOf(false) }
+                    TextButton(
+                        onClick = {
+                            fixing = true
+                            failed = false
+                            scope.launch {
+                                if (push.makeMessagesInstant()) {
+                                    checks = runCatching { push.runChecks() }.getOrDefault(checks)
+                                } else {
+                                    failed = true
+                                }
+                                fixing = false
+                            }
+                        },
+                        enabled = !fixing,
+                    ) { Text("Make all chats push instantly") }
+                    Text(
+                        if (failed) "Your homeserver didn't accept the change. Try again in a moment." else
+                            "Changes your account's default rule so group messages notify with a sound. " +
+                                "Other Matrix apps you use will make a sound for them too.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (checks?.any { it.ok != true && it.title.startsWith("Android") } == true) {
+                    TextButton(onClick = { context.openAppSettings() }) { Text("Open Nectar's notification settings") }
+                }
+                if (checks?.any { it.ok != true && (it.title == "Battery" || it.title == "Background use") } == true) {
+                    TextButton(onClick = { context.openAppDetails() }) { Text("Open Nectar's battery settings") }
                 }
             }
         },
@@ -207,6 +236,16 @@ private fun Context.openAppSettings() {
         startActivity(
             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+}
+
+/** Nectar's App info page, where Battery (Unrestricted / Optimised / Restricted) lives. */
+private fun Context.openAppDetails() {
+    runCatching {
+        startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }
