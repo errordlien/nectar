@@ -1,3 +1,9 @@
 <resources>
     <style name="Theme.Nectar" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!-- For screens that only pass the user on to another app and never draw anything. -->
+    <style name="Theme.Nectar.Handoff" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowDisablePreview">true</item>
+    </style>
 </resources>
