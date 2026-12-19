@@ -99,6 +99,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import app.nectar.ui.components.MessageKeyboard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
@@ -1411,6 +1412,9 @@ private fun Composer(
                 value = text,
                 onValueChange = { text = it },
                 placeholder = { Text(if (editing != null) "Edit message" else "Message") },
+                // Without this Compose asks the keyboard for no capitalisation, so Gboard/Samsung
+                // start every message lower-case (other chat apps request sentence caps).
+                keyboardOptions = MessageKeyboard,
                 maxLines = 6,
                 shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
