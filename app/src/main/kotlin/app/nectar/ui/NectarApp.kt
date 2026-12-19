@@ -35,9 +35,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.nectar.AppState
-import app.nectar.LoginStep
-import app.nectar.SessionController
+import app.nectar.core.matrix.AppState
+import app.nectar.core.matrix.LoginStep
+import app.nectar.core.matrix.SessionController
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.ui.components.cutoutPadding
 import app.nectar.ui.components.readableWidth

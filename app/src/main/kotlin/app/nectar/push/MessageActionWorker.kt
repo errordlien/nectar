@@ -8,7 +8,7 @@ import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
-import app.nectar.AppState
+import app.nectar.core.matrix.AppState
 import app.nectar.NectarApplication
 import app.nectar.prefs.AppPrefs
 import kotlin.coroutines.cancellation.CancellationException

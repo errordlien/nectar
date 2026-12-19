@@ -1,0 +1,130 @@
+package app.nectar.desktop
+
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Tray
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberTrayState
+import androidx.compose.ui.window.rememberWindowState
+import app.nectar.core.matrix.MatrixSession
+import app.nectar.core.matrix.MatrixSessionManager
+import app.nectar.core.matrix.SessionController
+import app.nectar.desktop.ui.MissingSdkScreen
+import app.nectar.desktop.ui.NectarDesktopApp
+import app.nectar.desktop.ui.NectarTheme
+import java.awt.Desktop
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
+import java.net.URI
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+
+fun main() {
+    DesktopPlatform.locateNativeLibrary()
+    if (!DesktopPlatform.nativeLibraryPresent()) {
+        // Running from source without the SDK library: explain rather than crash in JNA.
+        application {
+            Window(onCloseRequest = ::exitApplication, title = "Nectar", icon = painterResource("nectar.png")) {
+                NectarTheme { MissingSdkScreen() }
+            }
+        }
+        return
+    }
+
+    val dirs = AppDirs.forCurrentUser()
+    DesktopPlatform.init(dirs, debug = System.getenv("NECTAR_DEBUG") == "1")
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val sessions = MutableStateFlow<MatrixSession?>(null)
+    lateinit var controller: SessionController
+    val redirect = LoopbackRedirect { url -> controller.onBrowserCallback(url) }
+    controller = SessionController(
+        sessionManager = MatrixSessionManager(
+            filesDir = dirs.data,
+            cacheDir = dirs.cache,
+            oauthConfiguration = redirect.oauthConfiguration(),
+            ssoRedirectUri = redirect.ssoRedirectUri,
+            sessionStore = DesktopSessionStore(dirs.data),
+            deviceName = if (isWindows) "Nectar Windows" else "Nectar Desktop",
+        ),
+        scope = scope,
+        scheduledDir = dirs.scheduled,
+        deviceScheduler = DesktopDeviceScheduler(scope, sessions),
+    )
+    scope.launch { controller.session.collect { sessions.value = it } }
+    scope.launch {
+        controller.browserRequests.collect { url ->
+            val opened = runCatching {
+                if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+                    error("no browser")
+                }
+                Desktop.getDesktop().browse(URI(url))
+            }.isSuccess
+            if (!opened) controller.onBrowserUnavailable()
+        }
+    }
+    val notifier = DesktopNotifier(scope, controller)
+
+    application {
+        var visible by remember { mutableStateOf(true) }
+        val trayState = rememberTrayState()
+        val icon = painterResource("nectar.png")
+        val windowState = rememberWindowState(size = DpSize(1180.dp, 780.dp), position = WindowPosition.PlatformDefault)
+
+        LaunchedEffect(Unit) { notifier.attach(trayState) }
+
+        fun quit() {
+            redirect.close()
+            exitApplication()
+        }
+
+        // Stays in the tray when the window is closed, so messages still notify
+        // and send-later messages held on this PC still go out.
+        Tray(
+            icon = icon,
+            state = trayState,
+            tooltip = "Nectar",
+            onAction = { visible = true },
+            menu = {
+                Item("Open Nectar", onClick = { visible = true })
+                Separator()
+                Item("Quit", onClick = ::quit)
+            },
+        )
+
+        Window(
+            onCloseRequest = { visible = false },
+            visible = visible,
+            state = windowState,
+            title = "Nectar",
+            icon = icon,
+        ) {
+            DisposableEffect(window) {
+                val listener = object : WindowAdapter() {
+                    override fun windowGainedFocus(e: WindowEvent?) { notifier.windowFocused = true }
+                    override fun windowLostFocus(e: WindowEvent?) { notifier.windowFocused = false }
+                }
+                window.addWindowFocusListener(listener)
+                onDispose { window.removeWindowFocusListener(listener) }
+            }
+            NectarTheme {
+                NectarDesktopApp(
+                    controller = controller,
+                    onVisibleRoomChanged = { notifier.visibleRoomId = it },
+                )
+            }
+        }
+    }
+}

@@ -59,7 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.nectar.AppState
+import app.nectar.core.matrix.AppState
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.prefs.AppPrefs
 import app.nectar.prefs.ThemeMode

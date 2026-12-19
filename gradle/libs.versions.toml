@@ -21,6 +21,11 @@ firebaseBom = "35.3.0"
 # Play services (via Firebase) pulls in an old androidx.fragment, which fails
 # lint's ActivityResult check; pin a current one.
 fragment = "1.9.2"
+# Desktop (Windows) app, desktop/. Checked 2026-12-18 on Maven Central.
+composeMultiplatform = "1.13.0"
+composeMaterialIcons = "1.7.3"
+# Same JNA as sdk-android 26.12.02's POM, which the bindings were generated against.
+jna = "5.18.1"
 junit = "4.13.2"
 orgJson = "20260814"
 
@@ -45,6 +50,14 @@ firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
 androidx-fragment = { module = "androidx.fragment:fragment-ktx", version.ref = "fragment" }
 matrix-rust-sdk = { module = "org.matrix.rustcomponents:sdk-android", version.ref = "matrixRustSdk" }
 junit = { module = "junit:junit", version.ref = "junit" }
+# Desktop only. The SDK's Kotlin sources (classifier "sources") are compiled for the JVM in desktop/sdk.
+matrix-rust-sdk-sources = { module = "org.matrix.rustcomponents:sdk-android", version.ref = "matrixRustSdk" }
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
+jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
+cmp-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "composeMultiplatform" }
+cmp-material-icons-extended = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "composeMaterialIcons" }
 # Real org.json for JVM unit tests (android.jar only has stubs).
 org-json = { module = "org.json:json", version.ref = "orgJson" }
 
@@ -54,3 +67,6 @@ android-library = { id = "com.android.library", version.ref = "agp" }
 # AGP 9 compiles Kotlin itself (built-in Kotlin). Applying the Compose compiler
 # plugin at this version also pins KGP to the same version.
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+# Desktop only.
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }

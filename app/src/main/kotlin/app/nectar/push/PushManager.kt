@@ -6,7 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import app.nectar.BuildConfig
-import app.nectar.SessionController
+import app.nectar.core.matrix.SessionController
 import app.nectar.calls.CallNotifier
 import app.nectar.core.matrix.push.MatrixPush
 import app.nectar.core.matrix.push.MessageRule

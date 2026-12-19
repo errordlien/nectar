@@ -1,12 +1,7 @@
-package app.nectar
+package app.nectar.core.matrix
 
-import app.nectar.core.matrix.MatrixSession
-import app.nectar.core.matrix.MatrixSessionManager
-import app.nectar.core.matrix.PendingLogin
-import app.nectar.core.matrix.TlsDiagnostics
 import app.nectar.core.matrix.auth.HomeserverNotFoundException
 import app.nectar.core.matrix.auth.IdentityProvider
-import app.nectar.core.matrix.StaleOauthCallbackException
 import app.nectar.core.matrix.push.MatrixPush
 import app.nectar.core.matrix.scheduling.DeviceScheduler
 import java.io.File
@@ -78,7 +73,7 @@ sealed interface AppState {
 
 /**
  * Process-wide owner of the active Matrix client and its sync service. Lives in
- * [NectarApplication] (not a ViewModel) so there's exactly one client per
+ * the application object (not a ViewModel) so there's exactly one client per
  * process, whatever happens to activities.
  *
  * Discovery, login (password or OAuth), restore and logout run one at a time
@@ -103,7 +98,7 @@ class SessionController(
 
     private val _browserRequests = Channel<String>(Channel.BUFFERED)
 
-    /** Authorization URLs the UI should open in a browser (Custom Tab). */
+    /** Authorization URLs the UI should open in a browser (a Custom Tab on Android, the default browser on desktop). */
     val browserRequests: Flow<String> = _browserRequests.receiveAsFlow()
 
     private val _session = MutableStateFlow<MatrixSession?>(null)
@@ -201,7 +196,7 @@ class SessionController(
 
     /**
      * Starts OAuth login: builds the authorization URL and asks the UI (via
-     * [browserRequests]) to open it in a Custom Tab.
+     * [browserRequests]) to open it in a browser.
      */
     fun startOauth() {
         val current = loggedOutIdle() ?: return

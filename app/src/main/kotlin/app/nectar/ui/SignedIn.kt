@@ -59,7 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import app.nectar.AppState
+import app.nectar.core.matrix.AppState
 import app.nectar.NectarApplication
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.prefs.AppPrefs
