@@ -60,7 +60,7 @@ fun ChatListPane(
     selectedKey: String?,
     onSelect: (ChatListItem) -> Unit,
     onShowScheduled: () -> Unit,
-    onEnterRecoveryKey: () -> Unit,
+    onVerify: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -77,7 +77,7 @@ fun ChatListPane(
     val items = remember(grouped, network) { ChatListOrdering.filter(grouped, network, session.userId) }
 
     Column(modifier) {
-        Header(state, onShowScheduled, onEnterRecoveryKey, onSignOut)
+        Header(state, onShowScheduled, onVerify, onSignOut)
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
@@ -131,7 +131,7 @@ fun ChatListPane(
 private fun Header(
     state: AppState.LoggedIn,
     onShowScheduled: () -> Unit,
-    onEnterRecoveryKey: () -> Unit,
+    onVerify: () -> Unit,
     onSignOut: () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -150,7 +150,7 @@ private fun Header(
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Menu") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Scheduled messages") }, onClick = { menu = false; onShowScheduled() })
-                DropdownMenuItem(text = { Text("Enter recovery key") }, onClick = { menu = false; onEnterRecoveryKey() })
+                DropdownMenuItem(text = { Text("Verify this PC") }, onClick = { menu = false; onVerify() })
                 DropdownMenuItem(
                     text = { Text(if (state.signingOut) "Signing out…" else "Sign out") },
                     enabled = !state.signingOut,
