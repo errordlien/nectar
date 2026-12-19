@@ -25,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import app.nectar.ui.components.MessageKeyboard
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -149,6 +150,7 @@ internal fun CreatePollDialog(
                     value = question,
                     onValueChange = { question = it.take(340) },
                     label = { Text("Question") },
+                    keyboardOptions = MessageKeyboard,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 answers.forEachIndexed { i, answer ->
@@ -156,6 +158,7 @@ internal fun CreatePollDialog(
                         value = answer,
                         onValueChange = { answers[i] = it.take(140) },
                         label = { Text("Option ${i + 1}") },
+                        keyboardOptions = MessageKeyboard,
                         singleLine = true,
                         trailingIcon = if (answers.size > 2) {
                             { IconButton(onClick = { answers.removeAt(i) }) { Icon(Icons.Filled.Close, "Remove option") } }
