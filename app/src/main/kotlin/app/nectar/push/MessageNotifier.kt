@@ -98,7 +98,7 @@ class MessageNotifier(private val context: Context) {
             "${invite.inviterName} invited you to ${invite.roomName}"
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(app.nectar.R.drawable.ic_stat_nectar)
             .setContentTitle("Invitation")
             .setContentText(text)
             .setCategory(NotificationCompat.CATEGORY_SOCIAL)
@@ -194,7 +194,7 @@ class MessageNotifier(private val context: Context) {
         // A quiet message never moves a loud notification to the silent section.
         val channel = if (noisy || existing?.channelId == CHANNEL_MESSAGES) CHANNEL_MESSAGES else CHANNEL_QUIET
         val notification = NotificationCompat.Builder(context, channel)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(app.nectar.R.drawable.ic_stat_nectar)
             .setStyle(style)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setWhen(whenMillis)
@@ -218,7 +218,7 @@ class MessageNotifier(private val context: Context) {
     fun showTest(text: String): Boolean {
         if (!manager.areNotificationsEnabled()) return false
         val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(app.nectar.R.drawable.ic_stat_nectar)
             .setContentTitle("Nectar test notification")
             .setContentText(text)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)

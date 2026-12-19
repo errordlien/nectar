@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from the Nectar icon master (branding/nectar-icon.svg): hex chat bubble holding a nectar drop. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M80.66,47.38 Q82.9,51.25 80.66,55.12 L71.2,71.51 Q68.96,75.38 64.55,76.12 L36.64,80.78 Q36.64,80.78 36.64,80.78 L28.53,55.51 Q27.17,51.25 29.4,47.38 L38.86,30.99 Q41.1,27.12 45.57,27.12 L64.49,27.12 Q68.96,27.12 71.2,30.99 Z M55.03,36.11 C56.41,38.18 64.66,49.18 64.66,55.38 A9.63,9.63 0 0 1 45.4,55.38 C45.4,49.18 53.66,38.18 55.03,36.11 Z" />
+</vector>
