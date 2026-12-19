@@ -1,6 +1,7 @@
 package app.nectar.push
 
 import android.annotation.SuppressLint
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -19,6 +20,10 @@ import app.nectar.core.matrix.push.PushNotification
  *
  * Notifications are keyed by tag (`msg:<roomId>`), so they never collide with
  * call redirect's numeric ids.
+ *
+ * A notification stays until the user swipes it away, taps it, or opens that
+ * chat in Nectar ([clearRoom]). New messages are added to it, never replace
+ * it, and nothing else (read receipts from other devices, sync, push) clears it.
  */
 class MessageNotifier(private val context: Context) {
 
@@ -51,41 +56,31 @@ class MessageNotifier(private val context: Context) {
     @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
     fun show(message: PushNotification.Message, ownUserId: String) {
         if (!manager.areNotificationsEnabled()) return
-        val tag = messageTag(message.roomId)
-        val existing = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == ID }?.notification
+        val existing = activeRoomNotification(message.roomId)
         val shownIds = existing?.extras?.getStringArrayList(EXTRA_EVENT_IDS).orEmpty()
         // The same event can be pushed twice (retries, re-registration), or come from push and sync.
         if (message.eventId in shownIds) return
         if (!firstTime(message.eventId)) return
 
-        val me = Person.Builder().setName("You").setKey(ownUserId).build()
-        val style = existing?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
-            ?: NotificationCompat.MessagingStyle(me)
-        style.setConversationTitle(if (message.isDirect) null else message.roomName)
-        style.setGroupConversation(!message.isDirect)
         val sender = Person.Builder()
             .setName(message.senderName)
             .setKey(message.senderId)
             .build()
+        val style = roomStyle(existing, ownUserId)
+        style.setConversationTitle(if (message.isDirect) null else message.roomName)
+        style.setGroupConversation(!message.isDirect)
+        // This message may have been shown as a "couldn't load" placeholder; the real one takes its place.
+        style.messages.removeAll { it.extras.getString(EXTRA_PLACEHOLDER_FOR) == message.eventId }
         style.addMessage(NotificationCompat.MessagingStyle.Message(message.body, message.timestampMillis, sender))
-        while (style.messages.size > MAX_MESSAGES) style.messages.removeAt(0)
-
-        val ids = ArrayList((shownIds + message.eventId).takeLast(MAX_MESSAGES))
-        val noisy = message.isNoisy || message.mentionsMe
-        val notification = NotificationCompat.Builder(context, if (noisy) CHANNEL_MESSAGES else CHANNEL_QUIET)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setStyle(style)
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setWhen(message.timestampMillis)
-            .setShowWhen(true)
-            .setAutoCancel(true)
-            .setOnlyAlertOnce(false)
-            .setSilent(!noisy)
-            .setContentIntent(openRoom(message.roomId))
-            .addPerson(sender)
-            .addExtras(Bundle().apply { putStringArrayList(EXTRA_EVENT_IDS, ids) })
-            .build()
-        manager.notify(tag, ID, notification)
+        post(
+            roomId = message.roomId,
+            existing = existing,
+            style = style,
+            eventIds = shownIds + message.eventId,
+            noisy = message.isNoisy || message.mentionsMe,
+            whenMillis = message.timestampMillis,
+            person = sender,
+        )
     }
 
     @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
@@ -109,25 +104,77 @@ class MessageNotifier(private val context: Context) {
     }
 
     /**
-     * Something new in [roomId] that couldn't be fetched or decrypted. Skipped
-     * if the room already shows a real notification; a later real one replaces it.
+     * Something new in [roomId] that couldn't be fetched or decrypted. It's
+     * added to the room's notification as a placeholder, never replacing what's
+     * there; if the real message arrives later (e.g. by sync), it takes the
+     * placeholder's place.
      */
     @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
     fun showFallback(roomId: String, eventId: String) {
         if (!manager.areNotificationsEnabled()) return
-        val tag = messageTag(roomId)
-        if (manager.activeNotifications.any { it.tag == tag && it.id == ID }) return
         // Not recorded as shown: the real message may still arrive by sync and should replace this.
         if (synchronized(this) { eventId in recent }) return
-        val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+        val existing = activeRoomNotification(roomId)
+        val shownIds = existing?.extras?.getStringArrayList(EXTRA_EVENT_IDS).orEmpty()
+        val style = roomStyle(existing, ownUserId = "")
+        if (eventId in shownIds || style.messages.any { it.extras.getString(EXTRA_PLACEHOLDER_FOR) == eventId }) return
+        val now = System.currentTimeMillis()
+        val placeholder = NotificationCompat.MessagingStyle.Message("Open Nectar to read it", now, PLACEHOLDER_SENDER)
+        placeholder.extras.putString(EXTRA_PLACEHOLDER_FOR, eventId)
+        style.addMessage(placeholder)
+        post(roomId, existing, style, shownIds, noisy = true, whenMillis = now, person = null)
+    }
+
+    private fun activeRoomNotification(roomId: String): Notification? {
+        val tag = messageTag(roomId)
+        return manager.activeNotifications.firstOrNull { it.tag == tag && it.id == ID }?.notification
+    }
+
+    /** The room's notification so far, so new messages are added to it rather than replacing it. */
+    private fun roomStyle(existing: Notification?, ownUserId: String): NotificationCompat.MessagingStyle {
+        existing?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }?.let { return it }
+        val me = Person.Builder().setName("You").apply { if (ownUserId.isNotEmpty()) setKey(ownUserId) }.build()
+        val style = NotificationCompat.MessagingStyle(me)
+        // An older single-line notification (from before this version): keep what it said.
+        val oldText = existing?.extras?.getCharSequence(Notification.EXTRA_TEXT)
+        if (existing != null && oldText != null) {
+            val oldTitle = existing.extras.getCharSequence(Notification.EXTRA_TITLE) ?: "New message"
+            val oldSender = Person.Builder().setName(oldTitle).build()
+            style.addMessage(NotificationCompat.MessagingStyle.Message(oldText, existing.`when`, oldSender))
+        }
+        return style
+    }
+
+    @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
+    private fun post(
+        roomId: String,
+        existing: Notification?,
+        style: NotificationCompat.MessagingStyle,
+        eventIds: List<String>,
+        noisy: Boolean,
+        whenMillis: Long,
+        person: Person?,
+    ) {
+        // Android keeps at most this many; older ones roll off only past it.
+        while (style.messages.size > MAX_MESSAGES) style.messages.removeAt(0)
+        // A quiet message never moves a loud notification to the silent section.
+        val channel = if (noisy || existing?.channelId == CHANNEL_MESSAGES) CHANNEL_MESSAGES else CHANNEL_QUIET
+        val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle("New message")
-            .setContentText("Open Nectar to read it")
+            .setStyle(style)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setWhen(whenMillis)
+            .setShowWhen(true)
+            // Tapping it opens the chat, which counts as seen. Nothing else removes it.
             .setAutoCancel(true)
+            .setOngoing(false)
+            .setOnlyAlertOnce(false)
+            .setSilent(!noisy)
             .setContentIntent(openRoom(roomId))
+            .apply { person?.let(::addPerson) }
+            .addExtras(Bundle().apply { putStringArrayList(EXTRA_EVENT_IDS, ArrayList(eventIds.takeLast(MAX_IDS))) })
             .build()
-        manager.notify(tag, ID, notification)
+        manager.notify(messageTag(roomId), ID, notification)
     }
 
     /** The troubleshooter's test: proves the channel shows and sounds. */
@@ -189,9 +236,18 @@ class MessageNotifier(private val context: Context) {
         const val MESSAGE_PREFIX = "msg:"
         const val INVITE_PREFIX = "invite:"
         const val EXTRA_EVENT_IDS = "app.nectar.EVENT_IDS"
-        const val MAX_MESSAGES = 8
+        const val EXTRA_PLACEHOLDER_FOR = "app.nectar.PLACEHOLDER_FOR"
+
+        /** Android's own cap on messages kept in one conversation notification. */
+        const val MAX_MESSAGES = 25
+        const val MAX_IDS = 100
         const val RECENT_MAX = 500
         const val TEST_TAG = "test"
+
+        val PLACEHOLDER_SENDER: Person = Person.Builder()
+            .setName("New message")
+            .setKey("app.nectar.placeholder")
+            .build()
 
         fun messageTag(roomId: String) = MESSAGE_PREFIX + roomId
         fun inviteTag(roomId: String) = INVITE_PREFIX + roomId
