@@ -95,6 +95,15 @@ class MatrixPush(
     }
 
     /**
+     * Whether [roomId] is tagged low priority (`m.lowpriority`), from the
+     * local store. Null when the room isn't known yet or the store can't say.
+     */
+    suspend fun isLowPriority(roomId: String): Boolean? = withContext(Dispatchers.IO) {
+        if (closed) return@withContext null
+        runCatching { client.getRoom(roomId)?.use { it.roomInfo().isLowPriority } }.getOrNull()
+    }
+
+    /**
      * Notifies from sync too, not only from push: while the app is running,
      * every event the account's push rules say should notify is handed to
      * [onNotification]. This keeps notifications working when push is broken

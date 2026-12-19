@@ -26,6 +26,10 @@ import app.nectar.core.matrix.push.PushNotification
  * chat in Nectar ([clearRoom]). New messages are added to it, never replace
  * it, and nothing else (read receipts from other devices, sync, push) clears it.
  *
+ * Chats marked low priority always go to the quiet channel (Android's
+ * "Silent" section: no sound, no pop-up), mentions included, and move an
+ * existing loud notification there too. They still stay until dismissed.
+ *
  * Each one carries a Reply action (inline in the shade, by voice in Android
  * Auto) and an invisible Mark-as-read action that only Android Auto shows.
  * Both are what Android Auto needs to read the chat aloud in the car.
@@ -59,7 +63,7 @@ class MessageNotifier(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
-    fun show(message: PushNotification.Message, ownUserId: String) {
+    fun show(message: PushNotification.Message, ownUserId: String, lowPriority: Boolean = false) {
         if (!manager.areNotificationsEnabled()) return
         val existing = activeRoomNotification(message.roomId)
         val shownIds = existing?.extras?.getStringArrayList(EXTRA_EVENT_IDS).orEmpty()
@@ -85,6 +89,7 @@ class MessageNotifier(private val context: Context) {
             noisy = message.isNoisy || message.mentionsMe,
             whenMillis = message.timestampMillis,
             person = sender,
+            lowPriority = lowPriority,
         )
     }
 
@@ -115,7 +120,7 @@ class MessageNotifier(private val context: Context) {
      * placeholder's place.
      */
     @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
-    fun showFallback(roomId: String, eventId: String) {
+    fun showFallback(roomId: String, eventId: String, lowPriority: Boolean = false) {
         if (!manager.areNotificationsEnabled()) return
         // Not recorded as shown: the real message may still arrive by sync and should replace this.
         if (synchronized(this) { eventId in recent }) return
@@ -127,7 +132,7 @@ class MessageNotifier(private val context: Context) {
         val placeholder = NotificationCompat.MessagingStyle.Message("Open Nectar to read it", now, PLACEHOLDER_SENDER)
         placeholder.extras.putString(EXTRA_PLACEHOLDER_FOR, eventId)
         style.addMessage(placeholder)
-        post(roomId, existing, style, shownIds, noisy = true, whenMillis = now, person = null)
+        post(roomId, existing, style, shownIds, noisy = true, whenMillis = now, person = null, lowPriority = lowPriority)
     }
 
     /**
@@ -188,11 +193,18 @@ class MessageNotifier(private val context: Context) {
         noisy: Boolean,
         whenMillis: Long,
         person: Person?,
+        lowPriority: Boolean = false,
     ) {
         // Android keeps at most this many; older ones roll off only past it.
         while (style.messages.size > MAX_MESSAGES) style.messages.removeAt(0)
-        // A quiet message never moves a loud notification to the silent section.
-        val channel = if (noisy || existing?.channelId == CHANNEL_MESSAGES) CHANNEL_MESSAGES else CHANNEL_QUIET
+        // A quiet message never moves a loud notification to the silent section,
+        // except in a low-priority chat, which always lives there.
+        val channel = when {
+            lowPriority -> CHANNEL_QUIET
+            noisy || existing?.channelId == CHANNEL_MESSAGES -> CHANNEL_MESSAGES
+            else -> CHANNEL_QUIET
+        }
+        val silent = lowPriority || !noisy
         val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(app.nectar.R.drawable.ic_stat_nectar)
             .setStyle(style)
@@ -203,7 +215,7 @@ class MessageNotifier(private val context: Context) {
             .setAutoCancel(true)
             .setOngoing(false)
             .setOnlyAlertOnce(false)
-            .setSilent(!noisy)
+            .setSilent(silent)
             .setContentIntent(openRoom(roomId))
             .addAction(replyAction(roomId))
             .addInvisibleAction(markReadAction(roomId))
@@ -298,7 +310,7 @@ class MessageNotifier(private val context: Context) {
         )
         system.createNotificationChannel(
             NotificationChannel(CHANNEL_QUIET, "Quiet messages", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Messages your notification settings say not to make a sound for."
+                description = "Low-priority chats, and messages your notification settings say not to make a sound for."
             },
         )
     }

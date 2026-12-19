@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.NotificationsPaused
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PersonAdd
@@ -61,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import app.nectar.push.LowPriorityRooms
 import app.nectar.shortcuts.ChatShortcuts
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +82,7 @@ import app.nectar.ui.components.BadgedAvatar
 import app.nectar.ui.components.NetworkChip
 import app.nectar.ui.components.SectionHeader
 import app.nectar.ui.components.SettingsRow
+import app.nectar.ui.components.SwitchRow
 import app.nectar.ui.components.rememberActionRunner
 import app.nectar.ui.contacts.PersonSheet
 import app.nectar.ui.profile.UserProfileSheet
@@ -378,6 +381,20 @@ fun RoomDetailsScreen(
             item {
                 SectionHeader("Settings")
                 SettingsRow(Icons.Outlined.Notifications, "Notifications", level.label, onClick = { pickingLevel = true })
+                if (!d.isInvite) SwitchRow(
+                    Icons.Outlined.NotificationsPaused,
+                    "Low priority",
+                    if (d.isLowPriority) {
+                        "Notifications arrive silently, in the Silent section"
+                    } else {
+                        "Notify silently, without a sound or pop-up"
+                    },
+                    checked = d.isLowPriority,
+                    onChange = { low ->
+                        LowPriorityRooms.set(context, roomId, low)
+                        runner.run("Couldn't update") { controller.setLowPriority(low) }
+                    },
+                )
                 SettingsRow(
                     Icons.Outlined.Schedule,
                     "Scheduled messages",
