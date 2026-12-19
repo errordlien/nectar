@@ -1,30 +1,35 @@
 package app.nectar.desktop.ui
 
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Badge
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,7 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,123 +46,202 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.nectar.core.matrix.AppState
 import app.nectar.core.matrix.MatrixSession
-import app.nectar.core.matrix.contacts.ChatListGrouping
 import app.nectar.core.matrix.contacts.ChatListItem
 import app.nectar.core.matrix.contacts.ChatListOrdering
+import app.nectar.core.matrix.contacts.ChatListSort
 import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.rooms.RoomFilter
 import org.matrix.rustcomponents.sdk.SyncServiceState
 
+/** What the chat list shows: SDK-side filter and search, plus our network and sort. */
+@Stable
+class ChatListModel {
+    var filter by mutableStateOf(RoomFilter.All)
+    var query by mutableStateOf("")
+    var sort by mutableStateOf(ChatListSort.Recent)
+
+    /** Picked on the network rail; null means every network. */
+    var network by mutableStateOf<Network?>(null)
+    val searchFocus = FocusRequester()
+}
+
+val RoomFilter.label: String
+    get() = when (this) {
+        RoomFilter.All -> "All chats"
+        RoomFilter.People -> "People"
+        RoomFilter.Groups -> "Groups"
+        RoomFilter.Unread -> "Unread"
+        RoomFilter.Favourites -> "Favourites"
+        RoomFilter.Invites -> "Invites"
+    }
+
+/**
+ * The middle column: the picked network's name, search, a filter/sort
+ * dropdown and the chats. Everything fits the column's width; nothing
+ * scrolls sideways.
+ */
 @Composable
 fun ChatListPane(
-    state: AppState.LoggedIn,
+    model: ChatListModel,
+    items: List<ChatListItem>,
+    loaded: Boolean,
+    syncState: SyncServiceState?,
+    userId: String,
     session: MatrixSession,
     selectedKey: String?,
+    listState: LazyListState,
     onSelect: (ChatListItem) -> Unit,
-    onShowScheduled: () -> Unit,
-    onVerify: () -> Unit,
-    onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val rooms by session.rooms.state.collectAsState()
-    val contacts by session.contacts.state.collectAsState()
-    var filter by remember { mutableStateOf(RoomFilter.All) }
-    var query by remember { mutableStateOf("") }
-    var network by remember { mutableStateOf<Network?>(null) }
-
-    LaunchedEffect(filter, query) { session.rooms.setFilter(filter, query) }
-
-    val grouped = remember(rooms, contacts) { ChatListGrouping.group(rooms.rooms, contacts) }
-    val networks = remember(grouped) { ChatListOrdering.availableNetworks(grouped, session.userId) }
-    val items = remember(grouped, network) { ChatListOrdering.filter(grouped, network, session.userId) }
-
-    Column(modifier) {
-        Header(state, onShowScheduled, onVerify, onSignOut)
+    Column(modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    model.network?.label ?: "All networks",
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    syncLabel(syncState, userId),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            FilterMenu(model)
+        }
         OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("Search chats") },
+            value = model.query,
+            onValueChange = { model.query = it },
+            placeholder = { Text("Search  (Ctrl+F)", maxLines = 1) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = {
+                if (model.query.isNotEmpty()) {
+                    IconButton(onClick = { model.query = "" }) { Icon(Icons.Default.Close, contentDescription = "Clear search") }
+                }
+            },
             singleLine = true,
             shape = RoundedCornerShape(24.dp),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).focusRequester(model.searchFocus),
         )
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            RoomFilter.entries.forEach { f ->
-                FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f.name) })
-            }
-        }
-        if (networks.size > 1) {
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                FilterChip(selected = network == null, onClick = { network = null }, label = { Text("All networks") })
-                networks.forEach { n ->
-                    FilterChip(selected = network == n, onClick = { network = n }, label = { Text(n.label) })
-                }
-            }
-        }
-        val listState = rememberLazyListState()
+        ActiveFilterLine(model)
+
         // The SDK pages the room list; ask for more near the bottom.
         LaunchedEffect(listState, items.size) {
             snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
                 .collect { last -> if (last >= items.size - 10) session.rooms.loadMore() }
         }
-        if (!rooms.loaded) {
-            Text(
-                "Loading chats…",
-                modifier = Modifier.padding(16.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        when {
+            !loaded -> Hint("Loading chats…")
+            items.isEmpty() && model.query.isNotBlank() -> Hint("No chats match \"${model.query}\".")
+            items.isEmpty() -> Hint("Nothing here.")
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(end = 8.dp)) {
+                items(items, key = { it.key }) { item ->
+                    ChatRow(item, session, selected = item.key == selectedKey, showNetworks = model.network == null, onClick = { onSelect(item) })
+                }
+            }
+            VerticalScrollbar(
+                adapter = rememberScrollbarAdapter(listState),
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp),
             )
         }
-        LazyColumn(state = listState, modifier = Modifier.weight(1f)) {
-            items(items, key = { it.key }) { item ->
-                ChatRow(item, session, selected = item.key == selectedKey, onClick = { onSelect(item) })
+    }
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(
+        text,
+        modifier = Modifier.padding(16.dp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+}
+
+/** Funnel button: one dropdown for the chat-type filter and the sort order. */
+@Composable
+private fun FilterMenu(model: ChatListModel) {
+    var open by remember { mutableStateOf(false) }
+    val active = model.filter != RoomFilter.All || model.sort != ChatListSort.Recent
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(
+                Icons.Default.FilterList,
+                contentDescription = "Filter and sort",
+                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            MenuHeading("Show")
+            RoomFilter.entries.forEach { f ->
+                CheckItem(f.label, checked = model.filter == f) { model.filter = f; open = false }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            MenuHeading("Sort by")
+            ChatListSort.entries.forEach { s ->
+                CheckItem(s.label, checked = model.sort == s) { model.sort = s; open = false }
             }
         }
     }
 }
 
 @Composable
-private fun Header(
-    state: AppState.LoggedIn,
-    onShowScheduled: () -> Unit,
-    onVerify: () -> Unit,
-    onSignOut: () -> Unit,
-) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Chats", style = MaterialTheme.typography.titleLarge)
-            Text(
-                syncLabel(state.syncState, state.userId),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        var menu by remember { mutableStateOf(false) }
-        Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "Menu") }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Scheduled messages") }, onClick = { menu = false; onShowScheduled() })
-                DropdownMenuItem(text = { Text("Verify this PC") }, onClick = { menu = false; onVerify() })
-                DropdownMenuItem(
-                    text = { Text(if (state.signingOut) "Signing out…" else "Sign out") },
-                    enabled = !state.signingOut,
-                    onClick = { menu = false; onSignOut() },
-                )
-            }
-        }
+private fun MenuHeading(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun CheckItem(text: String, checked: Boolean, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(text) },
+        onClick = onClick,
+        leadingIcon = {
+            if (checked) Icon(Icons.Default.Check, contentDescription = null) else Spacer(Modifier.size(24.dp))
+        },
+    )
+}
+
+/** "Unread · Name A–Z  ✕" under the search box, so a forgotten filter is visible. */
+@Composable
+private fun ActiveFilterLine(model: ChatListModel) {
+    val parts = buildList {
+        if (model.filter != RoomFilter.All) add(model.filter.label)
+        if (model.sort != ChatListSort.Recent) add(model.sort.label)
+    }
+    if (parts.isEmpty()) return
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            parts.joinToString(" · "),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            "Reset",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                model.filter = RoomFilter.All
+                model.sort = ChatListSort.Recent
+            }.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
     }
 }
 
@@ -169,21 +253,34 @@ private fun syncLabel(sync: SyncServiceState?, userId: String): String = when (s
 }
 
 @Composable
-private fun ChatRow(item: ChatListItem, session: MatrixSession, selected: Boolean, onClick: () -> Unit) {
+private fun ChatRow(item: ChatListItem, session: MatrixSession, selected: Boolean, showNetworks: Boolean, onClick: () -> Unit) {
     val room = item.primary
-    val bg = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.background
+    val bg = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 1.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(item.name, item.avatarUrl, session.media, size = 44.dp)
-        Spacer(Modifier.width(12.dp))
+        Box {
+            Avatar(item.name, item.avatarUrl, session.media, size = 42.dp)
+            if (showNetworks) {
+                // Logos on the avatar's corner, Beeper-style, instead of words that ran off the row.
+                val shown = ChatListOrdering.networks(item, session.userId).filter { it != Network.Matrix }.distinct().take(3)
+                shown.forEachIndexed { i, n ->
+                    NetworkIcon(
+                        n,
+                        size = 16.dp,
+                        modifier = Modifier.align(Alignment.BottomEnd).offset(x = 3.dp - (i * 11).dp, y = 3.dp),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -192,42 +289,36 @@ private fun ChatRow(item: ChatListItem, session: MatrixSession, selected: Boolea
                     fontWeight = if (item.hasUnread) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f),
                 )
-                val labels = ChatListOrdering.networks(item, session.userId).filter { it != Network.Matrix }
-                if (labels.isNotEmpty()) {
+                room.lastMessageTimestampMillis?.let {
                     Spacer(Modifier.width(6.dp))
-                    Text(
-                        labels.joinToString(" · ") { it.label },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                    )
+                    Text(formatListTimestamp(it), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
             }
-            val preview = when {
-                room.isInvite -> "Invitation"
-                room.lastMessage == null -> ""
-                room.lastMessageSender != null && !room.isOneToOne -> "${room.lastMessageSender}: ${room.lastMessage}"
-                else -> room.lastMessage
-            }
-            Text(
-                preview.orEmpty(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            room.lastMessageTimestampMillis?.let {
-                Text(formatListTimestamp(it), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            when {
-                item.unreadMentions > 0 -> Badge(containerColor = MaterialTheme.colorScheme.error) { Text("@${item.unreadMentions}") }
-                item.unreadMessages > 0 && !room.isMuted -> Badge { Text("${item.unreadMessages}") }
-                item.isMarkedUnread -> Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val preview = when {
+                    room.isInvite -> "Invitation"
+                    room.lastMessage == null -> ""
+                    room.lastMessageSender != null && !room.isOneToOne -> "${room.lastMessageSender}: ${room.lastMessage}"
+                    else -> room.lastMessage
+                }
+                Text(
+                    preview.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                when {
+                    item.unreadMentions > 0 -> Badge(containerColor = MaterialTheme.colorScheme.error) { Text("@${item.unreadMentions}") }
+                    item.unreadMessages > 0 && !room.isMuted -> Badge { Text(countLabel(item.unreadMessages)) }
+                    item.isMarkedUnread -> Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                }
             }
         }
     }
 }
+
+fun countLabel(n: Int): String = if (n > 99) "99+" else n.toString()
