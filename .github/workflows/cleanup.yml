@@ -1,0 +1,119 @@
+name: Clean up CI storage
+
+# Debug builds leave ~200 MB APK artifacts and per-branch Gradle caches
+# behind. Artifacts count against the repo's small Actions storage quota
+# (it filled up on 2026-12-17 and turned every build red), so this tidies
+# up straight after each Android/Windows run, when a PR closes, and once a
+# day as a safety net.
+#
+# What it removes:
+# - artifacts of branches that have no open PR (main excepted)
+# - all but the newest artifact of each name on a branch
+# - caches of closed PRs and of branches that have no open PR (main excepted)
+#
+# Kept: main's caches (the 50-minute Windows SDK DLL lives there) and the
+# latest artifact of each open PR and of main. Release assets (nightly APK,
+# Windows installers) aren't Actions storage and are never touched.
+#
+# workflow_run and schedule only fire from the workflow file on main.
+on:
+  workflow_run:
+    workflows: [Android, Windows]
+    types: [completed]
+  pull_request_target:
+    types: [closed]
+  schedule:
+    - cron: '17 18 * * *'  # 04:17 Brisbane
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List what would be deleted without deleting it
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+  pull-requests: read
+
+concurrency:
+  group: ci-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # No checkout: pull_request_target runs with write access, so never run PR code here.
+      - uses: actions/github-script@v7
+        env:
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const dryRun = process.env.DRY_RUN === 'true';
+            const keepBranches = new Set(['main']);
+            const mb = (b) => `${(b / 1024 / 1024).toFixed(1)} MB`;
+
+            const openPrs = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: 'open', per_page: 100,
+            });
+            const liveBranches = new Set([...keepBranches, ...openPrs.map((p) => p.head.ref)]);
+            const livePrRefs = new Set(openPrs.map((p) => `refs/pull/${p.number}/merge`));
+            core.info(`Open PR branches: ${[...liveBranches].join(', ')}`);
+
+            // --- Artifacts ---------------------------------------------------
+            const artifacts = (await github.paginate(github.rest.actions.listArtifactsForRepo, {
+              owner, repo, per_page: 100,
+            })).filter((a) => !a.expired);
+            // Newest first, so the first one seen per (branch, name) is kept.
+            artifacts.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+            const seen = new Set();
+            let artifactCount = 0, artifactBytes = 0;
+            for (const a of artifacts) {
+              const branch = a.workflow_run?.head_branch ?? '';
+              const slot = `${branch}\u0000${a.name}`;
+              let reason = null;
+              if (!liveBranches.has(branch)) reason = `branch "${branch}" has no open PR`;
+              else if (seen.has(slot)) reason = `older copy on "${branch}"`;
+              seen.add(slot);
+              if (!reason) continue;
+              core.info(`${dryRun ? '[dry run] ' : ''}Delete artifact ${a.name} #${a.id} (${mb(a.size_in_bytes)}): ${reason}`);
+              if (!dryRun) {
+                try {
+                  await github.rest.actions.deleteArtifact({ owner, repo, artifact_id: a.id });
+                } catch (e) {
+                  if (e.status !== 404) throw e;  // already gone (another cleanup run)
+                }
+              }
+              artifactCount++; artifactBytes += a.size_in_bytes;
+            }
+
+            // --- Caches ------------------------------------------------------
+            const caches = await github.paginate(github.rest.actions.getActionsCacheList, {
+              owner, repo, per_page: 100,
+            });
+            let cacheCount = 0, cacheBytes = 0;
+            for (const c of caches) {
+              const ref = c.ref ?? '';
+              let reason = null;
+              const pr = ref.match(/^refs\/pull\/(\d+)\/merge$/);
+              const head = ref.match(/^refs\/heads\/(.+)$/);
+              if (pr && !livePrRefs.has(ref)) reason = `PR #${pr[1]} is closed`;
+              else if (head && !liveBranches.has(head[1])) reason = `branch "${head[1]}" has no open PR`;
+              if (!reason) continue;
+              core.info(`${dryRun ? '[dry run] ' : ''}Delete cache ${c.key} (${mb(c.size_in_bytes)}): ${reason}`);
+              if (!dryRun) {
+                try {
+                  await github.rest.actions.deleteActionsCacheById({ owner, repo, cache_id: c.id });
+                } catch (e) {
+                  if (e.status !== 404) throw e;
+                }
+              }
+              cacheCount++; cacheBytes += c.size_in_bytes;
+            }
+
+            const verb = dryRun ? 'Would free' : 'Freed';
+            const summary = `${verb} ${mb(artifactBytes)} in ${artifactCount} artifacts and ${mb(cacheBytes)} in ${cacheCount} caches.`;
+            core.info(summary);
+            await core.summary.addHeading('CI storage cleanup').addRaw(summary).write();
