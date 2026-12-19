@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.MarkChatRead
 import androidx.compose.material.icons.outlined.MarkChatUnread
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.NotificationsPaused
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
@@ -90,6 +91,7 @@ import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.rooms.NotificationLevel
 import app.nectar.core.matrix.rooms.RoomFilter
 import app.nectar.core.matrix.rooms.RoomSummary
+import app.nectar.push.LowPriorityRooms
 import app.nectar.push.PushStatus
 import app.nectar.shortcuts.ChatShortcuts
 import app.nectar.ui.components.ActionRunner
@@ -733,6 +735,31 @@ private fun ChatActionsSheet(
             SettingsRow(Icons.Outlined.Notifications, "Unmute", onClick = { act("Couldn't unmute") { it.setNotificationLevel(NotificationLevel.Default) } })
         } else {
             SettingsRow(Icons.Outlined.NotificationsOff, "Mute", onClick = { act("Couldn't mute") { it.setNotificationLevel(NotificationLevel.Mute) } })
+        }
+        val lowPriority = item.rooms.all { it.isLowPriority }
+        val sheetContext = androidx.compose.ui.platform.LocalContext.current
+        fun setLowPriority(low: Boolean) {
+            item.rooms.forEach { LowPriorityRooms.set(sheetContext, it.roomId, low) }
+            act("Couldn't update") { it.setLowPriority(low) }
+        }
+        if (lowPriority) {
+            SettingsRow(
+                Icons.Outlined.Notifications,
+                "Remove low priority",
+                subtitle = "Notifications pop up and make a sound again",
+                onClick = { setLowPriority(false) },
+            )
+        } else {
+            SettingsRow(
+                Icons.Outlined.NotificationsPaused,
+                "Low priority",
+                subtitle = if (item.rooms.any { it.isFavourite }) {
+                    "Notify silently, in the Silent section. Removes it from favourites"
+                } else {
+                    "Notify silently, in the Silent section"
+                },
+                onClick = { setLowPriority(true) },
+            )
         }
         if (onLinkContact != null) {
             SettingsRow(

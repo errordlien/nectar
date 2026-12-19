@@ -165,6 +165,7 @@ class PushManager(
         GooglePush.setEnabled(false)
         prefs.edit().remove(KEY_ENDPOINT).remove(KEY_GATEWAY).remove(KEY_APP_ID).apply()
         messages.clearAll()
+        LowPriorityRooms.clear(context)
         _status.value = PushStatus.Idle
     }
 
@@ -423,7 +424,22 @@ class PushManager(
             }
         }
         notification ?: return
-        withContext(Dispatchers.Main) { show(notification, push?.userId) }
+        val lowPriority = isLowPriority(push, notification.roomId)
+        withContext(Dispatchers.Main) { show(notification, push?.userId, lowPriority) }
+    }
+
+    /**
+     * Whether [roomId] is a low-priority chat, whose notifications go to the
+     * silent section. Asks the session's store when it's ready (and remembers
+     * the answer), otherwise uses what was last remembered.
+     */
+    private suspend fun isLowPriority(push: MatrixPush?, roomId: String): Boolean {
+        val known = push?.let { withTimeoutOrNull(LOW_PRIORITY_LOOKUP_MS) { it.isLowPriority(roomId) } }
+        if (known != null) {
+            LowPriorityRooms.set(context, roomId, known)
+            return known
+        }
+        return LowPriorityRooms.contains(context, roomId)
     }
 
     private class Fetched(val notification: PushNotification?)
@@ -448,20 +464,21 @@ class PushManager(
                             prefs.edit().putLong(KEY_SYNC_SEEN, ts).apply()
                         }
                     }
-                    show(notification, push.userId)
+                    // Looking up the room's tag is a store read, so it runs off the SDK's callback thread.
+                    scope.launch { show(notification, push.userId, isLowPriority(push, notification.roomId)) }
                 }
             }
         }
     }
 
-    private fun show(notification: PushNotification, ownUserId: String?) {
+    private fun show(notification: PushNotification, ownUserId: String?, lowPriority: Boolean) {
         // Calls ring even in the open chat; messages there are already on screen.
         if (notification !is PushNotification.Call && isRoomVisible(notification.roomId)) return
         when (notification) {
             is PushNotification.Call -> calls.onSignal(notification.signal)
-            is PushNotification.Message -> messages.show(notification, ownUserId ?: "")
+            is PushNotification.Message -> messages.show(notification, ownUserId ?: "", lowPriority)
             is PushNotification.Invite -> messages.showInvite(notification)
-            is PushNotification.Fallback -> messages.showFallback(notification.roomId, notification.eventId)
+            is PushNotification.Fallback -> messages.showFallback(notification.roomId, notification.eventId, lowPriority)
         }
     }
 
@@ -799,6 +816,8 @@ class PushManager(
         private const val TRANSPORT_UP = "unifiedpush"
         private const val COLD_START_WAIT_MS = 45_000L
         private const val FETCH_TIMEOUT_MS = 40_000L
+        /** Reading a room's tags from the local store; past this, the remembered answer is used. */
+        private const val LOW_PRIORITY_LOOKUP_MS = 3_000L
         private const val KEY_LAST_PUSH_AT = "last_push_at"
         private const val KEY_LAST_PRIORITY = "last_push_priority"
         private const val PRIORITY_HIGH = "high"
