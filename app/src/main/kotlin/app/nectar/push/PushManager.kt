@@ -9,6 +9,7 @@ import app.nectar.BuildConfig
 import app.nectar.SessionController
 import app.nectar.calls.CallNotifier
 import app.nectar.core.matrix.push.MatrixPush
+import app.nectar.core.matrix.push.MessageRule
 import app.nectar.core.matrix.push.PushGateway
 import app.nectar.core.matrix.push.PushNotification
 import app.nectar.core.matrix.push.PushPayload
@@ -248,8 +249,36 @@ class PushManager(
         scope.launch { registerWithHomeserver(token, MatrixPush.APP_ID_FCM, GooglePush.LABEL) { googleGateway() } }
     }
 
-    fun onFcmMessage(data: Map<String, String>) {
-        PushPayload.fromData(data)?.let(::onPayload)
+    /**
+     * A Google push. [priority] and [originalPriority] are what FCM delivered
+     * and what the sender asked for (RemoteMessage.PRIORITY_*), kept for the
+     * troubleshooter: normal priority waits while the phone is idle.
+     */
+    fun onFcmMessage(data: Map<String, String>, priority: Int, originalPriority: Int) {
+        val payload = PushPayload.fromData(data) ?: return
+        val eventId = payload.eventId
+        if (eventId != null && !eventId.startsWith(TEST_EVENT_PREFIX) && !payload.isBadgeOnly) {
+            val value = when {
+                priority == FCM_PRIORITY_HIGH -> PRIORITY_HIGH
+                originalPriority == FCM_PRIORITY_HIGH -> PRIORITY_LOWERED
+                else -> PRIORITY_NORMAL
+            }
+            prefs.edit().putString(KEY_LAST_PRIORITY, value).apply()
+        }
+        onPayload(payload)
+    }
+
+    /** Switches the account's ordinary-message rule to notify with a sound (see [app.nectar.core.matrix.push.MessageRule]). */
+    suspend fun makeMessagesInstant(): Boolean {
+        val push = sessions.push.value ?: return false
+        return try {
+            push.makeMessageRuleLoud()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun registerGoogle() {
@@ -354,7 +383,11 @@ class PushManager(
         PushPayload.parse(content.decodeToString())?.let(::onPayload)
     }
 
-    /** A push arrived. Runs the fetch under a wake lock; the connector only holds one for 10 s. */
+    /**
+     * A push arrived. The fetch runs in [PushFetchWorker], not here: the push
+     * services return straight away, and a closed app's process is then frozen
+     * or killed before a plain coroutine could finish.
+     */
     private fun onPayload(payload: PushPayload) {
         val eventId = payload.eventId
         if (eventId != null && eventId.startsWith(TEST_EVENT_PREFIX)) {
@@ -367,31 +400,33 @@ class PushManager(
         if (payload.isBadgeOnly) return
         val roomId = payload.roomId ?: return
         if (eventId == null) return
-        val wakeLock = (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nectar:push")
-            .apply { acquire(FETCH_WAKE_MS) }
-        scope.launch {
-            try {
-                val push = sessions.awaitPush()
-                val notification = if (push == null) {
+        PushFetchWorker.enqueue(context, roomId, eventId)
+    }
+
+    /** Fetches a pushed event and shows it; called by [PushFetchWorker]. */
+    suspend fun fetchAndShow(roomId: String, eventId: String) {
+        // A cold start restores the session and sets up sync first, which can be slow.
+        val push = sessions.awaitPush(COLD_START_WAIT_MS)
+        val notification = if (push == null) {
+            PushNotification.Fallback(roomId, eventId)
+        } else {
+            withContext(Dispatchers.IO) {
+                try {
+                    // Outer null: timed out (notify vaguely). Inner null: push rules said don't notify.
+                    val fetched = withTimeoutOrNull(FETCH_TIMEOUT_MS) { Fetched(push.fetch(roomId, eventId)) }
+                    if (fetched == null) PushNotification.Fallback(roomId, eventId) else fetched.notification
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
                     PushNotification.Fallback(roomId, eventId)
-                } else {
-                    withContext(Dispatchers.IO) {
-                        try {
-                            push.fetch(roomId, eventId)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            PushNotification.Fallback(roomId, eventId)
-                        }
-                    }
                 }
-                notification?.let { show(it, push?.userId) }
-            } finally {
-                if (wakeLock.isHeld) wakeLock.release()
             }
         }
+        notification ?: return
+        withContext(Dispatchers.Main) { show(notification, push?.userId) }
     }
+
+    private class Fetched(val notification: PushNotification?)
 
     /**
      * Notify from sync as well as push, for as long as this account's session
@@ -461,6 +496,17 @@ class PushManager(
                     if (google) "" else " Your push app (e.g. ntfy) needs this too.",
         )
 
+        val restricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            (context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isBackgroundRestricted
+        if (restricted) {
+            checks += PushCheck(
+                "Background use",
+                false,
+                "Nectar's battery use is set to Restricted, so Android stops it from getting pushes while it's closed. " +
+                    "Set it to Unrestricted (or Optimised) in Nectar's Android settings → Battery.",
+            )
+        }
+
         if (google) {
             checks += PushCheck(
                 "Google Play services",
@@ -527,6 +573,7 @@ class PushManager(
         }
 
         checks += testPush(endpoint, gateway, appId, google)
+        if (google && push != null) checks += priorityCheck(push)
 
         val last = prefs.getLong(KEY_LAST_PUSH_AT, 0L)
         checks += PushCheck(
@@ -541,6 +588,48 @@ class PushManager(
         )
         checks += syncCheck()
         return checks
+    }
+
+    /**
+     * Whether ordinary messages (unencrypted group chats, most bridged chats)
+     * push as high priority. Normal-priority Google pushes are held while the
+     * phone is idle, which looks exactly like "no notifications when the app
+     * is closed".
+     */
+    private suspend fun priorityCheck(push: MatrixPush): PushCheck {
+        val last = when (prefs.getString(KEY_LAST_PRIORITY, null)) {
+            PRIORITY_HIGH -> " The last message push arrived as high priority."
+            PRIORITY_NORMAL -> " The last message push arrived as normal priority, so it may have waited."
+            PRIORITY_LOWERED -> " Google lowered the last message push to normal priority: this happens when " +
+                "high-priority pushes often don't show a notification (e.g. unread-count updates)."
+            else -> ""
+        }
+        val rule = try {
+            push.messageRule()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return PushCheck(INSTANT_CHECK, null, "Couldn't read your account's push rules: ${e.message ?: e}.$last")
+        }
+        return when (rule) {
+            MessageRule.LOUD -> PushCheck(
+                INSTANT_CHECK,
+                if (prefs.getString(KEY_LAST_PRIORITY, null) == PRIORITY_LOWERED) null else true,
+                "Messages in group and bridged chats push as high priority.$last",
+            )
+            MessageRule.QUIET -> PushCheck(
+                INSTANT_CHECK,
+                false,
+                "Your account notifies for group and bridged chats without a sound, so Synapse sends those pushes " +
+                    "as low priority (unless the chat is encrypted) and Android holds them while the phone is idle, " +
+                    "sometimes for hours. Tap \"Make all chats push instantly\" below.$last",
+            )
+            MessageRule.OFF -> PushCheck(
+                INSTANT_CHECK,
+                null,
+                "Your account is set not to notify for ordinary messages in group and bridged chats, so they never push.$last",
+            )
+        }
     }
 
     private fun syncCheck() = PushCheck(
@@ -696,21 +785,32 @@ class PushManager(
 
     private fun deviceName() = "Nectar on ${Build.MANUFACTURER} ${Build.MODEL}".trim()
 
-    private companion object {
-        const val KEY_ENDPOINT = "endpoint"
-        const val KEY_GATEWAY = "gateway"
-        const val KEY_OFF = "off"
-        const val KEY_APP_ID = "app_id"
-        const val KEY_TRANSPORT = "transport"
-        const val KEY_FCM_GATEWAY = "fcm_gateway"
-        const val TRANSPORT_GOOGLE = "google"
-        const val TRANSPORT_UP = "unifiedpush"
-        const val FETCH_WAKE_MS = 60_000L
-        const val KEY_LAST_PUSH_AT = "last_push_at"
-        const val KEY_SYNC_SEEN = "sync_seen"
-        const val SYNC_LOOKBACK_MS = 6 * 60 * 60 * 1000L
-        const val TEST_EVENT_PREFIX = "\$nectar_push_test_"
-        const val TEST_ROOM_ID = "!nectar_push_test:nectar.invalid"
-        const val TEST_WAIT_MS = 20_000L
+    companion object {
+        /** Title of the troubleshooter line that [makeMessagesInstant] fixes. */
+        const val INSTANT_CHECK = "Instant delivery"
+
+        private const val KEY_ENDPOINT = "endpoint"
+        private const val KEY_GATEWAY = "gateway"
+        private const val KEY_OFF = "off"
+        private const val KEY_APP_ID = "app_id"
+        private const val KEY_TRANSPORT = "transport"
+        private const val KEY_FCM_GATEWAY = "fcm_gateway"
+        private const val TRANSPORT_GOOGLE = "google"
+        private const val TRANSPORT_UP = "unifiedpush"
+        private const val COLD_START_WAIT_MS = 45_000L
+        private const val FETCH_TIMEOUT_MS = 40_000L
+        private const val KEY_LAST_PUSH_AT = "last_push_at"
+        private const val KEY_LAST_PRIORITY = "last_push_priority"
+        private const val PRIORITY_HIGH = "high"
+        private const val PRIORITY_NORMAL = "normal"
+        private const val PRIORITY_LOWERED = "lowered"
+
+        // RemoteMessage.PRIORITY_HIGH; kept here so this file needs no Firebase import.
+        private const val FCM_PRIORITY_HIGH = 1
+        private const val KEY_SYNC_SEEN = "sync_seen"
+        private const val SYNC_LOOKBACK_MS = 6 * 60 * 60 * 1000L
+        private const val TEST_EVENT_PREFIX = "\$nectar_push_test_"
+        private const val TEST_ROOM_ID = "!nectar_push_test:nectar.invalid"
+        private const val TEST_WAIT_MS = 20_000L
     }
 }

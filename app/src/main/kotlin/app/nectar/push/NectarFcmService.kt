@@ -17,6 +17,6 @@ class NectarFcmService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
-        push.onFcmMessage(message.data)
+        push.onFcmMessage(message.data, message.priority, message.originalPriority)
     }
 }
