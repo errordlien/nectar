@@ -43,18 +43,18 @@ import kotlinx.coroutines.launch
 
 /** Shown while this device can't read encrypted history yet. */
 @Composable
-fun SecurityBanner(session: MatrixSession, onEnterRecoveryKey: () -> Unit) {
+fun SecurityBanner(session: MatrixSession, onVerify: () -> Unit) {
     val state by session.security.state.collectAsState()
     if (!state.needsVerification) return
     Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "This PC isn't verified yet, so older encrypted messages can't be read. " +
-                    "Enter your recovery key to unlock them.",
+                    "Verify it with another device or your recovery key.",
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            TextButton(onClick = onEnterRecoveryKey) { Text("Enter recovery key") }
+            TextButton(onClick = onVerify) { Text("Verify") }
             TextButton(onClick = session.security::skipPrompt) { Text("Later") }
         }
     }

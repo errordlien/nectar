@@ -30,6 +30,8 @@ import app.nectar.core.matrix.AppState
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.SessionController
 import app.nectar.core.matrix.contacts.ChatListItem
+import app.nectar.core.matrix.security.DeviceTrust
+import app.nectar.core.matrix.security.VerificationStep
 
 @Composable
 fun NectarDesktopApp(controller: SessionController, onVisibleRoomChanged: (String?) -> Unit) {
@@ -68,10 +70,16 @@ private fun SignedIn(
     var selected by remember(session) { mutableStateOf<ChatListItem?>(null) }
     var showScheduled by remember { mutableStateOf(false) }
     var showRecovery by remember { mutableStateOf(false) }
+    var showConfirm by remember { mutableStateOf(false) }
+    val security by session.security.state.collectAsState()
+    val verifyStep by session.security.verification.step.collectAsState()
+    // Ask once per run, like Android's "Confirm it's you"; "Later" hides it.
+    LaunchedEffect(security.needsVerification) { if (security.needsVerification) showConfirm = true }
+    LaunchedEffect(showConfirm) { if (showConfirm) session.security.refreshOtherDevices() }
     LaunchedEffect(selected?.primary?.roomId) { onVisibleRoomChanged(selected?.primary?.roomId) }
 
     Column(Modifier.fillMaxSize()) {
-        SecurityBanner(session, onEnterRecoveryKey = { showRecovery = true })
+        SecurityBanner(session, onVerify = { showConfirm = true })
         Row(Modifier.fillMaxSize()) {
             ChatListPane(
                 state = state,
@@ -79,7 +87,7 @@ private fun SignedIn(
                 selectedKey = selected?.key,
                 onSelect = { selected = it },
                 onShowScheduled = { showScheduled = true },
-                onEnterRecoveryKey = { showRecovery = true },
+                onVerify = { showConfirm = true },
                 onSignOut = { controller.logout() },
                 modifier = Modifier.width(360.dp).fillMaxHeight(),
             )
@@ -101,7 +109,20 @@ private fun SignedIn(
         }
     }
     if (showScheduled) ScheduledDialog(session, onDismiss = { showScheduled = false })
+    if (showConfirm && security.device != DeviceTrust.Verified && verifyStep is VerificationStep.Idle && !showRecovery) {
+        ConfirmIdentityDialog(
+            hasOtherDevices = security.hasOtherDevices,
+            onVerifyWithDevice = {
+                showConfirm = false
+                session.security.verification.verifyThisDevice()
+            },
+            onEnterRecoveryKey = { showConfirm = false; showRecovery = true },
+            onDismiss = { showConfirm = false; session.security.skipPrompt() },
+        )
+    }
     if (showRecovery) RecoveryKeyDialog(session, onDismiss = { showRecovery = false })
+    // Also pops up when another device asks to verify this PC.
+    VerificationDialog(session.security.verification)
 }
 
 @Composable
