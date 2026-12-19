@@ -20,6 +20,7 @@ import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.core.matrix.SessionController
 import app.nectar.desktop.ui.MissingSdkScreen
 import app.nectar.desktop.ui.NectarDesktopApp
+import app.nectar.desktop.ui.ShortcutRouter
 import app.nectar.desktop.ui.NectarTheme
 import java.awt.Desktop
 import java.awt.event.WindowAdapter
@@ -104,9 +105,11 @@ fun main() {
             },
         )
 
+        val shortcuts = remember { ShortcutRouter() }
         Window(
             onCloseRequest = { visible = false },
             visible = visible,
+            onPreviewKeyEvent = { shortcuts.handle(it) },
             state = windowState,
             title = "Nectar",
             icon = icon,
@@ -122,6 +125,7 @@ fun main() {
             NectarTheme {
                 NectarDesktopApp(
                     controller = controller,
+                    shortcuts = shortcuts,
                     onVisibleRoomChanged = { notifier.visibleRoomId = it },
                 )
             }

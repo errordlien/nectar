@@ -1,0 +1,241 @@
+package app.nectar.desktop.ui
+
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.TooltipArea
+import androidx.compose.foundation.TooltipPlacement
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.dp
+import app.nectar.core.matrix.contacts.Network
+
+/** Unread chats on one network (or all), for the rail's badges. */
+data class RailCount(val unread: Int, val mentions: Int)
+
+/**
+ * The far-left column, Discord-style: Nectar ("all networks") at the top,
+ * then one logo button per network you have chats on. The picked one gets
+ * a pill on its left edge and a squarer shape; hovering shows its name.
+ * Tools sit at the bottom.
+ */
+@Composable
+fun NetworkRail(
+    networks: List<Network>,
+    selected: Network?,
+    counts: Map<Network?, RailCount>,
+    signingOut: Boolean,
+    onSelect: (Network?) -> Unit,
+    onQuickSwitch: () -> Unit,
+    onShowScheduled: () -> Unit,
+    onShowShortcuts: () -> Unit,
+    onVerify: () -> Unit,
+    onSignOut: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier.width(72.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        val scroll = rememberScrollState()
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(scroll).padding(vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RailButton(
+                    label = "All networks  (Ctrl+0)",
+                    selected = selected == null,
+                    count = counts[null],
+                    onClick = { onSelect(null) },
+                ) { shape ->
+                    Box(Modifier.size(48.dp).clip(shape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                        Image(painterResource("nectar.png"), contentDescription = "All networks", modifier = Modifier.size(34.dp))
+                    }
+                }
+                HorizontalDivider(Modifier.width(32.dp))
+                networks.forEachIndexed { i, n ->
+                    val hint = if (i < 9) "  (Ctrl+${i + 1})" else ""
+                    RailButton(
+                        label = n.label + hint,
+                        selected = selected == n,
+                        count = counts[n],
+                        onClick = { onSelect(n) },
+                    ) { shape -> NetworkIcon(n, size = 48.dp, modifier = Modifier.clip(shape), shape = shape) }
+                }
+            }
+            VerticalScrollbar(
+                adapter = rememberScrollbarAdapter(scroll),
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+            )
+        }
+        HorizontalDivider(Modifier.width(32.dp))
+        Column(
+            Modifier.padding(vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            ToolButton(Icons.Default.Search, "Jump to a chat  (Ctrl+K)", onQuickSwitch)
+            ToolButton(Icons.Default.Schedule, "Scheduled messages", onShowScheduled)
+            ToolButton(Icons.Default.Keyboard, "Keyboard shortcuts  (Ctrl+/)", onShowShortcuts)
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                ToolButton(Icons.Default.Settings, "Settings") { menu = true }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Verify this PC") }, onClick = { menu = false; onVerify() })
+                    DropdownMenuItem(
+                        text = { Text(if (signingOut) "Signing out…" else "Sign out") },
+                        enabled = !signingOut,
+                        onClick = { menu = false; onSignOut() },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RailButton(
+    label: String,
+    selected: Boolean,
+    count: RailCount?,
+    onClick: () -> Unit,
+    icon: @Composable (RoundedCornerShape) -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val corner by animateDpAsState(if (selected || hovered) 16.dp else 24.dp)
+    val unread = (count?.unread ?: 0) > 0
+    val pill by animateDpAsState(
+        when {
+            selected -> 40.dp
+            hovered -> 20.dp
+            unread -> 8.dp
+            else -> 0.dp
+        },
+    )
+    Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+        // Selection pill on the left edge.
+        Box(
+            Modifier
+                .align(Alignment.CenterStart)
+                .width(4.dp)
+                .height(pill)
+                .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+                .background(MaterialTheme.colorScheme.onSurface),
+        )
+        RailTooltip(label) {
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .hoverable(interaction)
+                    .pointerHoverIcon(PointerIcon.Hand)
+                    .clip(RoundedCornerShape(corner))
+                    .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            ) {
+                icon(RoundedCornerShape(corner))
+                count?.let { c ->
+                    when {
+                        c.mentions > 0 -> Badge(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp),
+                        ) { Text("@${countLabel(c.mentions)}") }
+                        c.unread > 0 -> Badge(
+                            modifier = Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp),
+                        ) { Text(countLabel(c.unread)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    RailTooltip(label) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .pointerHoverIcon(PointerIcon.Hand)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** A name bubble to the right of a rail button, like Discord's server names. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun RailTooltip(label: String, content: @Composable () -> Unit) {
+    TooltipArea(
+        tooltip = {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.inverseSurface,
+                shadowElevation = 4.dp,
+            ) {
+                Text(
+                    label,
+                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        },
+        delayMillis = 250,
+        tooltipPlacement = TooltipPlacement.ComponentRect(
+            anchor = Alignment.CenterEnd,
+            alignment = Alignment.CenterEnd,
+            offset = DpOffset(10.dp, 0.dp),
+        ),
+        content = content,
+    )
+}

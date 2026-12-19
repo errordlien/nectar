@@ -9,6 +9,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import app.nectar.core.matrix.contacts.ChatListGrouping
+import app.nectar.core.matrix.contacts.ChatListOrdering
+import app.nectar.core.matrix.contacts.Network
+import kotlinx.coroutines.launch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -34,7 +48,11 @@ import app.nectar.core.matrix.security.DeviceTrust
 import app.nectar.core.matrix.security.VerificationStep
 
 @Composable
-fun NectarDesktopApp(controller: SessionController, onVisibleRoomChanged: (String?) -> Unit) {
+fun NectarDesktopApp(
+    controller: SessionController,
+    shortcuts: ShortcutRouter,
+    onVisibleRoomChanged: (String?) -> Unit,
+) {
     val state by controller.state.collectAsState()
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         when (val s = state) {
@@ -52,7 +70,7 @@ fun NectarDesktopApp(controller: SessionController, onVisibleRoomChanged: (Strin
                         }
                     }
                 } else {
-                    SignedIn(s, current, controller, onVisibleRoomChanged)
+                    SignedIn(s, current, controller, shortcuts, onVisibleRoomChanged)
                 }
                 LogoutWarning(s, controller)
             }
@@ -60,17 +78,29 @@ fun NectarDesktopApp(controller: SessionController, onVisibleRoomChanged: (Strin
     }
 }
 
+/**
+ * Window-wide keyboard shortcuts. Main.kt feeds the window's key events in;
+ * the signed-in screen installs the handler.
+ */
+class ShortcutRouter {
+    internal var handler: (KeyEvent) -> Boolean = { false }
+    fun handle(event: KeyEvent): Boolean = handler(event)
+}
+
 @Composable
 private fun SignedIn(
     state: AppState.LoggedIn,
     session: MatrixSession,
     controller: SessionController,
+    shortcuts: ShortcutRouter,
     onVisibleRoomChanged: (String?) -> Unit,
 ) {
     var selected by remember(session) { mutableStateOf<ChatListItem?>(null) }
     var showScheduled by remember { mutableStateOf(false) }
     var showRecovery by remember { mutableStateOf(false) }
     var showConfirm by remember { mutableStateOf(false) }
+    var showSwitcher by remember { mutableStateOf(false) }
+    var showShortcuts by remember { mutableStateOf(false) }
     val security by session.security.state.collectAsState()
     val verifyStep by session.security.verification.step.collectAsState()
     // Ask once per run, like Android's "Confirm it's you"; "Later" hides it.
@@ -78,29 +108,106 @@ private fun SignedIn(
     LaunchedEffect(showConfirm) { if (showConfirm) session.security.refreshOtherDevices() }
     LaunchedEffect(selected?.primary?.roomId) { onVisibleRoomChanged(selected?.primary?.roomId) }
 
+    val model = remember(session) { ChatListModel() }
+    val rooms by session.rooms.state.collectAsState()
+    val contacts by session.contacts.state.collectAsState()
+    LaunchedEffect(model.filter, model.query) { session.rooms.setFilter(model.filter, model.query) }
+    val grouped = remember(rooms, contacts) { ChatListGrouping.group(rooms.rooms, contacts) }
+    val networks = remember(grouped) { ChatListOrdering.availableNetworks(grouped, session.userId) }
+    // A network that has no chats left (e.g. after a search) falls back to All.
+    LaunchedEffect(networks) { if (model.network != null && model.network !in networks) model.network = null }
+    val items = remember(grouped, model.network, model.sort) {
+        ChatListOrdering.sort(ChatListOrdering.filter(grouped, model.network, session.userId), model.sort)
+    }
+    val counts = remember(grouped) { railCounts(grouped, session.userId) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    fun open(item: ChatListItem) {
+        selected = item
+        val i = items.indexOfFirst { it.key == item.key }
+        if (i >= 0) scope.launch { listState.animateScrollToItem((i - 3).coerceAtLeast(0)) }
+    }
+
+    fun pickNetwork(n: Network?) {
+        model.network = n
+        scope.launch { listState.scrollToItem(0) }
+    }
+
+    DisposableEffect(shortcuts) {
+        shortcuts.handler = handler@{ e ->
+            if (e.type != KeyEventType.KeyDown) return@handler false
+            when {
+                e.isCtrlPressed && e.key == Key.K -> { showSwitcher = true; true }
+                e.isCtrlPressed && e.key == Key.Slash -> { showShortcuts = true; true }
+                e.isCtrlPressed && e.key == Key.F -> { runCatching { model.searchFocus.requestFocus() }; true }
+                e.isCtrlPressed && e.key == Key.Zero -> { pickNetwork(null); true }
+                e.isCtrlPressed && e.key in digitKeys -> {
+                    networks.getOrNull(digitKeys.indexOf(e.key))?.let { pickNetwork(it) }
+                    true
+                }
+                e.isAltPressed && (e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> {
+                    if (items.isNotEmpty()) {
+                        val cur = items.indexOfFirst { it.key == selected?.key }
+                        val next = when {
+                            cur < 0 -> 0
+                            e.key == Key.DirectionUp -> (cur - 1).coerceAtLeast(0)
+                            else -> (cur + 1).coerceAtMost(items.lastIndex)
+                        }
+                        open(items[next])
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        onDispose { shortcuts.handler = { false } }
+    }
+
     Column(Modifier.fillMaxSize()) {
         SecurityBanner(session, onVerify = { showConfirm = true })
         Row(Modifier.fillMaxSize()) {
-            ChatListPane(
-                state = state,
-                session = session,
-                selectedKey = selected?.key,
-                onSelect = { selected = it },
+            NetworkRail(
+                networks = networks,
+                selected = model.network,
+                counts = counts,
+                signingOut = state.signingOut,
+                onSelect = ::pickNetwork,
+                onQuickSwitch = { showSwitcher = true },
                 onShowScheduled = { showScheduled = true },
+                onShowShortcuts = { showShortcuts = true },
                 onVerify = { showConfirm = true },
                 onSignOut = { controller.logout() },
-                modifier = Modifier.width(360.dp).fillMaxHeight(),
+            )
+            ChatListPane(
+                model = model,
+                items = items,
+                loaded = rooms.loaded,
+                syncState = state.syncState,
+                userId = state.userId,
+                session = session,
+                selectedKey = selected?.key,
+                listState = listState,
+                onSelect = { selected = it },
+                modifier = Modifier.width(320.dp).fillMaxHeight(),
             )
             VerticalDivider()
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 val item = selected
                 if (item == null) {
                     Centered {
-                        Text(
-                            "Pick a chat on the left.",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                "Pick a chat on the left.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                "Ctrl+K jumps to any chat. Ctrl+/ lists every shortcut.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 } else {
                     ConversationPane(session, item, onRoomChanged = onVisibleRoomChanged)
@@ -108,6 +215,20 @@ private fun SignedIn(
             }
         }
     }
+    if (showSwitcher) {
+        QuickSwitcher(
+            items = grouped,
+            session = session,
+            onOpen = {
+                showSwitcher = false
+                // Show it even if the rail was on another network.
+                if (model.network != null && model.network !in ChatListOrdering.networks(it, session.userId)) pickNetwork(null)
+                open(it)
+            },
+            onDismiss = { showSwitcher = false },
+        )
+    }
+    if (showShortcuts) ShortcutsDialog(onDismiss = { showShortcuts = false })
     if (showScheduled) ScheduledDialog(session, onDismiss = { showScheduled = false })
     if (showConfirm && security.device != DeviceTrust.Verified && verifyStep is VerificationStep.Idle && !showRecovery) {
         ConfirmIdentityDialog(
@@ -145,4 +266,21 @@ private fun LogoutWarning(state: AppState.LoggedIn, controller: SessionControlle
 @Composable
 fun Centered(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) { content() }
+}
+
+private val digitKeys = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
+
+/** Unread chats per network for the rail; the null key counts every network. */
+private fun railCounts(items: List<ChatListItem>, ownUserId: String): Map<Network?, RailCount> {
+    val unread = HashMap<Network?, Int>()
+    val mentions = HashMap<Network?, Int>()
+    items.forEach { item ->
+        val isUnread = item.unreadMentions > 0 || (item.unreadMessages > 0 && !item.primary.isMuted)
+        val keys: List<Network?> = listOf(null) + ChatListOrdering.networks(item, ownUserId)
+        keys.distinct().forEach { k ->
+            if (isUnread) unread[k] = (unread[k] ?: 0) + 1
+            if (item.unreadMentions > 0) mentions[k] = (mentions[k] ?: 0) + item.unreadMentions
+        }
+    }
+    return (unread.keys + mentions.keys).associateWith { RailCount(unread[it] ?: 0, mentions[it] ?: 0) }
 }

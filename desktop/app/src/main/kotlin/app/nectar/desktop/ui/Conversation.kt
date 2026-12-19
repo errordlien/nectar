@@ -1,13 +1,21 @@
 package app.nectar.desktop.ui
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -17,15 +25,26 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AddReaction
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -40,6 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -48,8 +69,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.DragData
+import androidx.compose.ui.draganddrop.dragData
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -57,7 +86,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,13 +98,17 @@ import app.nectar.core.matrix.contacts.ChatListItem
 import app.nectar.core.matrix.rooms.RoomSummary
 import app.nectar.core.matrix.timeline.AttachmentKind
 import app.nectar.core.matrix.timeline.ConversationTimeline
+import app.nectar.core.matrix.timeline.EventRef
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.core.matrix.timeline.SendState
 import app.nectar.core.matrix.timeline.TextStyle
 import app.nectar.core.matrix.timeline.TimelineEntry
 import java.awt.FileDialog
 import java.awt.Frame
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
 import java.io.File
+import java.net.URI
 import java.net.URLConnection
 import kotlinx.coroutines.launch
 
@@ -88,23 +124,32 @@ fun ConversationPane(session: MatrixSession, item: ChatListItem, onRoomChanged: 
     LaunchedEffect(room.roomId) { onRoomChanged(room.roomId) }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(item.name, item.avatarUrl, session.media, size = 40.dp)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Avatar(item.name, item.avatarUrl, session.media, size = 36.dp)
             Spacer(Modifier.width(12.dp))
-            Column {
-                Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                item.network(room.roomId)?.let {
-                    Text(it.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                }
+            Text(
+                item.name,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            item.network(room.roomId)?.let {
+                Spacer(Modifier.width(10.dp))
+                NetworkIcon(it, size = 20.dp)
+                Spacer(Modifier.width(6.dp))
+                Text(it.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
         }
         if (item.rooms.size > 1) {
             PrimaryTabRow(selectedTabIndex = roomIndex.coerceAtMost(item.rooms.lastIndex)) {
                 item.rooms.forEachIndexed { i, r ->
+                    val n = item.network(r.roomId)
                     Tab(
                         selected = i == roomIndex,
                         onClick = { roomIndex = i },
-                        text = { Text(item.network(r.roomId)?.label ?: r.name, maxLines = 1) },
+                        text = { Text(n?.label ?: r.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        icon = if (n != null) { { NetworkIcon(n, size = 18.dp) } } else null,
                     )
                 }
             }
@@ -113,7 +158,7 @@ fun ConversationPane(session: MatrixSession, item: ChatListItem, onRoomChanged: 
         if (room.isInvite) {
             InvitePane(session, room)
         } else {
-            RoomTimeline(session, room)
+            RoomTimeline(session, room, item.name)
         }
     }
 }
@@ -144,8 +189,23 @@ private fun InvitePane(session: MatrixSession, room: RoomSummary) {
     }
 }
 
+/** What the composer is doing besides a plain new message. */
+private sealed interface ComposerMode {
+    data object New : ComposerMode
+    data class Reply(val message: TimelineEntry.Message) : ComposerMode
+    data class Edit(val message: TimelineEntry.Message) : ComposerMode
+}
+
+/** Hands a file to the conversation the same way the paperclip does. */
+private suspend fun sendFile(conversation: ConversationTimeline, file: File) {
+    val mime = URLConnection.guessContentTypeFromName(file.name)
+    val size = if (mime?.startsWith("image/") == true) imageSize(file) else null
+    conversation.sendAttachment(file, mime, width = size?.first, height = size?.second)
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun RoomTimeline(session: MatrixSession, room: RoomSummary) {
+private fun RoomTimeline(session: MatrixSession, room: RoomSummary, title: String) {
     var openError by remember(room.roomId) { mutableStateOf<String?>(null) }
     val conversation by produceState<ConversationTimeline?>(null, room.roomId) {
         val opened = runCatching { session.openConversation(room.roomId) }
@@ -154,11 +214,62 @@ private fun RoomTimeline(session: MatrixSession, room: RoomSummary) {
         value = opened
         awaitDispose { opened?.close() }
     }
+    var mode by remember(room.roomId) { mutableStateOf<ComposerMode>(ComposerMode.New) }
+    var dragging by remember(room.roomId) { mutableStateOf(false) }
+    var dropError by remember(room.roomId) { mutableStateOf<String?>(null) }
+    val composerFocus = remember(room.roomId) { FocusRequester() }
+    val scope = rememberCoroutineScope()
     val c = conversation
+
+    // Drop files anywhere on the conversation to send them, like Discord.
+    val dropTarget = remember(c) {
+        object : DragAndDropTarget {
+            override fun onEntered(event: DragAndDropEvent) { dragging = true }
+            override fun onExited(event: DragAndDropEvent) { dragging = false }
+            override fun onEnded(event: DragAndDropEvent) { dragging = false }
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                dragging = false
+                val target = c ?: return false
+                val data = runCatching { event.dragData() }.getOrNull() as? DragData.FilesList ?: return false
+                val files = data.readFiles().mapNotNull { runCatching { File(URI(it)) }.getOrNull() }.filter { it.isFile }
+                if (files.isEmpty()) return false
+                scope.launch {
+                    files.forEach { f ->
+                        runCatching { sendFile(target, f) }.onFailure { dropError = "Couldn't send ${f.name}: ${it.message}" }
+                    }
+                }
+                return true
+            }
+        }
+    }
+
     when {
-        c != null -> Column(Modifier.fillMaxSize()) {
-            Timeline(session, c, Modifier.weight(1f))
-            Composer(session, c, room.roomId)
+        c != null -> Box(
+            Modifier.fillMaxSize().dragAndDropTarget(
+                shouldStartDragAndDrop = { e -> runCatching { e.dragData() is DragData.FilesList }.getOrDefault(false) },
+                target = dropTarget,
+            ),
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                Timeline(
+                    session,
+                    c,
+                    Modifier.weight(1f),
+                    onReply = { mode = ComposerMode.Reply(it); runCatching { composerFocus.requestFocus() } },
+                    onEdit = { mode = ComposerMode.Edit(it); runCatching { composerFocus.requestFocus() } },
+                )
+                dropError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp)) }
+                Composer(
+                    session,
+                    c,
+                    room.roomId,
+                    mode = mode,
+                    onModeChange = { mode = it },
+                    focus = composerFocus,
+                    placeholder = "Message $title",
+                )
+            }
+            if (dragging) DropOverlay(title)
         }
         openError != null -> Centered { Text(openError.orEmpty(), color = MaterialTheme.colorScheme.error) }
         else -> Centered { Text("Opening…", color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -166,13 +277,44 @@ private fun RoomTimeline(session: MatrixSession, room: RoomSummary) {
 }
 
 @Composable
-private fun Timeline(session: MatrixSession, conversation: ConversationTimeline, modifier: Modifier) {
+private fun DropOverlay(title: String) {
+    Box(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f)).padding(32.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp)),
+        ) {
+            Column(Modifier.padding(horizontal = 40.dp, vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.size(8.dp))
+                Text("Drop to send to $title", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** Consecutive messages from one sender within this window share one header. */
+private const val GROUP_WINDOW_MS = 5 * 60 * 1000L
+
+@Composable
+private fun Timeline(
+    session: MatrixSession,
+    conversation: ConversationTimeline,
+    modifier: Modifier,
+    onReply: (TimelineEntry.Message) -> Unit,
+    onEdit: (TimelineEntry.Message) -> Unit,
+) {
     val entries by conversation.entries.collectAsState()
     val reachedStart by conversation.reachedStart.collectAsState()
     val typing by conversation.typing.collectAsState()
     // Newest at the bottom: a reversed list in a reverse layout sticks to the end.
     val reversed = remember(entries) { entries.asReversed() }
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var deleting by remember(conversation) { mutableStateOf<TimelineEntry.Message?>(null) }
 
     LaunchedEffect(conversation) { conversation.paginateBackwards() }
     LaunchedEffect(conversation, reversed.size) {
@@ -180,15 +322,44 @@ private fun Timeline(session: MatrixSession, conversation: ConversationTimeline,
             .collect { last -> if (!reachedStart && last >= reversed.size - 5) conversation.paginateBackwards() }
     }
     LaunchedEffect(conversation, entries.lastOrNull()?.key) { conversation.markAsRead() }
+    val awayFromBottom by remember { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
 
     Column(modifier) {
-        LazyColumn(
-            state = listState,
-            reverseLayout = true,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        ) {
-            items(reversed, key = { it.key }) { entry -> TimelineRow(session, conversation, entry) }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                state = listState,
+                reverseLayout = true,
+                modifier = Modifier.fillMaxSize().padding(end = 10.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                itemsIndexed(reversed, key = { _, e -> e.key }) { i, entry ->
+                    // The entry drawn just above this one (older), to group runs from one sender.
+                    val above = reversed.getOrNull(i + 1) as? TimelineEntry.Message
+                    val grouped = entry is TimelineEntry.Message && above != null &&
+                        above.senderId == entry.senderId &&
+                        entry.timestampMillis - above.timestampMillis in 0..GROUP_WINDOW_MS
+                    TimelineRow(
+                        session,
+                        conversation,
+                        entry,
+                        grouped = grouped,
+                        onReply = onReply,
+                        onEdit = onEdit,
+                        onDelete = { deleting = it },
+                    )
+                }
+            }
+            VerticalScrollbar(
+                adapter = rememberScrollbarAdapter(listState),
+                reverseLayout = true,
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp),
+            )
+            if (awayFromBottom) {
+                SmallFloatingActionButton(
+                    onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                ) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Jump to latest") }
+            }
         }
         if (typing.isNotEmpty()) {
             Text(
@@ -199,10 +370,32 @@ private fun Timeline(session: MatrixSession, conversation: ConversationTimeline,
             )
         }
     }
+    deleting?.let { m ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete this message?") },
+            text = { Text("It's removed for everyone in the chat. Bridged networks may keep their copy.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting = null
+                    scope.launch { runCatching { conversation.redact(m.id) } }
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable
-private fun TimelineRow(session: MatrixSession, conversation: ConversationTimeline, entry: TimelineEntry) {
+private fun TimelineRow(
+    session: MatrixSession,
+    conversation: ConversationTimeline,
+    entry: TimelineEntry,
+    grouped: Boolean,
+    onReply: (TimelineEntry.Message) -> Unit,
+    onEdit: (TimelineEntry.Message) -> Unit,
+    onDelete: (TimelineEntry.Message) -> Unit,
+) {
     when (entry) {
         is TimelineEntry.DayDivider -> Text(
             formatDay(entry.timestampMillis),
@@ -211,7 +404,7 @@ private fun TimelineRow(session: MatrixSession, conversation: ConversationTimeli
             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
             textAlign = TextAlign.Center,
         )
-        is TimelineEntry.ReadMarker -> HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.primary)
+        is TimelineEntry.ReadMarker -> NewMessagesDivider()
         is TimelineEntry.TimelineStart -> Text(
             "Start of the conversation",
             style = MaterialTheme.typography.labelMedium,
@@ -226,30 +419,114 @@ private fun TimelineRow(session: MatrixSession, conversation: ConversationTimeli
             modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
             textAlign = TextAlign.Center,
         )
-        is TimelineEntry.Message -> MessageBubble(session, conversation, entry)
+        is TimelineEntry.Message -> MessageBubble(session, conversation, entry, grouped, onReply, onEdit, onDelete)
     }
 }
 
+/** Discord's red "NEW" line where your unread messages start. */
 @Composable
-private fun MessageBubble(session: MatrixSession, conversation: ConversationTimeline, message: TimelineEntry.Message) {
+private fun NewMessagesDivider() {
+    val red = MaterialTheme.colorScheme.error
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalDivider(Modifier.weight(1f), color = red)
+        Surface(shape = RoundedCornerShape(4.dp), color = red) {
+            Text(
+                "NEW",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onError,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+            )
+        }
+    }
+}
+
+private val QUICK_REACTIONS = listOf("👍", "❤️", "😂")
+private val MORE_REACTIONS = listOf(
+    "👍", "👎", "❤️", "😂", "😮", "😢", "😡", "🎉",
+    "🙏", "👏", "🔥", "💯", "✅", "👀", "🤔", "😍",
+)
+
+private fun copyToClipboard(text: String) {
+    runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) }
+}
+
+private fun plainText(body: MessageBody): String? = when (body) {
+    is MessageBody.Text -> body.body
+    is MessageBody.Attachment -> body.caption ?: body.filename
+    is MessageBody.Location -> body.description ?: body.body
+    is MessageBody.Poll -> body.question
+    else -> null
+}
+
+@Composable
+private fun MessageBubble(
+    session: MatrixSession,
+    conversation: ConversationTimeline,
+    message: TimelineEntry.Message,
+    grouped: Boolean,
+    onReply: (TimelineEntry.Message) -> Unit,
+    onEdit: (TimelineEntry.Message) -> Unit,
+    onDelete: (TimelineEntry.Message) -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val own = message.isOwn
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    var picker by remember { mutableStateOf(false) }
+    fun react(key: String) = scope.launch { runCatching { conversation.toggleReaction(message.id, key) } }
+
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        Modifier
+            .fillMaxWidth()
+            .hoverable(interaction)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (hovered) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.background)
+            .padding(top = if (grouped) 1.dp else 6.dp, bottom = 1.dp, start = 4.dp, end = 4.dp),
         horizontalArrangement = if (own) Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.Bottom,
+        verticalAlignment = Alignment.Top,
     ) {
-        if (!own) {
-            Avatar(message.senderName ?: message.senderId, message.senderAvatarUrl, session.media, size = 32.dp)
-            Spacer(Modifier.width(8.dp))
+        val actions: @Composable () -> Unit = {
+            // Always laid out so hovering doesn't shift the bubble; shown only on hover.
+            Box(Modifier.padding(horizontal = 6.dp)) {
+                if (hovered || picker) {
+                    HoverToolbar(
+                        message = message,
+                        onQuickReact = { react(it) },
+                        onMoreReactions = { picker = true },
+                        onReply = { onReply(message) },
+                        onEdit = { onEdit(message) },
+                        onCopy = { plainText(message.body)?.let(::copyToClipboard) },
+                        onDelete = { onDelete(message) },
+                    )
+                }
+                DropdownMenu(expanded = picker, onDismissRequest = { picker = false }) {
+                    ReactionGrid { key -> picker = false; react(key) }
+                }
+            }
         }
-        Column(horizontalAlignment = if (own) Alignment.End else Alignment.Start, modifier = Modifier.widthIn(max = 560.dp)) {
-            if (!own) {
-                Text(
-                    message.senderName ?: message.senderId,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+        if (own) actions()
+        if (!own) {
+            if (grouped) {
+                Spacer(Modifier.width(36.dp))
+            } else {
+                Avatar(message.senderName ?: message.senderId, message.senderAvatarUrl, session.media, size = 36.dp)
+            }
+            Spacer(Modifier.width(10.dp))
+        }
+        Column(horizontalAlignment = if (own) Alignment.End else Alignment.Start, modifier = Modifier.widthIn(max = 600.dp).weight(1f, fill = false)) {
+            if (!own && !grouped) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        message.senderName ?: message.senderId,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(formatTime(message.timestampMillis), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -257,46 +534,133 @@ private fun MessageBubble(session: MatrixSession, conversation: ConversationTime
             ) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     message.inReplyTo?.let { reply ->
-                        Text(
-                            "↪ ${reply.senderName ?: reply.senderId ?: ""}: ${reply.text ?: "…"}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.size(4.dp))
-                    }
-                    MessageContent(session, message.body)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val meta = buildString {
-                            append(formatTime(message.timestampMillis))
-                            if (message.isEdited) append(" · edited")
-                            when (message.sendState) {
-                                SendState.Sending -> append(" · sending")
-                                SendState.Failed -> append(" · failed")
-                                SendState.Sent -> if (own && message.readBy.isNotEmpty()) append(" · read")
+                        Row(
+                            Modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Box(Modifier.width(3.dp).heightIn(min = 16.dp).background(MaterialTheme.colorScheme.primary))
+                            Spacer(Modifier.width(6.dp))
+                            Column {
+                                Text(
+                                    reply.senderName ?: reply.senderId ?: "",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    reply.text ?: "…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
-                        Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (message.sendState == SendState.Failed) {
-                            TextButton(onClick = { scope.launch { runCatching { conversation.retrySend(message.id) } } }) { Text("Retry") }
+                    }
+                    MessageContent(session, message.body)
+                    val meta = buildString {
+                        if (own || grouped) append(formatTime(message.timestampMillis))
+                        if (message.isEdited) append(if (isEmpty()) "edited" else " · edited")
+                        if (message.inThread) append(if (isEmpty()) "in a thread" else " · in a thread")
+                        when (message.sendState) {
+                            SendState.Sending -> append(" · sending")
+                            SendState.Failed -> append(" · failed")
+                            SendState.Sent -> if (own && message.readBy.isNotEmpty()) append(" · read")
+                        }
+                    }
+                    if (meta.isNotEmpty() || message.sendState == SendState.Failed) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (message.sendState == SendState.Failed) {
+                                TextButton(onClick = { scope.launch { runCatching { conversation.retrySend(message.id) } } }) { Text("Retry") }
+                            }
                         }
                     }
                 }
             }
             if (message.reactions.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 2.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 3.dp)) {
                     message.reactions.forEach { r ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = if (r.reactedByMe) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable {
-                                scope.launch { runCatching { conversation.toggleReaction(message.id, r.key) } }
-                            },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .then(if (r.reactedByMe) Modifier.border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp)) else Modifier)
+                                .clickable { react(r.key) },
                         ) {
                             Text("${r.key} ${r.count}", modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                         }
                     }
+                    // "+" chip to add another reaction, as in Discord.
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { picker = true },
+                    ) {
+                        Icon(Icons.Default.AddReaction, contentDescription = "Add reaction", modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp).size(18.dp))
+                    }
+                }
+            }
+        }
+        if (!own) actions()
+    }
+}
+
+@Composable
+private fun HoverToolbar(
+    message: TimelineEntry.Message,
+    onQuickReact: (String) -> Unit,
+    onMoreReactions: () -> Unit,
+    onReply: () -> Unit,
+    onEdit: () -> Unit,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        tonalElevation = 3.dp,
+        shadowElevation = 3.dp,
+        modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
+    ) {
+        Row(Modifier.padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            QUICK_REACTIONS.forEach { e ->
+                RailTooltip("React $e") {
+                    Box(
+                        Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).clickable { onQuickReact(e) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(e) }
+                }
+            }
+            ToolbarIcon(Icons.Default.AddReaction, "More reactions", onMoreReactions)
+            if (message.id is EventRef.Remote) ToolbarIcon(Icons.AutoMirrored.Filled.Reply, "Reply", onReply)
+            if (message.isEditable) ToolbarIcon(Icons.Default.Edit, "Edit", onEdit)
+            if (plainText(message.body) != null) ToolbarIcon(Icons.Default.ContentCopy, "Copy text", onCopy)
+            if (message.isOwn && message.body != MessageBody.Redacted) ToolbarIcon(Icons.Default.Delete, "Delete", onDelete)
+        }
+    }
+}
+
+@Composable
+private fun ToolbarIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
+    RailTooltip(label) {
+        Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ReactionGrid(onPick: (String) -> Unit) {
+    Column(Modifier.padding(horizontal = 8.dp)) {
+        MORE_REACTIONS.chunked(8).forEach { row ->
+            Row {
+                row.forEach { e ->
+                    Box(
+                        Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)).clickable { onPick(e) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(e, style = MaterialTheme.typography.titleMedium) }
                 }
             }
         }
@@ -363,63 +727,119 @@ private fun AttachmentContent(session: MatrixSession, body: MessageBody.Attachme
     }
 }
 
+
 @Composable
-private fun Composer(session: MatrixSession, conversation: ConversationTimeline, roomId: String) {
+private fun Composer(
+    session: MatrixSession,
+    conversation: ConversationTimeline,
+    roomId: String,
+    mode: ComposerMode,
+    onModeChange: (ComposerMode) -> Unit,
+    focus: FocusRequester,
+    placeholder: String,
+) {
     val scope = rememberCoroutineScope()
-    var draft by remember(roomId) { mutableStateOf("") }
+    var draft by remember(roomId) { mutableStateOf(TextFieldValue("")) }
+    // What was typed before Edit took over the box, restored on cancel.
+    var savedDraft by remember(roomId) { mutableStateOf<TextFieldValue?>(null) }
     var error by remember(roomId) { mutableStateOf<String?>(null) }
     var scheduling by remember(roomId) { mutableStateOf(false) }
+    val entries by conversation.entries.collectAsState()
+
+    fun startEdit(message: TimelineEntry.Message) {
+        val text = (message.body as? MessageBody.Text)?.body ?: return
+        if (savedDraft == null) savedDraft = draft
+        draft = TextFieldValue(text, selection = TextRange(text.length))
+        onModeChange(ComposerMode.Edit(message))
+    }
+
+    fun cancel() {
+        if (mode is ComposerMode.Edit) draft = savedDraft ?: TextFieldValue("")
+        savedDraft = null
+        onModeChange(ComposerMode.New)
+    }
+
+    // The timeline's Edit button lands here too.
+    LaunchedEffect(mode) {
+        val m = mode
+        if (m is ComposerMode.Edit && draft.text != (m.message.body as? MessageBody.Text)?.body) startEdit(m.message)
+    }
 
     fun send() {
-        val text = draft.trim()
+        val text = draft.text.trim()
         if (text.isEmpty()) return
-        draft = ""
+        val current = mode
+        val restore = draft
+        draft = TextFieldValue(savedDraft?.text.takeIf { current is ComposerMode.Edit } ?: "")
+        savedDraft = null
+        onModeChange(ComposerMode.New)
         scope.launch {
-            runCatching { conversation.sendText(text) }.onFailure {
-                draft = text
+            runCatching {
+                when (current) {
+                    is ComposerMode.Reply -> (current.message.id as? EventRef.Remote)?.let { conversation.reply(text, it.eventId) }
+                        ?: conversation.sendText(text)
+                    is ComposerMode.Edit -> conversation.edit(current.message.id, text)
+                    ComposerMode.New -> conversation.sendText(text)
+                }
+            }.onFailure {
+                draft = restore
+                onModeChange(current)
                 error = it.message ?: "Couldn't send."
             }
         }
     }
 
-    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        when (val m = mode) {
+            is ComposerMode.Reply -> ModeBar(
+                "Replying to ${m.message.senderName ?: m.message.senderId}",
+                plainText(m.message.body),
+                onCancel = ::cancel,
+            )
+            is ComposerMode.Edit -> ModeBar("Editing your message", "Esc to cancel · Enter to save", onCancel = ::cancel)
+            ComposerMode.New -> Unit
+        }
         Row(verticalAlignment = Alignment.Bottom) {
             IconButton(onClick = {
                 val file = chooseOpenFile() ?: return@IconButton
                 scope.launch {
-                    val mime = URLConnection.guessContentTypeFromName(file.name)
-                    val size = if (mime?.startsWith("image/") == true) imageSize(file) else null
-                    runCatching { conversation.sendAttachment(file, mime, width = size?.first, height = size?.second) }
+                    runCatching { sendFile(conversation, file) }
                         .onFailure { error = "Couldn't send ${file.name}: ${it.message}" }
                 }
-            }) { Icon(Icons.Default.AttachFile, contentDescription = "Attach a file") }
+            }) { Icon(Icons.Default.AttachFile, contentDescription = "Attach a file (or drop it on the chat)") }
             OutlinedTextField(
                 value = draft,
                 onValueChange = {
                     draft = it
                     error = null
                 },
-                placeholder = { Text("Message (Enter to send, Shift+Enter for a new line)") },
+                placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 shape = RoundedCornerShape(20.dp),
                 maxLines = 8,
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
+                    .focusRequester(focus)
                     .onPreviewKeyEvent { e ->
-                        if (e.type == KeyEventType.KeyDown && e.key == Key.Enter && !e.isShiftPressed) {
-                            send()
-                            true
-                        } else {
-                            false
+                        if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when {
+                            (e.key == Key.Enter || e.key == Key.NumPadEnter) && !e.isShiftPressed -> { send(); true }
+                            e.key == Key.Escape && mode != ComposerMode.New -> { cancel(); true }
+                            // Discord: Up in an empty box edits your last message.
+                            e.key == Key.DirectionUp && draft.text.isEmpty() -> {
+                                val last = entries.lastOrNull { it is TimelineEntry.Message && it.isOwn && it.isEditable } as? TimelineEntry.Message
+                                if (last != null) { startEdit(last); true } else false
+                            }
+                            else -> false
                         }
                     },
             )
-            IconButton(onClick = { scheduling = true }, enabled = draft.isNotBlank()) {
+            IconButton(onClick = { scheduling = true }, enabled = draft.text.isNotBlank() && mode == ComposerMode.New) {
                 Icon(Icons.Default.Schedule, contentDescription = "Send later")
             }
-            IconButton(onClick = ::send, enabled = draft.isNotBlank()) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
+            IconButton(onClick = ::send, enabled = draft.text.isNotBlank()) {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = if (mode is ComposerMode.Edit) "Save edit" else "Send")
             }
         }
     }
@@ -428,16 +848,37 @@ private fun Composer(session: MatrixSession, conversation: ConversationTimeline,
             onDismiss = { scheduling = false },
             onSchedule = { at ->
                 scheduling = false
-                val text = draft.trim()
-                draft = ""
+                val text = draft.text.trim()
+                draft = TextFieldValue("")
                 scope.launch {
                     runCatching { session.scheduler.schedule(roomId, text, at) }.onFailure {
-                        draft = text
+                        draft = TextFieldValue(text, selection = TextRange(text.length))
                         error = it.message ?: "Couldn't schedule that message."
                     }
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun ModeBar(title: String, detail: String?, onCancel: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 48.dp, end = 8.dp, bottom = 4.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(start = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            detail?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        IconButton(onClick = onCancel) { Icon(Icons.Default.Close, contentDescription = "Cancel") }
     }
 }
 
