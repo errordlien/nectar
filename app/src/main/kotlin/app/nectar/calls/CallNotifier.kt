@@ -143,8 +143,10 @@ class CallNotifier(
         ringing.remove(call.roomId)?.second?.cancel()
         val id = ringId(call.roomId)
         val caller = person(call)
+        // Full screen (phone locked or idle): our call screen with every option.
         val screen = activityIntent(call, IncomingCallActivity.ACTION_SHOW, id)
-        val answer = activityIntent(call, IncomingCallActivity.ACTION_ANSWER, id + 1)
+        // Tapping the notification or Answer goes straight to the network's own app.
+        val answer = handoffIntent(call, id + 1)
         val decline = PendingIntent.getBroadcast(
             context,
             id + 2,
@@ -166,7 +168,7 @@ class CallNotifier(
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setContentIntent(screen)
+            .setContentIntent(answer)
             .setTimeoutAfter(ringFor)
             .addPerson(caller)
         if (fullScreen) {
@@ -205,12 +207,13 @@ class CallNotifier(
         val notification = NotificationCompat.Builder(context, CHANNEL_MISSED)
             .setSmallIcon(android.R.drawable.sym_call_missed)
             .setContentTitle("Missed ${if (call.isVideo) "video " else ""}call from ${call.callerName}")
-            .setContentText("On ${call.network.displayName}. Tap to call back.")
+            .setContentText(missedText(call))
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
             .setWhen(call.timestampMillis)
             .setShowWhen(true)
             .setAutoCancel(true)
-            .setContentIntent(activityIntent(missed, IncomingCallActivity.ACTION_SHOW, id))
+            .setContentIntent(handoffIntent(missed, id))
+            .addAction(0, "More options", activityIntent(missed, IncomingCallActivity.ACTION_SHOW, id + MISSED_OPTIONS_OFFSET))
             .addPerson(person(call))
             .build()
         manager.notify(id, notification)
@@ -232,6 +235,20 @@ class CallNotifier(
             PENDING_FLAGS,
         )
 
+    /** Opens the caller's network app with no screen of ours in between; see [CallHandoffActivity]. */
+    private fun handoffIntent(call: CallSignal, requestCode: Int): PendingIntent =
+        PendingIntent.getActivity(
+            context,
+            requestCode,
+            CallExtras.put(
+                Intent(context, CallHandoffActivity::class.java)
+                    .setAction(ACTION_HANDOFF)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
+                call,
+            ),
+            PENDING_FLAGS,
+        )
+
     private fun person(call: CallSignal) = Person.Builder()
         .setName(call.callerName)
         .setKey(call.callerId)
@@ -242,9 +259,14 @@ class CallNotifier(
         val kind = if (call.isVideo) "video call" else "call"
         val where = if (call.isDirect) "" else " in ${call.roomName}"
         return when (call.network) {
-            CallNetwork.Matrix -> "Incoming Matrix $kind$where"
-            else -> "Incoming ${call.network.displayName} $kind$where"
+            CallNetwork.Unknown -> "Incoming $kind$where"
+            else -> "Incoming ${call.network.displayName} $kind$where. Tap to answer in ${call.network.displayName}."
         }
+    }
+
+    private fun missedText(call: CallSignal) = when (call.network) {
+        CallNetwork.Unknown -> "Tap to call back."
+        else -> "On ${call.network.displayName}. Tap to call back in ${call.network.displayName}."
     }
 
     private fun answerLabel(call: CallSignal) =
@@ -284,6 +306,14 @@ class CallNotifier(
         /** A call log this soon after a call was dealt with belongs to that call. */
         private const val SETTLED_WINDOW_MS = 5 * 60 * 1000L
         private const val MAX_OUTCOMES = 20
+
+        private const val ACTION_HANDOFF = "app.nectar.calls.HANDOFF"
+
+        /**
+         * Missed-call "More options" request code, kept clear of the ringing
+         * codes (multiples of 4 plus 0..3) for every room.
+         */
+        private const val MISSED_OPTIONS_OFFSET = 0x4000_0000
 
         private const val PENDING_FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
