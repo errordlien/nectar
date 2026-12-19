@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 432 432">
+<defs><linearGradient id="honey" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="#FFD15C"/><stop offset="0.55" stop-color="#FFA81E"/><stop offset="1" stop-color="#F26B1D"/></linearGradient>
+<linearGradient id="ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#231D33"/><stop offset="1" stop-color="#130F1C"/></linearGradient></defs>
+<g transform="translate(216,216) scale(0.62) translate(-256,-262)"><path d="M411.0,223.5 Q424.0,246.0 411.0,268.5 L356.0,363.8 Q343.0,386.3 317.4,390.6 L155.1,417.7 Q155.1,417.7 155.1,417.7 L107.9,270.8 Q100.0,246.0 113.0,223.5 L168.0,128.2 Q181.0,105.7 207.0,105.7 L317.0,105.7 Q343.0,105.7 356.0,128.2 Z" fill="url(#honey)"/>
+<path d="M262,158 C270,170 318,234 318,270 A56,56 0 0 1 206,270 C206,234 254,170 262,158 Z" fill="#16121F"/>
+<path d="M228,266 A34,34 0 0 0 250,298" fill="none" stroke="#FFC24A" stroke-width="9" stroke-linecap="round"/></g>
+</svg>

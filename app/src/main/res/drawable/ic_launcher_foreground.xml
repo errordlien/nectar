@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from the Nectar icon master (branding/nectar-icon.svg): hex chat bubble holding a nectar drop. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M80.66,47.38 Q82.9,51.25 80.66,55.12 L71.2,71.51 Q68.96,75.38 64.55,76.12 L36.64,80.78 Q36.64,80.78 36.64,80.78 L28.53,55.51 Q27.17,51.25 29.4,47.38 L38.86,30.99 Q41.1,27.12 45.57,27.12 L64.49,27.12 Q68.96,27.12 71.2,30.99 Z">
+        <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="27.17" android:startY="27.01" android:endX="82.9" android:endY="80.78">
+                    <item android:offset="0" android:color="#FFFFD15C" />
+                    <item android:offset="0.55" android:color="#FFFFA81E" />
+                    <item android:offset="1" android:color="#FFF26B1D" />
+                </gradient>
+            </aapt:attr>
+    </path>
+    <path android:fillColor="#FF16121F" android:pathData="M55.03,36.11 C56.41,38.18 64.66,49.18 64.66,55.38 A9.63,9.63 0 0 1 45.4,55.38 C45.4,49.18 53.66,38.18 55.03,36.11 Z" />
+    <path android:strokeColor="#FFFFC24A" android:strokeWidth="1.55" android:strokeLineCap="round" android:pathData="M49.18,54.69 A5.85,5.85 0 0 0 52.97,60.19" />
+</vector>
