@@ -95,4 +95,14 @@ class IdentifiersTest {
         assertTrue(looksLikeBridgeBot("@facebookbot:example.org"))
         assertTrue(looksLikeBridgeBot("@instagrambot:example.org"))
     }
+
+    @Test
+    fun looseNamesMatchNicknamesAndMiddleNamesOnly() {
+        assertTrue(Identifiers.namesLikelySame("Rob Langford", "Robert Langford"))
+        assertTrue(Identifiers.namesLikelySame("Robert J Langford", "Robert Langford"))
+        assertTrue(Identifiers.namesLikelySame("Robert Langford (Signal)", "robert langford"))
+        assertFalse(Identifiers.namesLikelySame("Rachel Langford", "Robert Langford"))
+        assertFalse(Identifiers.namesLikelySame("Robert", "Robert Langford"))
+        assertFalse(Identifiers.namesLikelySame("_", "Robert Langford"))
+    }
 }

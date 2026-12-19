@@ -24,7 +24,7 @@ enum class Network(
      * and portal state look the same for either, so Nectar can't tell which
      * app a contact is on and labels them "Meta".
      */
-    Messenger("Meta", listOf("meta_", "facebook_", "messenger_"), listOf("facebook", "facebookgo", "messenger", "meta")),
+    Messenger("Meta", listOf("meta_", "facebook_", "messenger_", "fbmessenger_", "fb_"), listOf("facebook", "facebookgo", "messenger", "meta")),
 
     /** The older Instagram-only bridges (mautrix-instagram), which used their own prefix. */
     Instagram("Instagram", listOf("instagram_", "instagramgo_"), listOf("instagram", "instagramgo")),

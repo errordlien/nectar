@@ -20,8 +20,10 @@ object NativeLinks {
     fun nativeId(userId: String, network: Network): String? {
         if (network == Network.Matrix || network == Network.Unknown) return null
         val local = splitUserId(userId)?.first?.lowercase() ?: return null
-        val prefix = network.ghostPrefixes.firstOrNull { local.startsWith(it) } ?: return null
-        val rest = local.substring(prefix.length)
+        val prefix = network.ghostPrefixes.firstOrNull { local.startsWith(it) }
+        // A bridge with a custom username template (`fbmessenger_{{.}}`) still
+        // ends the localpart with the id: take the digits after the last `_`.
+        val rest = if (prefix != null) local.substring(prefix.length) else local.substringAfterLast('_', "")
         return rest.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
     }
 
