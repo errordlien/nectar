@@ -51,6 +51,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import app.nectar.core.matrix.timeline.MessageBody
+import app.nectar.ui.share.OutgoingShare
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -132,7 +133,9 @@ fun MediaViewer(
                     )
                     val f = file
                     if (f != null) {
-                        IconButton(onClick = { shareFile(context, f, attachment.mimetype) }) { Icon(Icons.Outlined.Share, "Share", tint = Color.White) }
+                        IconButton(onClick = {
+                            if (!OutgoingShare.file(context, f, attachment.mimetype, attachment.caption)) onError("Couldn't open the share sheet")
+                        }) { Icon(Icons.Outlined.Share, "Share", tint = Color.White) }
                         IconButton(onClick = {
                             val ok = saveToDevice(context, f, attachment.mimetype)
                             onError(if (ok) "Saved to your device" else "Couldn't save; try Share instead")
@@ -161,14 +164,6 @@ fun MediaViewer(
 
 private fun uriFor(context: Context, file: File) =
     FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-
-fun shareFile(context: Context, file: File, mimetype: String?) {
-    val intent = Intent(Intent.ACTION_SEND)
-        .setType(mimetype ?: "application/octet-stream")
-        .putExtra(Intent.EXTRA_STREAM, uriFor(context, file))
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    runCatching { context.startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-}
 
 /** Opens the file in whatever app handles its type. False if none does. */
 fun openFile(context: Context, file: File, mimetype: String?): Boolean {
