@@ -12,3 +12,5 @@ build/
 /desktop/app/resources/*/*.dll
 /desktop/app/resources/*/*.so
 /desktop/app/resources/*/*.dylib
+# GIF search key, written by CI from a secret.
+/desktop/app/src/main/resources/klipy.key

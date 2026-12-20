@@ -24,5 +24,7 @@ rootProject.name = "nectar-desktop"
 include(":sdk")
 // :core:matrix's sources, shared with Android (minus a few Android-only files).
 include(":core")
+// Pure-JVM media helpers (Ogg/Opus voice, GIF search), unit-tested without Compose.
+include(":media")
 // The Compose Multiplatform desktop app.
 include(":app")

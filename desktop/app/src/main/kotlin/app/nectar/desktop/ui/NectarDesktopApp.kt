@@ -22,6 +22,7 @@ import androidx.compose.ui.input.key.type
 import app.nectar.core.matrix.contacts.ChatListGrouping
 import app.nectar.core.matrix.contacts.ChatListOrdering
 import app.nectar.core.matrix.contacts.Network
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,6 +53,10 @@ fun NectarDesktopApp(
     controller: SessionController,
     shortcuts: ShortcutRouter,
     onVisibleRoomChanged: (String?) -> Unit,
+    openRoomRequests: StateFlow<String?>,
+    onOpenRoomHandled: () -> Unit,
+    notificationsSupported: Boolean,
+    onTestNotification: () -> Boolean,
 ) {
     val state by controller.state.collectAsState()
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -70,7 +75,10 @@ fun NectarDesktopApp(
                         }
                     }
                 } else {
-                    SignedIn(s, current, controller, shortcuts, onVisibleRoomChanged)
+                    SignedIn(
+                        s, current, controller, shortcuts, onVisibleRoomChanged,
+                        openRoomRequests, onOpenRoomHandled, notificationsSupported, onTestNotification,
+                    )
                 }
                 LogoutWarning(s, controller)
             }
@@ -94,6 +102,10 @@ private fun SignedIn(
     controller: SessionController,
     shortcuts: ShortcutRouter,
     onVisibleRoomChanged: (String?) -> Unit,
+    openRoomRequests: StateFlow<String?>,
+    onOpenRoomHandled: () -> Unit,
+    notificationsSupported: Boolean,
+    onTestNotification: () -> Boolean,
 ) {
     var selected by remember(session) { mutableStateOf<ChatListItem?>(null) }
     var showScheduled by remember { mutableStateOf(false) }
@@ -101,6 +113,8 @@ private fun SignedIn(
     var showConfirm by remember { mutableStateOf(false) }
     var showSwitcher by remember { mutableStateOf(false) }
     var showShortcuts by remember { mutableStateOf(false) }
+    var showNotifications by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     val security by session.security.state.collectAsState()
     val verifyStep by session.security.verification.step.collectAsState()
     // Ask once per run, like Android's "Confirm it's you"; "Later" hides it.
@@ -132,6 +146,16 @@ private fun SignedIn(
     fun pickNetwork(n: Network?) {
         model.network = n
         scope.launch { listState.scrollToItem(0) }
+    }
+
+    // A clicked notification opens its chat, even on another network's tab.
+    val openRequest by openRoomRequests.collectAsState()
+    LaunchedEffect(openRequest, grouped) {
+        val roomId = openRequest ?: return@LaunchedEffect
+        val item = grouped.firstOrNull { g -> g.rooms.any { it.roomId == roomId } } ?: return@LaunchedEffect
+        if (model.network != null && model.network !in ChatListOrdering.networks(item, session.userId)) pickNetwork(null)
+        open(item)
+        onOpenRoomHandled()
     }
 
     DisposableEffect(shortcuts) {
@@ -177,6 +201,8 @@ private fun SignedIn(
                 onShowScheduled = { showScheduled = true },
                 onShowShortcuts = { showShortcuts = true },
                 onVerify = { showConfirm = true },
+                onShowNotifications = { showNotifications = true },
+                onShowSettings = { showSettings = true },
                 onSignOut = { controller.logout() },
             )
             ChatListPane(
@@ -229,6 +255,10 @@ private fun SignedIn(
         )
     }
     if (showShortcuts) ShortcutsDialog(onDismiss = { showShortcuts = false })
+    if (showNotifications) {
+        NotificationsDialog(supported = notificationsSupported, onTest = onTestNotification, onDismiss = { showNotifications = false })
+    }
+    if (showSettings) SendingSettingsDialog(onDismiss = { showSettings = false })
     if (showScheduled) ScheduledDialog(session, onDismiss = { showScheduled = false })
     if (showConfirm && security.device != DeviceTrust.Verified && verifyStep is VerificationStep.Idle && !showRecovery) {
         ConfirmIdentityDialog(

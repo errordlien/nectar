@@ -12,6 +12,7 @@ kotlin {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":media"))
     implementation(compose.desktop.currentOs)
     implementation(libs.cmp.material3)
     implementation(libs.cmp.material.icons.extended)
