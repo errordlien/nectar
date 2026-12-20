@@ -59,6 +59,71 @@ object PushGateway {
         return (scheme == "https" || scheme == "http") && !uri.host.isNullOrBlank()
     }
 
+    /**
+     * Explains a gateway's non-2xx answer to the troubleshooter's test push,
+     * in words the user can act on.
+     *
+     * Sygnal answers 502 with an empty body when Google (or Apple) refused
+     * the push outright: FCM said 400, 401 or 403. A reverse proxy that
+     * can't reach Sygnal also answers 502, usually with an HTML page or its
+     * own Server header. Sygnal runs on Twisted, so a `TwistedWeb` Server
+     * header means the answer came from Sygnal itself.
+     *
+     * [server] is the response's Server header, [firebaseProject] the
+     * Firebase project id this build uses (Google push only).
+     */
+    fun explainFailure(
+        code: Int,
+        body: String,
+        server: String?,
+        google: Boolean,
+        firebaseProject: String? = null,
+    ): String {
+        val fromSygnal = server?.startsWith("TwistedWeb", ignoreCase = true) == true
+        val otherServer = server?.takeIf { it.isNotBlank() && !fromSygnal }
+        val html = body.contains("<html", ignoreCase = true) || body.contains("<!doctype", ignoreCase = true)
+        val via = otherServer?.let { " ($it)" } ?: ""
+        val detail = summarise(body)?.let { " It said: \"$it\"" } ?: ""
+        val project = firebaseProject?.takeIf { it.isNotBlank() }
+        return when {
+            code == 502 && body.isBlank() && google && (fromSygnal || otherServer == null) -> {
+                val who = if (fromSygnal) "Sygnal answered" else "Most likely Sygnal answered"
+                "$who 502 with no body, which is what it does when Google's FCM refuses the push. " +
+                    "Sygnal's log says why: \"401 from server\" means its service-account key is wrong or revoked, " +
+                    "\"403 from server\" means the project_id or key is for a different Firebase project" +
+                    (project?.let { " (this build uses $it)" } ?: "") +
+                    " or the Firebase Cloud Messaging API is off, and \"400 from server\" means Google rejected this phone's token." +
+                    if (fromSygnal) "" else " If the log shows no request at all, your reverse proxy couldn't reach Sygnal instead."
+            }
+            code in 502..504 && !fromSygnal ->
+                "Your reverse proxy$via couldn't reach the push gateway (error $code). Check the " +
+                    (if (google) "Sygnal" else "gateway") +
+                    " container is running and the proxy sends /_matrix/push/ to its address and port" +
+                    (if (google) " (Sygnal listens on 5000 by default)" else "") +
+                    ".$detail"
+            code == 404 || code == 405 ->
+                "Nothing at this URL handles pushes (error $code$via): the reverse proxy needs to send /_matrix/push/ to " +
+                    (if (google) "Sygnal" else "the gateway") + " rather than to Synapse or a web page."
+            code == 500 && fromSygnal && google ->
+                "Sygnal hit an error handling it (500). Check Sygnal's log: often it couldn't read or refresh the " +
+                    "service-account key, or the server's clock is wrong."
+            fromSygnal ->
+                "Sygnal answered $code.${if (html) "" else detail} Check Sygnal's log for this request."
+            else -> "The gateway answered $code$via.$detail"
+        }
+    }
+
+    /** First readable part of an error body: tags stripped, whitespace collapsed, capped. */
+    private fun summarise(body: String): String? {
+        val text = body
+            .replace(Regex("(?is)<(script|style)[^>]*>.*?</\\1>"), " ")
+            .replace(Regex("<[^>]+>"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (text.isEmpty()) return null
+        return if (text.length > 160) text.take(157).trimEnd() + "..." else text
+    }
+
     /** True if [body] is a discovery response saying this server is a Matrix gateway. */
     fun isMatrixGateway(body: String?): Boolean {
         if (body.isNullOrBlank()) return false
