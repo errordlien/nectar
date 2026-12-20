@@ -102,6 +102,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import app.nectar.ui.components.MessageKeyboard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -172,9 +173,9 @@ import app.nectar.ui.formatFileSize
 import app.nectar.ui.formatTime
 import app.nectar.ui.media.Avatar
 import app.nectar.ui.media.MediaViewer
+import app.nectar.ui.share.OutgoingShare
 import app.nectar.ui.media.openFile
 import app.nectar.ui.media.rememberMatrixBitmap
-import app.nectar.ui.media.shareFile
 import app.nectar.ui.scheduled.ScheduleDialog
 import app.nectar.ui.scheduled.formatScheduleTime
 import kotlin.math.abs
@@ -254,16 +255,20 @@ fun ConversationScreen(
             return
         }
         scope.launch {
+            // Big files take a while to download; say so, or Share looks dead.
+            val preparing = if (share) launch { snackbar.showSnackbar("Getting ${body.filename} ready to share…", duration = SnackbarDuration.Indefinite) } else null
             try {
                 val file = viewModel.downloadToCache(body.media, body.filename)
+                preparing?.cancel()
                 if (share) {
-                    shareFile(context, file, body.mimetype)
+                    if (!OutgoingShare.file(context, file, body.mimetype, body.caption)) snackbar.showSnackbar("Couldn't open the share sheet")
                 } else if (!openFile(context, file, body.mimetype)) {
                     snackbar.showSnackbar("No app on this phone can open ${body.filename}")
                 }
             } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                preparing?.cancel()
                 snackbar.showSnackbar("Couldn't download: ${e.message ?: e}")
             }
         }
@@ -295,7 +300,15 @@ fun ConversationScreen(
                     toast("Copied")
                 }
             },
-            onShare = { (entry.body as? MessageBody.Attachment)?.let { openAttachment(it, share = true) } },
+            onShare = {
+                when (val body = entry.body) {
+                    is MessageBody.Attachment -> openAttachment(body, share = true)
+                    is MessageBody.Voice -> openAttachment(body.asAttachment(), share = true)
+                    else -> OutgoingShare.textFor(body)?.let { text ->
+                        if (!OutgoingShare.text(context, text)) toast("Couldn't open the share sheet")
+                    }
+                }
+            },
             onOpen = { (entry.body as? MessageBody.Attachment)?.let { openAttachment(it) } },
             onRetry = { viewModel.retrySend(entry.id) },
             onCancelSend = { viewModel.cancelSend(entry.id) },
@@ -1114,6 +1127,19 @@ private fun Attachment(body: MessageBody.Attachment) {
     }
 }
 
+/** A voice message as a plain audio file, so it can be shared like any other. */
+private fun MessageBody.Voice.asAttachment() = MessageBody.Attachment(
+    kind = AttachmentKind.Audio,
+    filename = filename,
+    caption = null,
+    media = media,
+    thumbnail = null,
+    mimetype = mimetype,
+    sizeBytes = sizeBytes,
+    width = null,
+    height = null,
+)
+
 /** Long-press menu on a message: reactions, reply, edit, copy, share, delete… */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1150,8 +1176,8 @@ private fun MessageActionsSheet(
         if (sent && live) ActionRow(Icons.AutoMirrored.Filled.Reply, "Reply", act(onReply))
         if (entry.isEditable && entry.body is MessageBody.Text && live) ActionRow(Icons.Outlined.Edit, "Edit", act(onEdit))
         if (entry.body is MessageBody.Text) ActionRow(Icons.Outlined.ContentCopy, "Copy text", act(onCopy))
-        if (entry.body is MessageBody.Attachment) {
-            ActionRow(Icons.Outlined.OpenInNew, "Open", act(onOpen))
+        if (entry.body is MessageBody.Attachment) ActionRow(Icons.Outlined.OpenInNew, "Open", act(onOpen))
+        if (live && (entry.body is MessageBody.Attachment || entry.body is MessageBody.Voice || OutgoingShare.textFor(entry.body) != null)) {
             ActionRow(Icons.Outlined.Share, "Share", act(onShare))
         }
         if (!entry.isOwn) ActionRow(Icons.Outlined.Person, "View ${entry.senderName ?: "sender"}", act(onViewSender))
