@@ -32,7 +32,7 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
       - name: Core tests and desktop compile
-        run: ./gradlew -p desktop :core:test :app:compileKotlin --stacktrace
+        run: ./gradlew -p desktop :core:test :media:test :app:compileKotlin --stacktrace
 
   # One Windows job, so the DLL never has to travel as an artifact (the repo's
   # artifact storage quota is small and shared with the Android builds).
@@ -98,6 +98,19 @@ jobs:
           ./gradlew -p desktop :sdk:test --stacktrace
           grep -q 'tests="1" skipped="0" failures="0" errors="0"' desktop/sdk/build/test-results/test/*.xml \
             || { echo "::error::The SDK smoke test didn't run or failed"; exit 1; }
+      - name: Media tests on Windows (Opus voice, GIF search parsing)
+        shell: bash
+        run: ./gradlew -p desktop :media:test --stacktrace
+      - name: Build in the GIF search key
+        shell: bash
+        env:
+          KLIPY_KEY: ${{ secrets.NECTAR_KLIPY_KEY }}
+        run: |
+          # Optional: without it, people add their own key in Settings → GIFs and sending.
+          if [ -n "$KLIPY_KEY" ]; then
+            mkdir -p desktop/app/src/main/resources
+            printf '%s' "$KLIPY_KEY" > desktop/app/src/main/resources/klipy.key
+          fi
       - name: Build installers
         shell: bash
         run: ./gradlew -p desktop :app:packageMsi :app:packageExe -Pnectar.desktopVersion=${{ steps.version.outputs.version }} --stacktrace

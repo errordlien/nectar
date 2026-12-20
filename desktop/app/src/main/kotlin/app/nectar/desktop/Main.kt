@@ -76,10 +76,11 @@ fun main() {
             if (!opened) controller.onBrowserUnavailable()
         }
     }
-    val notifier = DesktopNotifier(scope, controller)
+    val notifier = DesktopNotifier(scope, controller, dirs.data)
 
     application {
         var visible by remember { mutableStateOf(true) }
+        var bringToFront by remember { mutableStateOf(false) }
         val trayState = rememberTrayState()
         val icon = painterResource("nectar.png")
         val windowState = rememberWindowState(size = DpSize(1180.dp, 780.dp), position = WindowPosition.PlatformDefault)
@@ -97,9 +98,16 @@ fun main() {
             icon = icon,
             state = trayState,
             tooltip = "Nectar",
-            onAction = { visible = true },
+            // Fires for a click on a pop-up too (Windows can't tell them apart),
+            // so it also opens the chat that last notified.
+            onAction = {
+                visible = true
+                notifier.onTrayAction()
+                bringToFront = true
+            },
             menu = {
-                Item("Open Nectar", onClick = { visible = true })
+                Item("Open Nectar", onClick = { visible = true; bringToFront = true })
+                Item("Send a test notification", onClick = { notifier.sendTest() })
                 Separator()
                 Item("Quit", onClick = ::quit)
             },
@@ -114,6 +122,14 @@ fun main() {
             title = "Nectar",
             icon = icon,
         ) {
+            LaunchedEffect(bringToFront) {
+                if (bringToFront) {
+                    if (window.state == java.awt.Frame.ICONIFIED) window.state = java.awt.Frame.NORMAL
+                    window.toFront()
+                    window.requestFocus()
+                    bringToFront = false
+                }
+            }
             DisposableEffect(window) {
                 val listener = object : WindowAdapter() {
                     override fun windowGainedFocus(e: WindowEvent?) { notifier.windowFocused = true }
@@ -127,6 +143,10 @@ fun main() {
                     controller = controller,
                     shortcuts = shortcuts,
                     onVisibleRoomChanged = { notifier.visibleRoomId = it },
+                    openRoomRequests = notifier.openRequests,
+                    onOpenRoomHandled = notifier::consumeOpenRequest,
+                    notificationsSupported = notifier.supported,
+                    onTestNotification = notifier::sendTest,
                 )
             }
         }

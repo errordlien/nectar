@@ -35,6 +35,12 @@ import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddReaction
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Poll
+import androidx.compose.material.icons.filled.Gif
+import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -58,6 +64,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -68,6 +75,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -110,7 +119,9 @@ import java.awt.datatransfer.StringSelection
 import java.io.File
 import java.net.URI
 import java.net.URLConnection
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The right-hand pane. A merged person can have chats on several networks;
@@ -189,6 +200,9 @@ private fun InvitePane(session: MatrixSession, room: RoomSummary) {
     }
 }
 
+/** A dialog opened from the composer's + menu. */
+private enum class Picker { Gif, GifSettings, Poll, Location }
+
 /** What the composer is doing besides a plain new message. */
 private sealed interface ComposerMode {
     data object New : ComposerMode
@@ -220,6 +234,8 @@ private fun RoomTimeline(session: MatrixSession, room: RoomSummary, title: Strin
     val composerFocus = remember(room.roomId) { FocusRequester() }
     val scope = rememberCoroutineScope()
     val c = conversation
+    val voicePlayer = remember(room.roomId) { VoicePlayer(scope) }
+    DisposableEffect(voicePlayer) { onDispose { voicePlayer.stop() } }
 
     // Drop files anywhere on the conversation to send them, like Discord.
     val dropTarget = remember(c) {
@@ -250,24 +266,26 @@ private fun RoomTimeline(session: MatrixSession, room: RoomSummary, title: Strin
                 target = dropTarget,
             ),
         ) {
-            Column(Modifier.fillMaxSize()) {
-                Timeline(
-                    session,
-                    c,
-                    Modifier.weight(1f),
-                    onReply = { mode = ComposerMode.Reply(it); runCatching { composerFocus.requestFocus() } },
-                    onEdit = { mode = ComposerMode.Edit(it); runCatching { composerFocus.requestFocus() } },
-                )
-                dropError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp)) }
-                Composer(
-                    session,
-                    c,
-                    room.roomId,
-                    mode = mode,
-                    onModeChange = { mode = it },
-                    focus = composerFocus,
-                    placeholder = "Message $title",
-                )
+            CompositionLocalProvider(LocalVoicePlayer provides voicePlayer) {
+                Column(Modifier.fillMaxSize()) {
+                    Timeline(
+                        session,
+                        c,
+                        Modifier.weight(1f),
+                        onReply = { mode = ComposerMode.Reply(it); runCatching { composerFocus.requestFocus() } },
+                        onEdit = { mode = ComposerMode.Edit(it); runCatching { composerFocus.requestFocus() } },
+                    )
+                    dropError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp)) }
+                    Composer(
+                        session,
+                        c,
+                        room.roomId,
+                        mode = mode,
+                        onModeChange = { mode = it },
+                        focus = composerFocus,
+                        placeholder = "Message $title",
+                    )
+                }
             }
             if (dragging) DropOverlay(title)
         }
@@ -558,7 +576,7 @@ private fun MessageBubble(
                             }
                         }
                     }
-                    MessageContent(session, message.body)
+                    MessageContent(session, conversation, message)
                     val meta = buildString {
                         if (own || grouped) append(formatTime(message.timestampMillis))
                         if (message.isEdited) append(if (isEmpty()) "edited" else " · edited")
@@ -668,9 +686,10 @@ private fun ReactionGrid(onPick: (String) -> Unit) {
 }
 
 @Composable
-private fun MessageContent(session: MatrixSession, body: MessageBody) {
+private fun MessageContent(session: MatrixSession, conversation: ConversationTimeline, message: TimelineEntry.Message) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    when (body) {
+    val scope = rememberCoroutineScope()
+    when (val body = message.body) {
         is MessageBody.Text -> SelectionContainer {
             Text(
                 if (body.style == TextStyle.Emote) "* ${body.body}" else body.body,
@@ -679,19 +698,66 @@ private fun MessageContent(session: MatrixSession, body: MessageBody) {
             )
         }
         is MessageBody.Attachment -> AttachmentContent(session, body)
-        is MessageBody.Voice -> Text("🎤 Voice message" + (body.durationMillis?.let { " (${it / 1000}s)" } ?: ""))
-        is MessageBody.Location -> Text("📍 ${body.description ?: body.body}")
-        is MessageBody.Poll -> Column {
-            Text("📊 ${body.question}", style = MaterialTheme.typography.bodyMedium)
-            body.options.forEach { o ->
-                val votes = if (body.showResults) " (${o.votes})" else ""
-                Text("${if (o.votedByMe) "●" else "○"} ${o.text}$votes", style = MaterialTheme.typography.bodySmall)
+        is MessageBody.Voice -> {
+            val player = LocalVoicePlayer.current
+            VoiceContent(
+                body,
+                key = body.media.value,
+                player = player,
+                load = { session.media.content(body.media) },
+                onOpenElsewhere = { scope.launch { openWithSystem(session, body.media, body.filename) } },
+            )
+        }
+        is MessageBody.Location -> LocationContent(body)
+        is MessageBody.Poll -> {
+            val id = message.id as? EventRef.Remote
+            var confirmEnd by remember { mutableStateOf(false) }
+            PollContent(
+                poll = body,
+                textColor = MaterialTheme.colorScheme.onSurface,
+                canVote = id != null,
+                onVote = { answers -> id?.let { scope.launch { runCatching { conversation.vote(it.eventId, answers) } } } },
+                onEnd = if (message.isOwn) ({ confirmEnd = true }) else null,
+            )
+            if (confirmEnd && id != null) {
+                AlertDialog(
+                    onDismissRequest = { confirmEnd = false },
+                    title = { Text("End poll?") },
+                    text = { Text("Voting closes and everyone sees the final results.") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmEnd = false
+                            scope.launch { runCatching { conversation.endPoll(id.eventId, body.question) } }
+                        }) { Text("End poll") }
+                    },
+                    dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text("Cancel") } },
+                )
             }
-            if (body.isEnded) Text("Poll ended", style = MaterialTheme.typography.labelSmall, color = muted)
         }
         MessageBody.Redacted -> Text("Message deleted", fontStyle = FontStyle.Italic, color = muted)
         is MessageBody.UnableToDecrypt -> Text("🔒 ${body.reason.explanation}", fontStyle = FontStyle.Italic, color = muted)
         is MessageBody.Unsupported -> Text(body.description, fontStyle = FontStyle.Italic, color = muted)
+    }
+}
+
+/** One voice message plays at a time across the open conversation. */
+val LocalVoicePlayer = staticCompositionLocalOf<VoicePlayer> { error("No VoicePlayer") }
+
+/** Animated GIFs up to this size play inline; bigger ones show their thumbnail. */
+private const val MAX_INLINE_GIF_BYTES = 12L * 1024 * 1024
+
+/** Saves [ref] to a temp file and opens it with Windows' default app. */
+private suspend fun openWithSystem(session: MatrixSession, ref: app.nectar.core.matrix.media.MediaRef, filename: String) {
+    runCatching {
+        val bytes = session.media.content(ref)
+        val safe = filename.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "file" }
+        val file = withContext(Dispatchers.IO) {
+            File(File(System.getProperty("java.io.tmpdir"), "nectar-open").apply { mkdirs() }, safe).apply {
+                writeBytes(bytes)
+                deleteOnExit()
+            }
+        }
+        java.awt.Desktop.getDesktop().open(file)
     }
 }
 
@@ -700,7 +766,19 @@ private fun AttachmentContent(session: MatrixSession, body: MessageBody.Attachme
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<String?>(null) }
     Column {
-        if (body.kind == AttachmentKind.Image || body.kind == AttachmentKind.Sticker) {
+        val animated = (body.mimetype == "image/gif" || body.mimetype == "image/webp") &&
+            (body.sizeBytes ?: 0L) <= MAX_INLINE_GIF_BYTES
+        if ((body.kind == AttachmentKind.Image || body.kind == AttachmentKind.Sticker) && animated) {
+            val w = body.width?.takeIf { it > 0 } ?: 320
+            val h = body.height?.takeIf { it > 0 } ?: 240
+            val scale = minOf(1f, 320f / w, 320f / h)
+            AnimatedImage(
+                key = body.media.value,
+                load = { session.media.content(body.media) },
+                contentDescription = body.caption ?: body.filename,
+                modifier = Modifier.size((w * scale).dp, (h * scale).dp).clip(RoundedCornerShape(8.dp)),
+            )
+        } else if (body.kind == AttachmentKind.Image || body.kind == AttachmentKind.Sticker) {
             val density = LocalDensity.current
             val maxPx = with(density) { 320.dp.roundToPx() }
             val image = rememberMatrixImage(session.media, body.thumbnail ?: body.media, maxPx, maxPx)
@@ -722,6 +800,9 @@ private fun AttachmentContent(session: MatrixSession, body: MessageBody.Attachme
                         .fold({ "Saved to ${target.name}" }, { "Couldn't save: ${it.message}" })
                 }
             }) { Text("Save…") }
+            if (body.kind == AttachmentKind.Audio || body.kind == AttachmentKind.Video || body.kind == AttachmentKind.File) {
+                TextButton(onClick = { scope.launch { openWithSystem(session, body.media, body.filename) } }) { Text("Open") }
+            }
             status?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
         }
     }
@@ -744,7 +825,37 @@ private fun Composer(
     var savedDraft by remember(roomId) { mutableStateOf<TextFieldValue?>(null) }
     var error by remember(roomId) { mutableStateOf<String?>(null) }
     var scheduling by remember(roomId) { mutableStateOf(false) }
+    var addMenu by remember(roomId) { mutableStateOf(false) }
+    var picking by remember(roomId) { mutableStateOf<Picker?>(null) }
+    val recorder = remember(roomId) { VoiceRecorder(scope) }
+    var recording by remember(roomId) { mutableStateOf(false) }
+    DisposableEffect(recorder) { onDispose { if (recording) recorder.cancel() } }
     val entries by conversation.entries.collectAsState()
+
+    /** The event a reply mode points at, so polls, GIFs and voice can reply too. */
+    fun replyTarget(): String? = ((mode as? ComposerMode.Reply)?.message?.id as? EventRef.Remote)?.eventId
+
+    fun clearReply() {
+        if (mode is ComposerMode.Reply) onModeChange(ComposerMode.New)
+    }
+
+    fun startRecording() {
+        runCatching { recorder.start() }
+            .onSuccess { recording = true; error = null }
+            .onFailure { error = it.message ?: "Couldn't start recording." }
+    }
+
+    fun finishRecording() {
+        recording = false
+        val replyTo = replyTarget()
+        clearReply()
+        scope.launch {
+            runCatching {
+                val clip = recorder.finish() ?: return@runCatching
+                conversation.sendVoice(clip.file, "audio/ogg", clip.durationMillis, clip.waveform, inReplyTo = replyTo)
+            }.onFailure { error = "Couldn't send the voice message: ${it.message}" }
+        }
+    }
 
     fun startEdit(message: TimelineEntry.Message) {
         val text = (message.body as? MessageBody.Text)?.body ?: return
@@ -800,14 +911,31 @@ private fun Composer(
             is ComposerMode.Edit -> ModeBar("Editing your message", "Esc to cancel · Enter to save", onCancel = ::cancel)
             ComposerMode.New -> Unit
         }
+        if (recording) {
+            RecordingBar(recorder, onCancel = { recording = false; recorder.cancel() }, onSend = ::finishRecording)
+            return@Column
+        }
         Row(verticalAlignment = Alignment.Bottom) {
-            IconButton(onClick = {
-                val file = chooseOpenFile() ?: return@IconButton
-                scope.launch {
-                    runCatching { sendFile(conversation, file) }
-                        .onFailure { error = "Couldn't send ${file.name}: ${it.message}" }
+            Box {
+                IconButton(onClick = { addMenu = true }) { Icon(Icons.Default.AddCircle, contentDescription = "Send a file, GIF, poll or location") }
+                DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Upload a file") },
+                        leadingIcon = { Icon(Icons.Default.AttachFile, null) },
+                        onClick = {
+                            addMenu = false
+                            val file = chooseOpenFile() ?: return@DropdownMenuItem
+                            scope.launch {
+                                runCatching { sendFile(conversation, file) }
+                                    .onFailure { error = "Couldn't send ${file.name}: ${it.message}" }
+                            }
+                        },
+                    )
+                    DropdownMenuItem(text = { Text("GIF") }, leadingIcon = { Icon(Icons.Default.Gif, null) }, onClick = { addMenu = false; picking = Picker.Gif })
+                    DropdownMenuItem(text = { Text("Poll") }, leadingIcon = { Icon(Icons.Default.Poll, null) }, onClick = { addMenu = false; picking = Picker.Poll })
+                    DropdownMenuItem(text = { Text("Location") }, leadingIcon = { Icon(Icons.Default.Place, null) }, onClick = { addMenu = false; picking = Picker.Location })
                 }
-            }) { Icon(Icons.Default.AttachFile, contentDescription = "Attach a file (or drop it on the chat)") }
+            }
             OutlinedTextField(
                 value = draft,
                 onValueChange = {
@@ -817,6 +945,11 @@ private fun Composer(
                 placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 shape = RoundedCornerShape(20.dp),
                 maxLines = 8,
+                trailingIcon = {
+                    RailTooltip("Send a GIF") {
+                        IconButton(onClick = { picking = Picker.Gif }) { Icon(Icons.Default.Gif, contentDescription = "Send a GIF") }
+                    }
+                },
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
@@ -838,10 +971,57 @@ private fun Composer(
             IconButton(onClick = { scheduling = true }, enabled = draft.text.isNotBlank() && mode == ComposerMode.New) {
                 Icon(Icons.Default.Schedule, contentDescription = "Send later")
             }
-            IconButton(onClick = ::send, enabled = draft.text.isNotBlank()) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = if (mode is ComposerMode.Edit) "Save edit" else "Send")
+            if (draft.text.isBlank() && mode !is ComposerMode.Edit) {
+                RailTooltip("Record a voice message") {
+                    IconButton(onClick = ::startRecording) { Icon(Icons.Default.Mic, contentDescription = "Record a voice message") }
+                }
+            } else {
+                IconButton(onClick = ::send, enabled = draft.text.isNotBlank()) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = if (mode is ComposerMode.Edit) "Save edit" else "Send")
+                }
             }
         }
+    }
+    when (picking) {
+        Picker.Gif -> GifPickerDialog(
+            onPick = { gif ->
+                picking = null
+                val replyTo = replyTarget()
+                clearReply()
+                scope.launch {
+                    runCatching {
+                        val file = downloadGif(gif)
+                        conversation.sendAttachment(file, "image/gif", width = gif.full.width.takeIf { it > 0 }, height = gif.full.height.takeIf { it > 0 }, inReplyTo = replyTo)
+                    }.onFailure { error = "Couldn't send the GIF: ${it.message}" }
+                }
+            },
+            onOpenSettings = { picking = Picker.GifSettings },
+            onDismiss = { picking = null },
+        )
+        Picker.GifSettings -> SendingSettingsDialog(onDismiss = { picking = Picker.Gif })
+        Picker.Poll -> CreatePollDialog(
+            onCreate = { question, answers, multiple, anonymous ->
+                picking = null
+                scope.launch {
+                    runCatching { conversation.createPoll(question, answers, if (multiple) answers.size else 1, anonymous) }
+                        .onFailure { error = "Couldn't create the poll: ${it.message}" }
+                }
+            },
+            onDismiss = { picking = null },
+        )
+        Picker.Location -> LocationPickerDialog(
+            onSend = { point, label, mine ->
+                picking = null
+                val replyTo = replyTarget()
+                clearReply()
+                scope.launch {
+                    runCatching { conversation.sendLocation(point, label, isSenderLocation = mine, inReplyTo = replyTo) }
+                        .onFailure { error = "Couldn't send the location: ${it.message}" }
+                }
+            },
+            onDismiss = { picking = null },
+        )
+        null -> Unit
     }
     if (scheduling) {
         ScheduleDialog(

@@ -27,6 +27,8 @@ composeMaterialIcons = "1.7.3"
 # Same JNA as sdk-android 26.12.02's POM, which the bindings were generated against.
 jna = "5.18.1"
 junit = "4.13.2"
+# Pure-Java Opus (BSD-3) for Windows voice messages.
+concentus = "1.0.2"
 orgJson = "20260814"
 
 [libraries]
@@ -50,6 +52,7 @@ firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
 androidx-fragment = { module = "androidx.fragment:fragment-ktx", version.ref = "fragment" }
 matrix-rust-sdk = { module = "org.matrix.rustcomponents:sdk-android", version.ref = "matrixRustSdk" }
 junit = { module = "junit:junit", version.ref = "junit" }
+concentus = { module = "io.github.jaredmdobson:concentus", version.ref = "concentus" }
 # Desktop only. The SDK's Kotlin sources (classifier "sources") are compiled for the JVM in desktop/sdk.
 matrix-rust-sdk-sources = { module = "org.matrix.rustcomponents:sdk-android", version.ref = "matrixRustSdk" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
