@@ -677,6 +677,7 @@ class PushManager(
                         ),
                     ),
             ).toString()
+            var server: String? = null
             val (code, answer) = try {
                 val connection = URL(gateway).openConnection() as HttpURLConnection
                 try {
@@ -687,6 +688,7 @@ class PushManager(
                     connection.setRequestProperty("Content-Type", "application/json")
                     connection.outputStream.use { it.write(body.toByteArray()) }
                     val code = connection.responseCode
+                    server = connection.getHeaderField("Server")
                     val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                     code to (stream?.bufferedReader()?.use { it.readText() } ?: "")
                 } finally {
@@ -701,7 +703,14 @@ class PushManager(
                 )
             }
             if (code !in 200..299) {
-                return@withContext PushCheck("Test push", false, "The gateway $gateway answered $code: ${answer.take(200)}")
+                val why = PushGateway.explainFailure(
+                    code = code,
+                    body = answer,
+                    server = server,
+                    google = google,
+                    firebaseProject = BuildConfig.FCM_PROJECT_ID.takeIf { google },
+                )
+                return@withContext PushCheck("Test push", false, "$why\n\nGateway: $gateway")
             }
             val rejected = runCatching { JSONObject(answer).optJSONArray("rejected") }.getOrNull()
             if (rejected != null && (0 until rejected.length()).any { rejected.optString(it) == endpoint }) {
