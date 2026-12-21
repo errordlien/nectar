@@ -35,7 +35,7 @@ class DesktopNotifier(
             // Looking at Nectar counts as having seen what popped up.
             if (value) pendingRoom = null
         }
-    @Volatile var visibleRoomId: String? = null
+    @Volatile var visibleRoomIds: Set<String> = emptySet()
 
     /** False when Windows has no notification area, so pop-ups can't show at all. */
     val supported: Boolean = runCatching { SystemTray.isSupported() }.getOrDefault(false)
@@ -119,7 +119,7 @@ class DesktopNotifier(
     private fun show(notification: PushNotification, lowPriority: Boolean) {
         val tray = tray ?: return
         // The chat is on screen: the message is already visible.
-        if (windowFocused && notification.roomId == visibleRoomId) return
+        if (windowFocused && notification.roomId in visibleRoomIds) return
         // Windows plays its sound for every tray pop-up and can't be told not
         // to, so low-priority chats (silent on Android) stay unread in the list
         // without popping up.

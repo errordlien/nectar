@@ -41,6 +41,8 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Poll
 import androidx.compose.material.icons.filled.Gif
 import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -57,10 +59,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -106,7 +106,8 @@ import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.contacts.ChatListItem
 import app.nectar.core.matrix.rooms.RoomSummary
 import app.nectar.core.matrix.timeline.AttachmentKind
-import app.nectar.core.matrix.timeline.ConversationTimeline
+import app.nectar.core.matrix.timeline.MergedConversation
+import app.nectar.core.matrix.timeline.SendRoute
 import app.nectar.core.matrix.timeline.EventRef
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.core.matrix.timeline.SendState
@@ -124,15 +125,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The right-hand pane. A merged person can have chats on several networks;
- * tabs switch between them (a single merged timeline is still to come, as on
- * Android).
+ * The right-hand pane. A linked person can have chats on several networks;
+ * they show as one conversation with every network's messages interleaved,
+ * like Android's merged chat. The composer sends where they last wrote unless
+ * you pick a network.
  */
 @Composable
-fun ConversationPane(session: MatrixSession, item: ChatListItem, onRoomChanged: (String?) -> Unit) {
-    var roomIndex by remember(item.key) { mutableStateOf(0) }
-    val room = item.rooms.getOrElse(roomIndex) { item.primary }
-    LaunchedEffect(room.roomId) { onRoomChanged(room.roomId) }
+fun ConversationPane(session: MatrixSession, item: ChatListItem, onRoomsChanged: (Set<String>) -> Unit) {
+    // Linked rooms reorder by recency on every message; only reopen when the set changes.
+    val roomIds = remember(item.rooms) { item.rooms.map { it.roomId } }
+    val roomSet = remember(roomIds) { roomIds.toSet() }
+    LaunchedEffect(roomSet) { onRoomsChanged(roomSet) }
+    val networks = remember(item) { item.rooms.mapNotNull { item.network(it.roomId) }.distinct() }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -145,31 +149,21 @@ fun ConversationPane(session: MatrixSession, item: ChatListItem, onRoomChanged: 
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            item.network(room.roomId)?.let {
-                Spacer(Modifier.width(10.dp))
-                NetworkIcon(it, size = 20.dp)
-                Spacer(Modifier.width(6.dp))
-                Text(it.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            if (networks.isNotEmpty()) Spacer(Modifier.width(10.dp))
+            networks.forEach { n ->
+                RailTooltip(n.label) { NetworkIcon(n, size = 20.dp) }
+                Spacer(Modifier.width(4.dp))
             }
-        }
-        if (item.rooms.size > 1) {
-            PrimaryTabRow(selectedTabIndex = roomIndex.coerceAtMost(item.rooms.lastIndex)) {
-                item.rooms.forEachIndexed { i, r ->
-                    val n = item.network(r.roomId)
-                    Tab(
-                        selected = i == roomIndex,
-                        onClick = { roomIndex = i },
-                        text = { Text(n?.label ?: r.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        icon = if (n != null) { { NetworkIcon(n, size = 18.dp) } } else null,
-                    )
-                }
+            if (networks.size == 1) {
+                Spacer(Modifier.width(2.dp))
+                Text(networks[0].label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
         }
         HorizontalDivider()
-        if (room.isInvite) {
-            InvitePane(session, room)
+        if (item.rooms.size == 1 && item.primary.isInvite) {
+            InvitePane(session, item.primary)
         } else {
-            RoomTimeline(session, room, item.name)
+            RoomTimeline(session, item, roomSet)
         }
     }
 }
@@ -177,8 +171,8 @@ fun ConversationPane(session: MatrixSession, item: ChatListItem, onRoomChanged: 
 @Composable
 private fun InvitePane(session: MatrixSession, room: RoomSummary) {
     val scope = rememberCoroutineScope()
-    var busy by remember(room.roomId) { mutableStateOf(false) }
-    var error by remember(room.roomId) { mutableStateOf<String?>(null) }
+    var busy by remember(roomSet) { mutableStateOf(false) }
+    var error by remember(roomSet) { mutableStateOf<String?>(null) }
     Centered {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("You've been invited to ${room.name}.")
@@ -211,7 +205,7 @@ private sealed interface ComposerMode {
 }
 
 /** Hands a file to the conversation the same way the paperclip does. */
-private suspend fun sendFile(conversation: ConversationTimeline, file: File) {
+private suspend fun sendFile(conversation: MergedConversation, file: File) {
     val mime = URLConnection.guessContentTypeFromName(file.name)
     val size = if (mime?.startsWith("image/") == true) imageSize(file) else null
     conversation.sendAttachment(file, mime, width = size?.first, height = size?.second)
@@ -219,22 +213,25 @@ private suspend fun sendFile(conversation: ConversationTimeline, file: File) {
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun RoomTimeline(session: MatrixSession, room: RoomSummary, title: String) {
-    var openError by remember(room.roomId) { mutableStateOf<String?>(null) }
-    val conversation by produceState<ConversationTimeline?>(null, room.roomId) {
-        val opened = runCatching { session.openConversation(room.roomId) }
+private fun RoomTimeline(session: MatrixSession, item: ChatListItem, roomSet: Set<String>) {
+    val title = item.name
+    var openError by remember(roomSet) { mutableStateOf<String?>(null) }
+    val conversation by produceState<MergedConversation?>(null, roomSet) {
+        // The clicked (most recent) room first: it must open; linked ones may fail quietly.
+        val rooms = item.rooms.filter { !it.isInvite }.ifEmpty { item.rooms }.map { it.roomId to item.network(it.roomId) }
+        val opened = runCatching { MergedConversation.open(rooms) { session.openConversation(it) } }
             .onFailure { openError = it.message ?: "Couldn't open this chat." }
             .getOrNull()
         value = opened
         awaitDispose { opened?.close() }
     }
-    var mode by remember(room.roomId) { mutableStateOf<ComposerMode>(ComposerMode.New) }
-    var dragging by remember(room.roomId) { mutableStateOf(false) }
-    var dropError by remember(room.roomId) { mutableStateOf<String?>(null) }
-    val composerFocus = remember(room.roomId) { FocusRequester() }
+    var mode by remember(roomSet) { mutableStateOf<ComposerMode>(ComposerMode.New) }
+    var dragging by remember(roomSet) { mutableStateOf(false) }
+    var dropError by remember(roomSet) { mutableStateOf<String?>(null) }
+    val composerFocus = remember(roomSet) { FocusRequester() }
     val scope = rememberCoroutineScope()
     val c = conversation
-    val voicePlayer = remember(room.roomId) { VoicePlayer(scope) }
+    val voicePlayer = remember(roomSet) { VoicePlayer(scope) }
     DisposableEffect(voicePlayer) { onDispose { voicePlayer.stop() } }
 
     // Drop files anywhere on the conversation to send them, like Discord.
@@ -279,7 +276,7 @@ private fun RoomTimeline(session: MatrixSession, room: RoomSummary, title: Strin
                     Composer(
                         session,
                         c,
-                        room.roomId,
+                        roomSet,
                         mode = mode,
                         onModeChange = { mode = it },
                         focus = composerFocus,
@@ -320,7 +317,7 @@ private const val GROUP_WINDOW_MS = 5 * 60 * 1000L
 @Composable
 private fun Timeline(
     session: MatrixSession,
-    conversation: ConversationTimeline,
+    conversation: MergedConversation,
     modifier: Modifier,
     onReply: (TimelineEntry.Message) -> Unit,
     onEdit: (TimelineEntry.Message) -> Unit,
@@ -407,7 +404,7 @@ private fun Timeline(
 @Composable
 private fun TimelineRow(
     session: MatrixSession,
-    conversation: ConversationTimeline,
+    conversation: MergedConversation,
     entry: TimelineEntry,
     grouped: Boolean,
     onReply: (TimelineEntry.Message) -> Unit,
@@ -480,7 +477,7 @@ private fun plainText(body: MessageBody): String? = when (body) {
 @Composable
 private fun MessageBubble(
     session: MatrixSession,
-    conversation: ConversationTimeline,
+    conversation: MergedConversation,
     message: TimelineEntry.Message,
     grouped: Boolean,
     onReply: (TimelineEntry.Message) -> Unit,
@@ -587,8 +584,13 @@ private fun MessageBubble(
                             SendState.Sent -> if (own && message.readBy.isNotEmpty()) append(" · read")
                         }
                     }
-                    if (meta.isNotEmpty() || message.sendState == SendState.Failed) {
+                    if (meta.isNotEmpty() || message.network != null || message.sendState == SendState.Failed) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            // Merged chats: which network this message came over.
+                            message.network?.let {
+                                RailTooltip(it.label) { NetworkIcon(it, size = 14.dp) }
+                                Spacer(Modifier.width(4.dp))
+                            }
                             Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (message.sendState == SendState.Failed) {
                                 TextButton(onClick = { scope.launch { runCatching { conversation.retrySend(message.id) } } }) { Text("Retry") }
@@ -686,7 +688,7 @@ private fun ReactionGrid(onPick: (String) -> Unit) {
 }
 
 @Composable
-private fun MessageContent(session: MatrixSession, conversation: ConversationTimeline, message: TimelineEntry.Message) {
+private fun MessageContent(session: MatrixSession, conversation: MergedConversation, message: TimelineEntry.Message) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val scope = rememberCoroutineScope()
     when (val body = message.body) {
@@ -812,23 +814,23 @@ private fun AttachmentContent(session: MatrixSession, body: MessageBody.Attachme
 @Composable
 private fun Composer(
     session: MatrixSession,
-    conversation: ConversationTimeline,
-    roomId: String,
+    conversation: MergedConversation,
+    chatKey: Any,
     mode: ComposerMode,
     onModeChange: (ComposerMode) -> Unit,
     focus: FocusRequester,
     placeholder: String,
 ) {
     val scope = rememberCoroutineScope()
-    var draft by remember(roomId) { mutableStateOf(TextFieldValue("")) }
+    var draft by remember(chatKey) { mutableStateOf(TextFieldValue("")) }
     // What was typed before Edit took over the box, restored on cancel.
-    var savedDraft by remember(roomId) { mutableStateOf<TextFieldValue?>(null) }
-    var error by remember(roomId) { mutableStateOf<String?>(null) }
-    var scheduling by remember(roomId) { mutableStateOf(false) }
-    var addMenu by remember(roomId) { mutableStateOf(false) }
-    var picking by remember(roomId) { mutableStateOf<Picker?>(null) }
-    val recorder = remember(roomId) { VoiceRecorder(scope) }
-    var recording by remember(roomId) { mutableStateOf(false) }
+    var savedDraft by remember(chatKey) { mutableStateOf<TextFieldValue?>(null) }
+    var error by remember(chatKey) { mutableStateOf<String?>(null) }
+    var scheduling by remember(chatKey) { mutableStateOf(false) }
+    var addMenu by remember(chatKey) { mutableStateOf(false) }
+    var picking by remember(chatKey) { mutableStateOf<Picker?>(null) }
+    val recorder = remember(chatKey) { VoiceRecorder(scope) }
+    var recording by remember(chatKey) { mutableStateOf(false) }
     DisposableEffect(recorder) { onDispose { if (recording) recorder.cancel() } }
     val entries by conversation.entries.collectAsState()
 
@@ -910,6 +912,16 @@ private fun Composer(
             )
             is ComposerMode.Edit -> ModeBar("Editing your message", "Esc to cancel · Enter to save", onCancel = ::cancel)
             ComposerMode.New -> Unit
+        }
+        if (conversation.isMerged && mode !is ComposerMode.Edit) {
+            val route by conversation.sendRoute.collectAsState()
+            val replyNetwork = (mode as? ComposerMode.Reply)?.message?.network
+            NetworkSwitcher(
+                options = conversation.sendOptions,
+                current = route,
+                replyNetwork = replyNetwork,
+                onChoose = conversation::chooseSendRoom,
+            )
         }
         if (recording) {
             RecordingBar(recorder, onCancel = { recording = false; recorder.cancel() }, onSend = ::finishRecording)
@@ -1030,6 +1042,7 @@ private fun Composer(
                 scheduling = false
                 val text = draft.text.trim()
                 draft = TextFieldValue("")
+                val roomId = conversation.roomFor()
                 scope.launch {
                     runCatching { session.scheduler.schedule(roomId, text, at) }.onFailure {
                         draft = TextFieldValue(text, selection = TextRange(text.length))
@@ -1038,6 +1051,68 @@ private fun Composer(
                 }
             },
         )
+    }
+}
+
+/**
+ * "Sending on" for a linked person's merged chat. Follows the network they
+ * last wrote on until you pick one; a reply always goes to the quoted
+ * message's network.
+ */
+@Composable
+private fun NetworkSwitcher(
+    options: List<SendRoute>,
+    current: SendRoute?,
+    replyNetwork: app.nectar.core.matrix.contacts.Network?,
+    onChoose: (String?) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val locked = replyNetwork != null
+    val shown = replyNetwork ?: current?.network
+    Row(Modifier.fillMaxWidth().padding(start = 52.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (locked) "Replying on" else "Sending on",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(8.dp))
+        Box {
+            Row(
+                Modifier.clip(RoundedCornerShape(50)).clickable(enabled = !locked) { open = true }.padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                shown?.let {
+                    NetworkIcon(it, size = 16.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(it.label, style = MaterialTheme.typography.labelMedium)
+                }
+                if (!locked) Icon(Icons.Default.ArrowDropDown, contentDescription = "Change network", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text("Automatic")
+                            Text("Where they last messaged you", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
+                    trailingIcon = { if (current?.automatic == true) Icon(Icons.Default.Check, "Selected") },
+                    onClick = { open = false; onChoose(null) },
+                )
+                options.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.network.label) },
+                        leadingIcon = { NetworkIcon(option.network, size = 20.dp) },
+                        trailingIcon = { if (current?.automatic == false && current.roomId == option.roomId) Icon(Icons.Default.Check, "Selected") },
+                        onClick = { open = false; onChoose(option.roomId) },
+                    )
+                }
+            }
+        }
+        if (current?.automatic == true && !locked) {
+            Spacer(Modifier.width(6.dp))
+            Text("auto", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+        }
     }
 }
 

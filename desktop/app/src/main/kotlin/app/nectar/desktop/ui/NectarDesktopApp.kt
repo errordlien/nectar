@@ -52,7 +52,7 @@ import app.nectar.core.matrix.security.VerificationStep
 fun NectarDesktopApp(
     controller: SessionController,
     shortcuts: ShortcutRouter,
-    onVisibleRoomChanged: (String?) -> Unit,
+    onVisibleRoomsChanged: (Set<String>) -> Unit,
     openRoomRequests: StateFlow<String?>,
     onOpenRoomHandled: () -> Unit,
     notificationsSupported: Boolean,
@@ -76,7 +76,7 @@ fun NectarDesktopApp(
                     }
                 } else {
                     SignedIn(
-                        s, current, controller, shortcuts, onVisibleRoomChanged,
+                        s, current, controller, shortcuts, onVisibleRoomsChanged,
                         openRoomRequests, onOpenRoomHandled, notificationsSupported, onTestNotification,
                     )
                 }
@@ -101,7 +101,7 @@ private fun SignedIn(
     session: MatrixSession,
     controller: SessionController,
     shortcuts: ShortcutRouter,
-    onVisibleRoomChanged: (String?) -> Unit,
+    onVisibleRoomsChanged: (Set<String>) -> Unit,
     openRoomRequests: StateFlow<String?>,
     onOpenRoomHandled: () -> Unit,
     notificationsSupported: Boolean,
@@ -120,7 +120,7 @@ private fun SignedIn(
     // Ask once per run, like Android's "Confirm it's you"; "Later" hides it.
     LaunchedEffect(security.needsVerification) { if (security.needsVerification) showConfirm = true }
     LaunchedEffect(showConfirm) { if (showConfirm) session.security.refreshOtherDevices() }
-    LaunchedEffect(selected?.primary?.roomId) { onVisibleRoomChanged(selected?.primary?.roomId) }
+    LaunchedEffect(selected == null) { if (selected == null) onVisibleRoomsChanged(emptySet()) }
 
     val model = remember(session) { ChatListModel() }
     val rooms by session.rooms.state.collectAsState()
@@ -219,7 +219,8 @@ private fun SignedIn(
             )
             VerticalDivider()
             Box(Modifier.weight(1f).fillMaxHeight()) {
-                val item = selected
+                // The live row, so linking/unlinking or new rooms show up while it's open.
+                val item = selected?.let { s -> grouped.firstOrNull { it.key == s.key } ?: s }
                 if (item == null) {
                     Centered {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -236,7 +237,7 @@ private fun SignedIn(
                         }
                     }
                 } else {
-                    ConversationPane(session, item, onRoomChanged = onVisibleRoomChanged)
+                    ConversationPane(session, item, onRoomsChanged = onVisibleRoomsChanged)
                 }
             }
         }
