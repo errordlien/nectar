@@ -113,6 +113,8 @@ import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.core.matrix.timeline.SendState
 import app.nectar.core.matrix.timeline.TextStyle
 import app.nectar.core.matrix.timeline.TimelineEntry
+import app.nectar.core.matrix.util.Emoticons
+import app.nectar.desktop.DesktopPrefs
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.Toolkit
@@ -879,7 +881,8 @@ private fun Composer(
     }
 
     fun send() {
-        val text = draft.text.trim()
+        // An emoticon at the very end never got the space that converts it.
+        val text = (if (DesktopPrefs.autoEmoji) Emoticons.finish(draft.text) else draft.text).trim()
         if (text.isEmpty()) return
         val current = mode
         val restore = draft
@@ -950,8 +953,11 @@ private fun Composer(
             }
             OutlinedTextField(
                 value = draft,
-                onValueChange = {
-                    draft = it
+                onValueChange = { v ->
+                    // ":P " becomes "😛 " once the space is typed (only when text was added at the cursor).
+                    val typed = v.text.length > draft.text.length && v.selection.collapsed
+                    draft = (if (typed && DesktopPrefs.autoEmoji) Emoticons.afterTyping(v.text, v.selection.start) else null)
+                        ?.let { (t, c) -> v.copy(text = t, selection = TextRange(c)) } ?: v
                     error = null
                 },
                 placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -1040,7 +1046,7 @@ private fun Composer(
             onDismiss = { scheduling = false },
             onSchedule = { at ->
                 scheduling = false
-                val text = draft.text.trim()
+                val text = (if (DesktopPrefs.autoEmoji) Emoticons.finish(draft.text) else draft.text).trim()
                 draft = TextFieldValue("")
                 val roomId = conversation.roomFor()
                 scope.launch {

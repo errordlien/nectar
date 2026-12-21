@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Keyboard
@@ -280,6 +281,12 @@ fun SettingsScreen(
                 "One chat list row per person, with every network they're on",
                 prefs.mergeContactsInChatList,
             ) { v -> prefsStore.update { it.copy(mergeContactsInChatList = v) } }
+            SwitchRow(
+                Icons.Outlined.EmojiEmotions,
+                "Emoticons to emoji",
+                "Turn :) :P :D ;) and friends into emoji as you type. Code and links are left alone.",
+                prefs.autoEmoji,
+            ) { v -> prefsStore.update { it.copy(autoEmoji = v) } }
             SettingsRow(Icons.Outlined.DarkMode, "Theme", prefs.theme.label, onClick = { pickingTheme = true })
 
             SectionHeader("About")
