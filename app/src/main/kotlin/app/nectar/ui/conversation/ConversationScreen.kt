@@ -183,6 +183,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import app.nectar.prefs.AppPrefs
+import app.nectar.core.matrix.util.Emoticons
 
 private val QUICK_REACTIONS = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
 
@@ -1273,6 +1275,8 @@ private fun Composer(
 ) {
     val context = LocalContext.current
     val composerScope = rememberCoroutineScope()
+    val appPrefs by remember { AppPrefs.get(context) }.state.collectAsStateWithLifecycle()
+    val autoEmoji = appPrefs.autoEmoji
     val recorder = remember { VoiceRecorder(context.applicationContext, composerScope) }
     var isRecording by remember { mutableStateOf(false) }
     var micError by remember { mutableStateOf<String?>(null) }
@@ -1340,7 +1344,8 @@ private fun Composer(
     }
 
     fun send() {
-        val outgoing = text
+        // An emoticon at the very end never got the space that converts it.
+        val outgoing = if (autoEmoji) Emoticons.finish(text) else text
         if (outgoing.isBlank()) return
         if (onSend(outgoing) { failed -> if (text.isEmpty()) text = failed }) text = ""
     }
@@ -1436,7 +1441,7 @@ private fun Composer(
             }
             OutlinedTextField(
                 value = text,
-                onValueChange = { text = it },
+                onValueChange = { text = (if (autoEmoji) Emoticons.afterEdit(text, it) else null) ?: it },
                 placeholder = { Text(if (editing != null) "Edit message" else "Message") },
                 // Without this Compose asks the keyboard for no capitalisation, so Gboard/Samsung
                 // start every message lower-case (other chat apps request sentence caps).
@@ -1508,7 +1513,7 @@ private fun Composer(
             onConfirm = { _, at ->
                 scheduling = false
                 val scheduled = text
-                onSchedule(scheduled, at) { if (text == scheduled) text = "" }
+                onSchedule(if (autoEmoji) Emoticons.finish(scheduled) else scheduled, at) { if (text == scheduled) text = "" }
             },
         )
     }

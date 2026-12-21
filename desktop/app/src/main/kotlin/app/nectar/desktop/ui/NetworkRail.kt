@@ -131,7 +131,7 @@ fun NetworkRail(
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Verify this PC") }, onClick = { menu = false; onVerify() })
                     DropdownMenuItem(text = { Text("Notifications") }, onClick = { menu = false; onShowNotifications() })
-                    DropdownMenuItem(text = { Text("GIFs and sending") }, onClick = { menu = false; onShowSettings() })
+                    DropdownMenuItem(text = { Text("Sending, emoji and GIFs") }, onClick = { menu = false; onShowSettings() })
                     DropdownMenuItem(
                         text = { Text(if (signingOut) "Signing out…" else "Sign out") },
                         enabled = !signingOut,

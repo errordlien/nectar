@@ -27,5 +27,16 @@ object DesktopPrefs {
     /** The key GIF search uses, or null when there isn't one. */
     val klipyKey: String? get() = klipyKeyOverride ?: bundledKlipyKey
 
+    /** Turn typed emoticons like :P or :) into emoji in the composer. On unless turned off. */
+    var autoEmoji: Boolean
+        get() = runCatching { prefs.getBoolean(KEY_AUTO_EMOJI, true) }.getOrDefault(true)
+        set(value) {
+            runCatching {
+                prefs.putBoolean(KEY_AUTO_EMOJI, value)
+                prefs.flush()
+            }
+        }
+
     private const val KEY_KLIPY = "klipy_key"
+    private const val KEY_AUTO_EMOJI = "auto_emoji"
 }

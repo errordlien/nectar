@@ -18,6 +18,8 @@ data class Prefs(
     val sendReadReceipts: Boolean = true,
     val sendTypingNotifications: Boolean = true,
     val showLinkPreviews: Boolean = true,
+    /** Turn typed emoticons like :P or :) into emoji in the composer. */
+    val autoEmoji: Boolean = true,
     /** Show one row per person across bridges in the chat list. */
     val mergeContactsInChatList: Boolean = true,
     /** Chat list order; most recent message first unless changed. */
@@ -36,6 +38,7 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
             .putBoolean(READ_RECEIPTS, next.sendReadReceipts)
             .putBoolean(TYPING, next.sendTypingNotifications)
             .putBoolean(LINK_PREVIEWS, next.showLinkPreviews)
+            .putBoolean(AUTO_EMOJI, next.autoEmoji)
             .putBoolean(MERGE, next.mergeContactsInChatList)
             .putString(CHAT_SORT, next.chatListSort.name)
             .apply()
@@ -48,6 +51,7 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
         sendReadReceipts = sp.getBoolean(READ_RECEIPTS, true),
         sendTypingNotifications = sp.getBoolean(TYPING, true),
         showLinkPreviews = sp.getBoolean(LINK_PREVIEWS, true),
+        autoEmoji = sp.getBoolean(AUTO_EMOJI, true),
         mergeContactsInChatList = sp.getBoolean(MERGE, true),
         chatListSort = runCatching { ChatListSort.valueOf(sp.getString(CHAT_SORT, null) ?: "") }
             .getOrDefault(ChatListSort.Recent),
@@ -59,6 +63,7 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
         private const val READ_RECEIPTS = "send_read_receipts"
         private const val TYPING = "send_typing"
         private const val LINK_PREVIEWS = "link_previews"
+        private const val AUTO_EMOJI = "auto_emoji"
         private const val MERGE = "merge_contacts_in_list"
         private const val CHAT_SORT = "chat_list_sort"
 

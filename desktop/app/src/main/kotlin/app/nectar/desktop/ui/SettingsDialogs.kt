@@ -1,9 +1,14 @@
 package app.nectar.desktop.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -14,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.nectar.desktop.DesktopPrefs
@@ -71,15 +77,32 @@ private fun openWindowsNotificationSettings() {
         .recoverCatching { Desktop.getDesktop().browse(URI("ms-settings:notifications")) }
 }
 
-/** Settings → GIFs and sending: the GIF search key. */
+/** Settings → Sending: emoticon conversion and the GIF search key. */
 @Composable
 fun SendingSettingsDialog(onDismiss: () -> Unit) {
     var key by remember { mutableStateOf(DesktopPrefs.klipyKeyOverride.orEmpty()) }
+    var autoEmoji by remember { mutableStateOf(DesktopPrefs.autoEmoji) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("GIFs") },
+        title = { Text("Sending") },
         text = {
             Column(Modifier.widthIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { autoEmoji = !autoEmoji },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Emoticons to emoji", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "Turn :) :P :D ;) and friends into emoji as you type. Code and links are left alone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = autoEmoji, onCheckedChange = { autoEmoji = it })
+                }
+                HorizontalDivider()
+                Text("GIFs", style = MaterialTheme.typography.titleSmall)
                 Text(
                     "GIF search uses KLIPY (Google shut down Tenor's API in 2026). " +
                         if (DesktopPrefs.bundledKlipyKey != null) {
@@ -105,6 +128,7 @@ fun SendingSettingsDialog(onDismiss: () -> Unit) {
         confirmButton = {
             TextButton(onClick = {
                 DesktopPrefs.klipyKeyOverride = key.ifBlank { null }
+                DesktopPrefs.autoEmoji = autoEmoji
                 onDismiss()
             }) { Text("Save") }
         },
