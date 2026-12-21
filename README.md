@@ -116,8 +116,8 @@ desktop/scripts/build-sdk.sh desktop/app/resources/windows-x64   # Rust SDK, onc
 ```
 
 `build-sdk.sh` needs Rust and, on Windows, Visual Studio's C++ build tools and
-NASM. CI ([windows.yml](.github/workflows/windows.yml)) builds the DLL once per
-SDK version and caches it. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#windows-desktop-app).
+NASM. CI ([the windows-build action](.github/actions/windows-build/action.yml),
+used by PR checks and releases) builds the DLL once per SDK version and caches it. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#windows-desktop-app).
 
 ## Licence
 

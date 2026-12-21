@@ -1,0 +1,87 @@
+name: Build Nectar for Windows
+description: >
+  Builds (or restores from cache) the Matrix Rust SDK DLL, runs the Windows
+  smoke and media tests, and packages the MSI and EXE installers into dist/.
+  Shared by ci.yml (PRs) and release.yml (main and v* tags). Run on
+  windows-latest after actions/checkout.
+
+inputs:
+  version:
+    description: Desktop version, MAJOR.MINOR.BUILD (BUILD <= 65535, an MSI rule)
+    required: true
+  klipy-key:
+    description: Optional GIF search key to build in
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Find the matrix-rust-sdk commit
+      id: commit
+      shell: bash
+      run: echo "commit=$(desktop/scripts/build-sdk.sh --print-commit)" >> "$GITHUB_OUTPUT"
+    - name: Restore the SDK DLL
+      id: cache
+      uses: actions/cache/restore@v4
+      with:
+        path: desktop/app/resources/windows-x64/matrix_sdk_ffi.dll
+        key: matrix-sdk-ffi-windows-x64-${{ steps.commit.outputs.commit }}-${{ hashFiles('desktop/scripts/build-sdk.sh') }}
+    - name: Install NASM (aws-lc)
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: ilammy/setup-nasm@v1
+    - name: Install Rust
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: dtolnay/rust-toolchain@stable
+    - name: Build matrix_sdk_ffi.dll (~50 min, once per SDK version)
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        # Short path: some C build scripts trip over Windows' 260-character limit.
+        NECTAR_SDK_WORKDIR: C:/mrs
+      run: |
+        git config --global core.longpaths true
+        desktop/scripts/build-sdk.sh desktop/app/resources/windows-x64
+        rm -f desktop/app/resources/windows-x64/matrix-rust-sdk.commit
+    # Saved straight away, so a later failure doesn't throw away the 50-minute build.
+    # A DLL built on a PR is cached for that PR only; main builds its own once.
+    - name: Cache the SDK DLL
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: desktop/app/resources/windows-x64/matrix_sdk_ffi.dll
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: 21
+    - uses: gradle/actions/setup-gradle@v4
+    - name: Smoke-test the DLL with the bindings
+      shell: bash
+      run: |
+        export NECTAR_SDK_LIB_DIR="$(cygpath -w "$PWD/desktop/app/resources/windows-x64")"
+        ./gradlew -p desktop :sdk:test --stacktrace
+        grep -q 'tests="1" skipped="0" failures="0" errors="0"' desktop/sdk/build/test-results/test/*.xml \
+          || { echo "::error::The SDK smoke test didn't run or failed"; exit 1; }
+    - name: Media tests on Windows (Opus voice, GIF search parsing)
+      shell: bash
+      run: ./gradlew -p desktop :media:test --stacktrace
+    - name: Build in the GIF search key
+      if: inputs.klipy-key != ''
+      shell: bash
+      env:
+        KLIPY_KEY: ${{ inputs.klipy-key }}
+      run: |
+        # Without it, people add their own key in Settings → GIFs and sending.
+        mkdir -p desktop/app/src/main/resources
+        printf '%s' "$KLIPY_KEY" > desktop/app/src/main/resources/klipy.key
+    - name: Build installers
+      shell: bash
+      run: ./gradlew -p desktop :app:packageMsi :app:packageExe -Pnectar.desktopVersion=${{ inputs.version }} --stacktrace
+    - name: Collect installers
+      shell: bash
+      run: |
+        mkdir -p dist
+        cp desktop/app/build/compose/binaries/main/msi/*.msi dist/nectar-windows.msi
+        cp desktop/app/build/compose/binaries/main/exe/*.exe dist/nectar-windows-setup.exe
+        ls -l dist
