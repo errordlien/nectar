@@ -142,7 +142,7 @@ fun main() {
                 NectarDesktopApp(
                     controller = controller,
                     shortcuts = shortcuts,
-                    onVisibleRoomChanged = { notifier.visibleRoomId = it },
+                    onVisibleRoomsChanged = { notifier.visibleRoomIds = it },
                     openRoomRequests = notifier.openRequests,
                     onOpenRoomHandled = notifier::consumeOpenRequest,
                     notificationsSupported = notifier.supported,
