@@ -1,25 +1,22 @@
 name: Clean up CI storage
 
-# Debug builds leave ~200 MB APK artifacts and per-branch Gradle caches
-# behind. Artifacts count against the repo's small Actions storage quota
-# (it filled up on 2026-12-17 and turned every build red), so this tidies
-# up straight after each Android/Windows run, when a PR closes, and once a
-# day as a safety net.
+# Per-branch Gradle caches pile up towards the repo's 10 GB cache limit,
+# where GitHub starts evicting the oldest, which can include main's SDK DLL.
+# Leftover build artifacts count against the 500 MB storage quota. CI no
+# longer uploads artifacts, so this only needs to run when a PR closes,
+# plus once a day as a safety net.
 #
 # What it removes:
 # - artifacts of branches that have no open PR (main excepted)
 # - all but the newest artifact of each name on a branch
 # - caches of closed PRs and of branches that have no open PR (main excepted)
 #
-# Kept: main's caches (the 50-minute Windows SDK DLL lives there) and the
-# latest artifact of each open PR and of main. Release assets (nightly APK,
-# Windows installers) aren't Actions storage and are never touched.
+# Kept: main's caches (the 50-minute Windows SDK DLL lives there). Release
+# assets (nightly APK, Windows installers) aren't Actions storage and are
+# never touched.
 #
-# workflow_run and schedule only fire from the workflow file on main.
+# schedule only fires from the workflow file on main.
 on:
-  workflow_run:
-    workflows: [Android, Windows]
-    types: [completed]
   pull_request_target:
     types: [closed]
   schedule:

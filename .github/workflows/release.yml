@@ -3,7 +3,9 @@ name: Release APK
 # Every push to main refreshes the rolling "nightly" pre-release.
 # Pushing a tag like v0.2.0 publishes a normal (stable) release.
 # Both attach a signed nectar.apk, signed with the same key, so each one
-# installs over the last without uninstalling.
+# installs over the last without uninstalling, and then the Windows
+# installers (nectar-windows.msi and nectar-windows-setup.exe).
+# Pull requests are checked by ci.yml instead.
 on:
   push:
     branches: [main]
@@ -11,7 +13,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: write  # create the release and attach the installers
   pull-requests: read  # release notes list the PRs in each build
 
 concurrency:
@@ -177,3 +179,37 @@ jobs:
             --verify-tag \
             --title "Nectar ${GITHUB_REF_NAME}" \
             --notes-file notes.md
+
+  # Runs after the APK job, which (re)creates the release the installers go on.
+  windows:
+    needs: release
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Work out version
+        id: version
+        shell: bash
+        run: |
+          # MSI versions must be MAJOR.MINOR.BUILD (BUILD <= 65535).
+          if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF_NAME#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            v="${GITHUB_REF_NAME#v}"
+          else
+            # Same number as the APK's versionCode. The +100 also keeps it above
+            # the 1.0.<n> builds the old windows.yml numbered (last was 1.0.22),
+            # so the MSI still upgrades in place.
+            v="1.0.$((${{ github.run_number }} + 100))"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Desktop version $v"
+      - uses: ./.github/actions/windows-build
+        with:
+          version: ${{ steps.version.outputs.version }}
+          klipy-key: ${{ secrets.NECTAR_KLIPY_KEY }}
+      - name: Attach to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then tag="$GITHUB_REF_NAME"; else tag=nightly; fi
+          gh release upload "$tag" dist/nectar-windows.msi dist/nectar-windows-setup.exe --clobber

@@ -6,7 +6,7 @@ import java.util.zip.ZipFile
  * JNA, apart from choosing Android's SystemCleaner on new Android versions, so
  * we patch that to java.lang.ref.Cleaner and compile it for the JVM. The
  * native half (matrix_sdk_ffi.dll) is built from the same matrix-rust-sdk
- * commit by .github/workflows/windows.yml, so the UniFFI checksums match.
+ * commit by .github/actions/windows-build, so the UniFFI checksums match.
  */
 plugins {
     alias(libs.plugins.kotlin.jvm)
