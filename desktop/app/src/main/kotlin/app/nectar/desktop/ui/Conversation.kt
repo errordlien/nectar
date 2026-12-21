@@ -173,8 +173,8 @@ fun ConversationPane(session: MatrixSession, item: ChatListItem, onRoomsChanged:
 @Composable
 private fun InvitePane(session: MatrixSession, room: RoomSummary) {
     val scope = rememberCoroutineScope()
-    var busy by remember(roomSet) { mutableStateOf(false) }
-    var error by remember(roomSet) { mutableStateOf<String?>(null) }
+    var busy by remember(room.roomId) { mutableStateOf(false) }
+    var error by remember(room.roomId) { mutableStateOf<String?>(null) }
     Centered {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("You've been invited to ${room.name}.")
