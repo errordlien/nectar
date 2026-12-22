@@ -24,7 +24,6 @@ import app.nectar.core.matrix.contacts.ChatListOrdering
 import app.nectar.core.matrix.contacts.Network
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -270,9 +269,10 @@ private fun SignedIn(
                 modifier = Modifier.width(320.dp).fillMaxHeight(),
             )
             VerticalDivider()
-            Box(Modifier.weight(1f).fillMaxHeight()) {
+            Column(Modifier.weight(1f).fillMaxHeight()) {
                 // The live row, so linking/unlinking or new rooms show up while it's open.
                 val item = selected?.let { s -> grouped.firstOrNull { it.key == s.key } ?: s }
+                CallElsewhereBar(shownRooms = item?.rooms.orEmpty().mapTo(HashSet()) { it.roomId }, onReturn = { openFound(it) })
                 if (item == null) {
                     Centered {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
