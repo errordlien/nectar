@@ -42,7 +42,7 @@ jobs:
     timeout-minutes: 15
     steps:
       # No checkout: pull_request_target runs with write access, so never run PR code here.
-      - uses: actions/github-script@v7
+      - uses: actions/github-script@v9
         env:
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         with:
