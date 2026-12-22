@@ -109,9 +109,9 @@ object Identifiers {
     /**
      * A looser match than equal [name]s, for finding someone in the phone's
      * contacts when nothing exact fits: same surname and a first name that
-     * is a prefix of the other ("Rob Langford" / "Robert Langford"), or every
-     * word of a two-plus-word name inside the other ("Robert Langford" /
-     * "Robert J Langford"). Callers only trust it when exactly one contact fits.
+     * is a prefix of the other ("Rob Citizen" / "Robert Citizen"), or every
+     * word of a two-plus-word name inside the other ("Robert Citizen" /
+     * "Robert J Citizen"). Callers only trust it when exactly one contact fits.
      */
     fun namesLikelySame(a: String?, b: String?): Boolean {
         val x = name(a)?.split(' ') ?: return false

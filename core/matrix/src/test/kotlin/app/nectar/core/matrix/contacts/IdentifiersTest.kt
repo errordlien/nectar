@@ -98,11 +98,11 @@ class IdentifiersTest {
 
     @Test
     fun looseNamesMatchNicknamesAndMiddleNamesOnly() {
-        assertTrue(Identifiers.namesLikelySame("Rob Langford", "Robert Langford"))
-        assertTrue(Identifiers.namesLikelySame("Robert J Langford", "Robert Langford"))
-        assertTrue(Identifiers.namesLikelySame("Robert Langford (Signal)", "robert langford"))
-        assertFalse(Identifiers.namesLikelySame("Rachel Langford", "Robert Langford"))
-        assertFalse(Identifiers.namesLikelySame("Robert", "Robert Langford"))
-        assertFalse(Identifiers.namesLikelySame("_", "Robert Langford"))
+        assertTrue(Identifiers.namesLikelySame("Rob Citizen", "Robert Citizen"))
+        assertTrue(Identifiers.namesLikelySame("Robert J Citizen", "Robert Citizen"))
+        assertTrue(Identifiers.namesLikelySame("Robert Citizen (Signal)", "robert citizen"))
+        assertFalse(Identifiers.namesLikelySame("Rachel Citizen", "Robert Citizen"))
+        assertFalse(Identifiers.namesLikelySame("Robert", "Robert Citizen"))
+        assertFalse(Identifiers.namesLikelySame("_", "Robert Citizen"))
     }
 }
