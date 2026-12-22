@@ -76,6 +76,7 @@ runs:
     - uses: gradle/actions/setup-gradle@v6
       with:
         cache-provider: basic  # the open-source one; the default is proprietary
+        cache-read-only: false
     - name: Smoke-test the DLL with the bindings
       shell: bash
       run: |
