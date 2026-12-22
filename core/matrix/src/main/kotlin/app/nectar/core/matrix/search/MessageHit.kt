@@ -66,7 +66,7 @@ data class MessageTarget(val roomId: String, val eventId: String, val timestampM
      * original, so without an exact match this is the closest one in time.
      */
     fun indexIn(entries: List<TimelineEntry>): Int {
-        val exact = entries.indexOfFirst { (it as? TimelineEntry.Message)?.id == EventRef.Remote(eventId) }
+        val exact = entries.indexOfFirst { (it as? TimelineEntry.Message)?.shows(EventRef.Remote(eventId)) == true }
         if (exact >= 0) return exact
         return entries.withIndex()
             .mapNotNull { (i, e) -> (e as? TimelineEntry.Message)?.let { i to abs(it.timestampMillis - timestampMillis) } }

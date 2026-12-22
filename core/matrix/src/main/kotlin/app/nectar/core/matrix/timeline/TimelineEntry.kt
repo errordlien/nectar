@@ -51,7 +51,17 @@ sealed interface TimelineEntry {
         val roomId: String? = null,
         /** The network of [roomId], for the badge on each bubble. Null outside merged conversations. */
         val network: Network? = null,
-    ) : TimelineEntry
+        /**
+         * Photos sent together that this row shows as a grid, this one first.
+         * Only set by [PhotoAlbums]; empty for every other message.
+         */
+        val album: List<Message> = emptyList(),
+    ) : TimelineEntry {
+        /** Changes when a photo joins the row, unlike [key]. */
+        val latestKey: String get() = album.lastOrNull()?.key ?: key
+
+        fun shows(event: EventRef): Boolean = id == event || album.any { it.id == event }
+    }
 }
 
 /** The quoted message above a reply. */
