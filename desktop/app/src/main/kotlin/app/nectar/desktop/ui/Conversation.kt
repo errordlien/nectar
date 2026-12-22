@@ -138,11 +138,20 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun ConversationPane(session: MatrixSession, item: ChatListItem, onRoomsChanged: (Set<String>) -> Unit) {
+    // Every room of a linked person, as Android opens them: the ones in the chat
+    // list first (newest first), then any the contact directory knows but the
+    // list hasn't loaded (older chats further down).
+    val contacts by session.contacts.state.collectAsState()
+    val person = item.person?.let { contacts.personForRoom(item.primary.roomId) ?: it }
+    val rooms: List<Pair<String, app.nectar.core.matrix.contacts.Network?>> = remember(item.rooms, person) {
+        val listed = item.rooms.filter { !it.isInvite }.ifEmpty { item.rooms }.map { it.roomId }
+        val known = person?.roomIds.orEmpty().filter { it !in listed }
+        (listed + known).distinct().map { id -> id to person?.identities?.firstOrNull { id in it.roomIds }?.network }
+    }
     // Linked rooms reorder by recency on every message; only reopen when the set changes.
-    val roomIds = remember(item.rooms) { item.rooms.map { it.roomId } }
-    val roomSet = remember(roomIds) { roomIds.toSet() }
+    val roomSet = remember(rooms) { rooms.mapTo(LinkedHashSet()) { it.first } }
     LaunchedEffect(roomSet) { onRoomsChanged(roomSet) }
-    val networks = remember(item) { item.rooms.mapNotNull { item.network(it.roomId) }.distinct() }
+    val networks = remember(rooms) { rooms.mapNotNull { it.second }.distinct() }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -172,7 +181,7 @@ fun ConversationPane(session: MatrixSession, item: ChatListItem, onRoomsChanged:
         if (item.rooms.size == 1 && item.primary.isInvite) {
             InvitePane(session, item.primary)
         } else {
-            RoomTimeline(session, item, roomSet)
+            RoomTimeline(session, item, rooms, roomSet)
         }
     }
 }
@@ -218,12 +227,16 @@ val LocalForwardMessage = staticCompositionLocalOf<((TimelineEntry.Message) -> U
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun RoomTimeline(session: MatrixSession, item: ChatListItem, roomSet: Set<String>) {
+private fun RoomTimeline(
+    session: MatrixSession,
+    item: ChatListItem,
+    rooms: List<Pair<String, app.nectar.core.matrix.contacts.Network?>>,
+    roomSet: Set<String>,
+) {
     val title = item.name
     var openError by remember(roomSet) { mutableStateOf<String?>(null) }
     val conversation by produceState<MergedConversation?>(null, roomSet) {
-        // The clicked (most recent) room first: it must open; linked ones may fail quietly.
-        val rooms = item.rooms.filter { !it.isInvite }.ifEmpty { item.rooms }.map { it.roomId to item.network(it.roomId) }
+        // The most recent room first: it must open; linked ones may fail quietly.
         val opened = runCatching { MergedConversation.open(rooms) { session.openConversation(it) } }
             .onFailure { openError = it.message ?: "Couldn't open this chat." }
             .getOrNull()
