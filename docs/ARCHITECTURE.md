@@ -475,6 +475,11 @@ Nectar; the flow and SDK settings are ported from
   reset via password or the MAS browser approval) and `VerificationFlow`
   (the SDK's `SessionVerificationController` as a state machine for emoji
   verification of this device or of a contact, in either direction).
+  It must listen before the first sync (`MatrixSession.start`): the SDK drops
+  a request that arrives with nobody listening, and the server sends it only
+  once. The SDK also drops a request from a device it doesn't know yet, which
+  happens when Android had paused the app during that device's sign-in, so an
+  unanswered request can be sent again (`askAgain`).
 - `:app/ui/security`: `SecurityGate` wraps the signed-in UI. An unverified
   device gets "Confirm it's you" (another device / recovery key / reset /
   skip). Incoming verification requests from the user's other devices take

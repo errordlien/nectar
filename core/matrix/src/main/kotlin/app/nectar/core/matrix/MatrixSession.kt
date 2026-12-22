@@ -57,6 +57,8 @@ class MatrixSession private constructor(
     searchIndexFiles: SearchIndexFiles?,
     /** Whether messages and keys are encrypted on this device; see [StoredSession.storeKey]. */
     val storageEncrypted: Boolean,
+    /** Device verification, recovery key and key storage: what makes encrypted messages decrypt. */
+    val security: SecurityManager,
 ) : AutoCloseable {
 
     val userId: String = client.userId()
@@ -76,9 +78,6 @@ class MatrixSession private constructor(
 
     /** Your own profile, blocked users, and the user directory. */
     val account = Account(client)
-
-    /** Device verification, recovery key and key storage: what makes encrypted messages decrypt. */
-    val security = SecurityManager(client)
 
     /** Honeycomb's API, on servers that run it: bridge logins from inside Nectar. */
     val honeycomb = Honeycomb(client, userId)
@@ -251,6 +250,8 @@ class MatrixSession private constructor(
         private const val SEND_QUEUE_RETRY_DELAY_MS = 10_000L
 
         /**
+         * Starts syncing and everything that follows it.
+         *
          * @param scheduledDir where send-later keeps its queue (one file per account)
          * @param deviceScheduler wakes the app for messages the server can't hold
          * @param searchIndexFiles where message search remembers what it has indexed
@@ -263,15 +264,21 @@ class MatrixSession private constructor(
             searchIndexFiles: SearchIndexFiles?,
             storageEncrypted: Boolean,
         ): MatrixSession {
+            // Listen for verification requests before the first sync: one sent
+            // while Nectar was closed arrives there, and only once.
+            val security = SecurityManager(client)
             val rooms = RoomListRepository(syncService.roomListService())
             try {
+                security.verification.attach()
+                syncService.start()
                 rooms.start()
             } catch (t: Throwable) {
+                security.close()
                 rooms.close()
                 throw t
             }
             val scheduler = MessageScheduler(client, scheduledDir, deviceScheduler)
-            val session = MatrixSession(client, rooms, scheduler, searchIndexFiles, storageEncrypted)
+            val session = MatrixSession(client, rooms, scheduler, searchIndexFiles, storageEncrypted, security)
             session.watchSendQueues()
             try {
                 session.security.start()

@@ -2,6 +2,7 @@ package app.nectar.core.matrix.security
 
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,6 +74,9 @@ class VerificationFlow internal constructor(
     private var controller: SessionVerificationController? = null
     private var outgoing = false
 
+    /** Between [askAgain] withdrawing a request and sending the next one. */
+    @Volatile private var askingAgain = false
+
     private val delegate = object : SessionVerificationControllerDelegate {
         override fun didReceiveVerificationRequest(details: SessionVerificationRequestDetails) {
             // Ignore a second request while one is on screen.
@@ -125,6 +129,8 @@ class VerificationFlow internal constructor(
         }
 
         override fun didCancel() {
+            // Our own withdrawal: the next request is about to go out.
+            if (askingAgain && _step.value is VerificationStep.Requesting) return
             val info = controller?.let { c -> c.sasCancelInfo() ?: c.requestCancelInfo() }
             _step.value = VerificationStep.Cancelled(info?.takeUnless { it.cancelledByUs }?.reason)
         }
@@ -134,7 +140,12 @@ class VerificationFlow internal constructor(
         }
     }
 
-    /** Fetches the controller so incoming requests are heard. Safe to call again. */
+    /**
+     * Fetches the controller so incoming requests are heard. The SDK drops
+     * requests that arrive before this, so call it before syncing. It fails
+     * while the account's identity isn't on this device yet (a new sign-in);
+     * safe to call again.
+     */
     internal suspend fun attach(): SessionVerificationController? = mutex.withLock {
         controller ?: try {
             client.getSessionVerificationController().also {
@@ -158,6 +169,32 @@ class VerificationFlow internal constructor(
         outgoing = true
         _step.value = VerificationStep.Requesting(target)
         scope.launch { guard(call) }
+    }
+
+    /**
+     * Withdraws a request nobody has answered and sends a new one. A phone
+     * whose app was paused when this device signed in drops the first request:
+     * it arrives together with the news that this device exists, and the SDK
+     * ignores requests from devices it doesn't know.
+     */
+    fun askAgain() {
+        val asked = _step.value as? VerificationStep.Requesting ?: return
+        if (askingAgain) return
+        askingAgain = true
+        scope.launch {
+            try {
+                runCatching { attach()?.cancelVerification() }
+                // Lets the other device clear the old request before the new one arrives.
+                delay(ASK_AGAIN_DELAY_MS)
+            } finally {
+                askingAgain = false
+            }
+            if (_step.value != asked) return@launch
+            when (val target = asked.target) {
+                VerificationTarget.ThisDevice -> verifyThisDevice()
+                is VerificationTarget.User -> verifyUser(target.userId)
+            }
+        }
     }
 
     /** Accept an [VerificationStep.Incoming] request. The other side starts the emoji exchange. */
@@ -204,5 +241,9 @@ class VerificationFlow internal constructor(
         runCatching { controller?.setDelegate(null) }
         controller?.close()
         controller = null
+    }
+
+    private companion object {
+        const val ASK_AGAIN_DELAY_MS = 1_500L
     }
 }

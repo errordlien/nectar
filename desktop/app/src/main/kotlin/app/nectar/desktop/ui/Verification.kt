@@ -11,8 +11,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -23,6 +27,7 @@ import app.nectar.core.matrix.security.VerificationStep
 import app.nectar.core.matrix.security.VerificationTarget
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.delay
 
 /** Which way the user wants to unlock this PC's encrypted history. */
 @Composable
@@ -98,14 +103,17 @@ fun VerificationDialog(flow: VerificationFlow) {
             ) {
                 when (s) {
                     VerificationStep.Idle -> Unit
-                    is VerificationStep.Requesting -> Waiting(
-                        when (val t = s.target) {
-                            VerificationTarget.ThisDevice ->
-                                "Open Nectar or Element on your phone (or another device where you're signed in) " +
-                                    "and accept the verification request there."
-                            is VerificationTarget.User -> "Waiting for ${t.userId} to accept on their device."
-                        },
-                    )
+                    is VerificationStep.Requesting -> {
+                        Waiting(
+                            when (val t = s.target) {
+                                VerificationTarget.ThisDevice ->
+                                    "Open Nectar or Element on your phone (or another device where you're signed in) " +
+                                        "and accept the verification request there."
+                                is VerificationTarget.User -> "Waiting for ${t.userId} to accept on their device."
+                            },
+                        )
+                        AskAgain(flow)
+                    }
                     is VerificationStep.Incoming -> {
                         val own = s.deviceName ?: s.deviceId
                         Text(
@@ -170,6 +178,23 @@ fun VerificationDialog(flow: VerificationFlow) {
 private fun Waiting(text: String) {
     CircularProgressIndicator()
     Text(text, textAlign = TextAlign.Center)
+}
+
+/** Shown when a request goes unanswered: a phone where Nectar was closed can miss the first one. */
+@Composable
+private fun AskAgain(flow: VerificationFlow) {
+    var waited by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(10_000)
+        waited = true
+    }
+    if (!waited) return
+    Text(
+        "Nothing there? Keep the app open on the other device and ask again.",
+        style = MaterialTheme.typography.bodySmall,
+        textAlign = TextAlign.Center,
+    )
+    TextButton(onClick = flow::askAgain) { Text("Ask again") }
 }
 
 @Composable
