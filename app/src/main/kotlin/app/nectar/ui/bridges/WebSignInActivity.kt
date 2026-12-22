@@ -115,7 +115,7 @@ class WebSignInActivity : ComponentActivity() {
         }
         webChromeClient = object : android.webkit.WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
-                progress = newProgress
+                this@WebSignInActivity.progress = newProgress
             }
         }
         loadUrl(stepUrl)
