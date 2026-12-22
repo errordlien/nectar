@@ -2,6 +2,7 @@ package app.nectar.core.matrix.timeline
 
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.util.ListDiff
+import app.nectar.core.matrix.util.ReceivedFiles
 import org.matrix.rustcomponents.sdk.AssetType
 import org.matrix.rustcomponents.sdk.AudioMessageContent
 import org.matrix.rustcomponents.sdk.EmbeddedEventDetails
@@ -63,7 +64,7 @@ internal object TimelineMapper {
             is MsgLikeKind.Message -> messageBody(kind.content) to kind.content.isEdited
             is MsgLikeKind.Sticker -> MessageBody.Attachment(
                 kind = AttachmentKind.Sticker,
-                filename = kind.body,
+                filename = ReceivedFiles.displayName(kind.body),
                 caption = null,
                 media = MediaRef.fromSourceJson(kind.source.toJson()),
                 thumbnail = kind.info.thumbnailSource?.let { MediaRef.fromSourceJson(it.toJson()) },
@@ -114,7 +115,7 @@ internal object TimelineMapper {
 
     private fun voiceBody(audio: AudioMessageContent) = MessageBody.Voice(
         media = MediaRef.fromSourceJson(audio.source.toJson()),
-        filename = audio.filename,
+        filename = ReceivedFiles.displayName(audio.filename),
         mimetype = audio.info?.mimetype,
         sizeBytes = audio.info?.size?.toLong(),
         durationMillis = (audio.audio?.duration ?: audio.info?.duration)?.toMillis(),
@@ -164,7 +165,7 @@ internal object TimelineMapper {
         is MessageType.Image -> type.content.let {
             MessageBody.Attachment(
                 kind = AttachmentKind.Image,
-                filename = it.filename,
+                filename = ReceivedFiles.displayName(it.filename),
                 caption = it.caption,
                 media = MediaRef.fromSourceJson(it.source.toJson()),
                 thumbnail = it.info?.thumbnailSource?.let { s -> MediaRef.fromSourceJson(s.toJson()) },
@@ -177,7 +178,7 @@ internal object TimelineMapper {
         is MessageType.Video -> type.content.let {
             MessageBody.Attachment(
                 kind = AttachmentKind.Video,
-                filename = it.filename,
+                filename = ReceivedFiles.displayName(it.filename),
                 caption = it.caption,
                 media = MediaRef.fromSourceJson(it.source.toJson()),
                 thumbnail = it.info?.thumbnailSource?.let { s -> MediaRef.fromSourceJson(s.toJson()) },
@@ -190,7 +191,7 @@ internal object TimelineMapper {
         is MessageType.Audio -> if (type.content.voice != null) voiceBody(type.content) else type.content.let {
             MessageBody.Attachment(
                 kind = AttachmentKind.Audio,
-                filename = it.filename,
+                filename = ReceivedFiles.displayName(it.filename),
                 caption = it.caption,
                 media = MediaRef.fromSourceJson(it.source.toJson()),
                 thumbnail = null,
@@ -203,7 +204,7 @@ internal object TimelineMapper {
         is MessageType.File -> type.content.let {
             MessageBody.Attachment(
                 kind = AttachmentKind.File,
-                filename = it.filename,
+                filename = ReceivedFiles.displayName(it.filename),
                 caption = it.caption,
                 media = MediaRef.fromSourceJson(it.source.toJson()),
                 thumbnail = it.info?.thumbnailSource?.let { s -> MediaRef.fromSourceJson(s.toJson()) },
@@ -233,7 +234,7 @@ internal object TimelineMapper {
                 is MessageType.Image -> "📷 ${type.content.caption ?: "Photo"}"
                 is MessageType.Video -> "🎬 ${type.content.caption ?: "Video"}"
                 is MessageType.Audio -> if (type.content.voice != null) "🎤 Voice message" else "🎵 ${type.content.caption ?: "Audio"}"
-                is MessageType.File -> "📎 ${type.content.filename}"
+                is MessageType.File -> "📎 ${ReceivedFiles.displayName(type.content.filename)}"
                 is MessageType.Location -> "📍 ${type.content.description?.takeIf { it.isNotBlank() } ?: "Location"}"
                 else -> kind.content.body
             }
@@ -250,7 +251,10 @@ internal object TimelineMapper {
     fun searchText(content: TimelineItemContent): String? {
         val kind = (content as? TimelineItemContent.MsgLike)?.content?.kind
         val type = (kind as? MsgLikeKind.Message)?.content?.msgType
-        fun file(icon: String, name: String, caption: String?) = "$icon ${if (caption.isNullOrBlank()) name else "$caption ($name)"}"
+        fun file(icon: String, filename: String, caption: String?): String {
+            val name = ReceivedFiles.displayName(filename)
+            return "$icon ${if (caption.isNullOrBlank()) name else "$caption ($name)"}"
+        }
         return when {
             type is MessageType.Image -> file("📷", type.content.filename, type.content.caption)
             type is MessageType.Video -> file("🎬", type.content.filename, type.content.caption)
