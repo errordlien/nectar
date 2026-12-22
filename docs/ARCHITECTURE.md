@@ -504,6 +504,17 @@ one. Sending always goes through the live timeline and returns to it. Loading
 that history needs the server. The index knows an edited message by its edit
 event, so `MessageTarget.indexIn` falls back to the closest message in time.
 
+## Bridge logins through Honeycomb
+
+`core/matrix/honeycomb/`. On servers that run [Honeycomb](https://github.com/errordlien/Honeycomb), `Honeycomb.discover()` finds its client API at `<homeserver>/_honeycomb/client/v1`, or where `/.well-known/matrix/client` says (`net.hive.honeycomb.api`), and Settings shows **Bridges** (Windows: in the menu). Every call carries the session's own Matrix access token; Honeycomb checks it with Synapse and forwards the mautrix bridgev2 provisioning API (v3) as that person.
+
+- `BridgeLogin.kt` parses `whoami` (flows, accounts and their state) and login steps (`user_input`, `cookies`, `display_and_wait`, `complete`).
+- `BridgeLoginSession` walks one login as a `StateFlow`; display steps (QR, pairing code) are long polls that run until the bridge moves on.
+- `CookieCollector` fills a cookie step from cookies, localStorage keys and request headers, by each field's sources, and parses a pasted cURL command or Cookie header (same rules as Honeycomb's web page).
+- Android `ui/bridges/WebSignInActivity` opens the step's URL (with its user agent) in a WebView, clears old web cookies first, and reads only what the step names: `CookieManager` for its domains, the listed localStorage keys, and headers of requests matching `request_url_regex` (from `shouldInterceptRequest`, which doesn't change the request). Once every required field is filled it returns the values and the login continues. Paste is a fallback.
+- Windows has no web view Nectar can read cookies from, so cookie logins open the page in the browser and take a pasted "Copy as cURL".
+- QR codes are drawn with ZXing core.
+
 ## Windows desktop app
 
 `desktop/` is a separate Gradle build (`./gradlew -p desktop …`) so it needs

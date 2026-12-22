@@ -76,6 +76,8 @@ fun NetworkRail(
     onVerify: () -> Unit,
     onShowNotifications: () -> Unit,
     onShowSettings: () -> Unit,
+    /** Null when the server doesn't run Honeycomb. */
+    onShowBridges: (() -> Unit)?,
     onShowUpdates: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
@@ -134,6 +136,7 @@ fun NetworkRail(
                     DropdownMenuItem(text = { Text("Verify this PC") }, onClick = { menu = false; onVerify() })
                     DropdownMenuItem(text = { Text("Notifications") }, onClick = { menu = false; onShowNotifications() })
                     DropdownMenuItem(text = { Text("Sending, emoji and GIFs") }, onClick = { menu = false; onShowSettings() })
+                    onShowBridges?.let { show -> DropdownMenuItem(text = { Text("Bridges") }, onClick = { menu = false; show() }) }
                     DropdownMenuItem(text = { Text("Updates") }, onClick = { menu = false; onShowUpdates() })
                     DropdownMenuItem(
                         text = { Text(if (signingOut) "Signing out…" else "Sign out") },

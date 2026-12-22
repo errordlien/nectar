@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -127,6 +128,9 @@ private fun SignedIn(
     var showNotifications by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showUpdates by remember { mutableStateOf(false) }
+    var showBridges by remember { mutableStateOf(false) }
+    // Only servers that run Honeycomb get the Bridges menu item.
+    val honeycomb by produceState<String?>(null, session) { value = session.honeycomb.discover() }
     /** The message whose Forward was clicked, while its chat picker is open. */
     var forwarding by remember { mutableStateOf<TimelineEntry.Message?>(null) }
     var forwardError by remember { mutableStateOf<String?>(null) }
@@ -245,6 +249,7 @@ private fun SignedIn(
                 onVerify = { showConfirm = true },
                 onShowNotifications = { showNotifications = true },
                 onShowSettings = { showSettings = true },
+                onShowBridges = if (honeycomb != null) ({ showBridges = true }) else null,
                 onShowUpdates = { showUpdates = true },
                 onSignOut = { controller.logout() },
             )
@@ -359,6 +364,7 @@ private fun SignedIn(
     }
     if (showSettings) SendingSettingsDialog(onDismiss = { showSettings = false })
     if (showUpdates) UpdatesDialog(onDismiss = { showUpdates = false })
+    if (showBridges) BridgesDialog(session.honeycomb, onDismiss = { showBridges = false })
     if (showScheduled) ScheduledDialog(session, onDismiss = { showScheduled = false })
     if (showConfirm && security.device != DeviceTrust.Verified && verifyStep is VerificationStep.Idle && !showRecovery) {
         ConfirmIdentityDialog(

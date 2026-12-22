@@ -67,6 +67,7 @@ import app.nectar.prefs.AppPrefs
 import app.nectar.calls.ChatCalls
 import app.nectar.calls.matrix.MatrixCallController
 import app.nectar.ui.conversation.CallBanner
+import app.nectar.ui.bridges.BridgesScreen
 import app.nectar.ui.contacts.ContactsScreen
 import app.nectar.ui.conversation.ConversationScreen
 import app.nectar.ui.conversation.ConversationViewModel
@@ -107,7 +108,8 @@ private enum class Tab(val label: String, val icon: ImageVector, val selectedIco
  * Screens pushed over the tabs, as strings so the stack survives process
  * death in saved state: `room:<id>` (or `room:<id>|<event id>|<time>` to open
  * at a found message), `details:<id>`, `scheduled:<id>`, `start`, `share`
- * (picking a chat for something shared from another app).
+ * (picking a chat for something shared from another app), `bridges`
+ * (bridge logins through Honeycomb).
  */
 private object Route {
     fun room(id: String) = "room:$id"
@@ -121,6 +123,7 @@ private object Route {
     fun scheduled(id: String) = "scheduled:$id"
     const val START = "start"
     const val SHARE = "share"
+    const val BRIDGES = "bridges"
 }
 
 /**
@@ -310,6 +313,7 @@ fun SignedInRoot(
                 }
                 top.startsWith("scheduled:") -> ScheduledScreen(session.scheduler, roomId = top.removePrefix("scheduled:"), onBack = ::pop)
                 top == Route.START -> StartChatScreen(session, onBack = ::pop, onOpenRoom = ::openRoom)
+                top == Route.BRIDGES -> BridgesScreen(session.honeycomb, onBack = ::pop)
                 top == Route.SHARE -> {
                     val share = sharing
                     if (share == null) {
@@ -374,6 +378,7 @@ fun SignedInRoot(
                     session = session,
                     onOpenNotifications = { showNotifications = true },
                     onOpenSecurity = LocalSecurityActions.current?.openSettings,
+                    onOpenBridges = { push(Route.BRIDGES) },
                     onLogout = { onLogout(false) },
                 )
             }
