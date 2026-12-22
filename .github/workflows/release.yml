@@ -187,10 +187,16 @@ jobs:
             echo "---"
             echo "Signing certificate SHA-256: \`${DIGEST}\`"
           } > notes.md
-          gh release create "$GITHUB_REF_NAME" nectar.apk \
-            --verify-tag \
-            --title "Nectar ${GITHUB_REF_NAME}" \
-            --notes-file notes.md
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            # The tag was made by publishing a release on GitHub's website.
+            gh release upload "$GITHUB_REF_NAME" nectar.apk --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "Nectar ${GITHUB_REF_NAME}" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" nectar.apk \
+              --verify-tag \
+              --title "Nectar ${GITHUB_REF_NAME}" \
+              --notes-file notes.md
+          fi
 
   # Runs after the APK job, which (re)creates the release the installers go on.
   windows:
