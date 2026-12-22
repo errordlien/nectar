@@ -153,7 +153,7 @@ jobs:
             echo "---"
             echo "Built from \`main\` at ${GITHUB_SHA}. Download **nectar.apk** below and open it on your phone; it installs over any earlier Nectar build."
             echo
-            echo "Windows: **nectar-windows.msi** (or **nectar-windows-setup.exe**) is added here a few minutes after the APK. SmartScreen will warn because it isn't code-signed yet: More info → Run anyway."
+            echo "Windows: **nectar-windows.msi** (or **nectar-windows-setup.exe**) is added here a few minutes after the APK. Installed copies update themselves. SmartScreen will warn because it isn't code-signed yet: More info → Run anyway."
             echo
             echo "Signing certificate SHA-256: \`${DIGEST}\`"
             echo
@@ -202,12 +202,25 @@ jobs:
             # so the MSI still upgrades in place.
             v="1.0.$((${{ github.run_number }} + 100))"
           fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then channel=stable; else channel=nightly; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
           echo "Desktop version $v"
       - uses: ./.github/actions/windows-build
         with:
           version: ${{ steps.version.outputs.version }}
           klipy-key: ${{ secrets.NECTAR_KLIPY_KEY }}
+          update-channel: ${{ steps.version.outputs.channel }}
+      - name: Sign for the in-app updater
+        shell: bash
+        env:
+          NECTAR_KEYSTORE_BASE64: ${{ secrets.NECTAR_KEYSTORE_BASE64 }}
+          NECTAR_KEYSTORE_PASSWORD: ${{ secrets.NECTAR_KEYSTORE_PASSWORD }}
+          NECTAR_KEY_ALIAS: ${{ secrets.NECTAR_KEY_ALIAS }}
+          NECTAR_KEY_PASSWORD: ${{ secrets.NECTAR_KEY_PASSWORD }}
+        run: |
+          java .github/scripts/SignUpdate.java dist/nectar-windows.msi \
+            "${{ steps.version.outputs.version }}" "${{ steps.version.outputs.channel }}"
       - name: Attach to the release
         shell: bash
         env:
@@ -215,3 +228,5 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then tag="$GITHUB_REF_NAME"; else tag=nightly; fi
           gh release upload "$tag" dist/nectar-windows.msi dist/nectar-windows-setup.exe --clobber
+          # Last: installed apps offer the update as soon as nectar-windows.json is there.
+          gh release upload "$tag" dist/nectar-windows.json.sig dist/nectar-windows.json --clobber

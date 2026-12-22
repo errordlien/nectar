@@ -26,5 +26,7 @@ include(":sdk")
 include(":core")
 // Pure-JVM media helpers (Ogg/Opus voice, GIF search), unit-tested without Compose.
 include(":media")
+// In-app updates (check, verify, install), also UI-free and unit-tested.
+include(":update")
 // The Compose Multiplatform desktop app.
 include(":app")
