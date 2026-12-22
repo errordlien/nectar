@@ -166,6 +166,10 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
         inReplyTo: String? = null,
     ) = partFor(inReplyTo).sendAttachment(file, mimetype, caption, width, height, inReplyTo)
 
+    /** See [ConversationTimeline.sendAttachments]. The room is chosen once, so all of them land together. */
+    suspend fun sendAttachments(files: List<OutgoingFile>, caption: String?, inReplyTo: String?) =
+        partFor(inReplyTo).sendAttachments(files, caption, inReplyTo)
+
     suspend fun sendVoice(file: File, mimetype: String, durationMillis: Long, waveform: List<Float>, inReplyTo: String? = null) =
         partFor(inReplyTo).sendVoice(file, mimetype, durationMillis, waveform, inReplyTo)
 

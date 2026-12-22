@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import app.nectar.share.IncomingShares
 import app.nectar.ui.media.AnimatedImage
+import app.nectar.ui.media.isSmallAnimation
 import app.nectar.ui.media.mayAnimate
 import app.nectar.ui.media.rememberAnimation
 import androidx.compose.foundation.combinedClickable
@@ -510,7 +511,7 @@ fun ConversationScreen(
                             true
                         }
                         pendingAttachments.isNotEmpty() ->
-                            viewModel.sendAttachments(text, (reply?.id as? EventRef.Remote)?.eventId, onFailed).also { if (it) replyingTo = null }
+                            viewModel.sendAttachments(text, (reply?.id as? EventRef.Remote)?.eventId) { if (replyingTo == null) replyingTo = reply }.also { if (it) replyingTo = null }
                         else -> viewModel.send(text, (reply?.id as? EventRef.Remote)?.eventId, onFailed).also { if (it) replyingTo = null }
                     }
                 },
@@ -1121,7 +1122,7 @@ private fun Attachment(body: MessageBody.Attachment) {
             val animation = rememberAnimation(
                 key = body.media.value,
                 enabled = loader != null && body.kind != AttachmentKind.Video &&
-                    mayAnimate(body.mimetype, body.sizeBytes, body.kind == AttachmentKind.Sticker),
+                    isSmallAnimation(body.sizeBytes) && mayAnimate(body.mimetype, body.kind == AttachmentKind.Sticker),
                 maxPx = maxPx,
             ) { loader?.content(body.media) }
             Box(
@@ -1355,7 +1356,8 @@ private fun Composer(
     }
     // The keyboard only offers GIFs and stickers to a field with a TextFieldState.
     val field = rememberTextFieldState()
-    var text by remember(field) { FieldText(field) }
+    val fieldText = remember(field) { FieldText(field) }
+    var text by fieldText
     // An edit changes text only, so files wait for the next message.
     val outgoingFiles = if (editing == null) attachments else emptyList()
     val currentEditing by rememberUpdatedState(editing)
@@ -1378,11 +1380,12 @@ private fun Composer(
     var attachMenu by remember { mutableStateOf(false) }
     var scheduling by rememberSaveable { mutableStateOf(false) }
     var lastTypingNotice by remember { mutableLongStateOf(0L) }
-    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { onAttach(it, null, null) } }
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { onAttach(it, null, null) } }
+    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris -> uris.forEach { onAttach(it, null, null) } }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> uris.forEach { onAttach(it, null, null) } }
 
-    LaunchedEffect(prefill) {
-        if (prefill == null) return@LaunchedEffect
+    LaunchedEffect(prefill, editing?.key) {
+        // An edit has the box for now.
+        if (prefill == null || editing != null) return@LaunchedEffect
         text = if (text.isBlank()) prefill else "$text\n$prefill"
         onPrefillTaken()
     }
@@ -1474,7 +1477,7 @@ private fun Composer(
                 IconButton(onClick = { attachMenu = true }, enabled = enabled && editing == null) { Icon(Icons.Filled.Add, "Attach") }
                 DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
                     DropdownMenuItem(
-                        text = { Text("Photo or video") },
+                        text = { Text("Photos and videos") },
                         leadingIcon = { Icon(Icons.Outlined.Image, null) },
                         onClick = {
                             attachMenu = false
@@ -1482,7 +1485,7 @@ private fun Composer(
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("File") },
+                        text = { Text("Files") },
                         leadingIcon = { Icon(Icons.Outlined.AttachFile, null) },
                         onClick = {
                             attachMenu = false
