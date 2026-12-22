@@ -53,10 +53,13 @@ enum class Network(
          * Which network a room is bridged to, guessed from its bridge bot
          * (service members) or ghost heroes. Null for plain Matrix rooms.
          */
-        fun forRoom(room: app.nectar.core.matrix.rooms.RoomSummary, ownUserId: String): Network? {
+        fun forRoom(room: app.nectar.core.matrix.rooms.RoomSummary, ownUserId: String): Network? =
+            forRoom(room.serviceMemberIds, room.heroIds, ownUserId)
+
+        fun forRoom(serviceMemberIds: List<String>, heroIds: List<String>, ownUserId: String): Network? {
             val ownServer = splitUserId(ownUserId)?.second
-            room.serviceMemberIds.forEach { id -> botNetwork(id)?.let { return it } }
-            room.heroIds.forEach { id ->
+            serviceMemberIds.forEach { id -> botNetwork(id)?.let { return it } }
+            heroIds.forEach { id ->
                 botNetwork(id)?.let { return it }
                 val n = fromUserId(id, ownServer)
                 if (n != Matrix) return n

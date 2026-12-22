@@ -204,6 +204,9 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
 
     suspend fun toggleReaction(target: EventRef, key: String) = partOf(target).toggleReaction(target, key)
 
+    /** See [ConversationTimeline.setPinned]. */
+    suspend fun setPinned(eventId: String, pinned: Boolean): PinReach = partOf(EventRef.Remote(eventId)).setPinned(eventId, pinned)
+
     suspend fun redact(target: EventRef) = partOf(target).redact(target)
 
     suspend fun retrySend(target: EventRef) = partOf(target).retrySend(target)

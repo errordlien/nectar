@@ -16,12 +16,14 @@ import org.matrix.rustcomponents.sdk.MembershipChange
 import org.matrix.rustcomponents.sdk.MessageContent
 import org.matrix.rustcomponents.sdk.MessageType
 import org.matrix.rustcomponents.sdk.MsgLikeKind
+import org.matrix.rustcomponents.sdk.OtherState
 import org.matrix.rustcomponents.sdk.PollKind
 import org.matrix.rustcomponents.sdk.ProfileDetails
 import org.matrix.rustcomponents.sdk.TimelineDiff
 import org.matrix.rustcomponents.sdk.TimelineItem
 import org.matrix.rustcomponents.sdk.TimelineItemContent
 import org.matrix.rustcomponents.sdk.VirtualTimelineItem
+import uniffi.matrix_sdk_ui.RoomPinnedEventsChange
 
 /** Converts FFI timeline types to Nectar's [TimelineEntry] model. */
 internal object TimelineMapper {
@@ -60,24 +62,7 @@ internal object TimelineMapper {
         }
         val msgLike = content.content
         val reply = msgLike.inReplyTo?.let { replyPreview(it) }
-        val (body, edited) = when (val kind = msgLike.kind) {
-            is MsgLikeKind.Message -> messageBody(kind.content) to kind.content.isEdited
-            is MsgLikeKind.Sticker -> MessageBody.Attachment(
-                kind = AttachmentKind.Sticker,
-                filename = ReceivedFiles.displayName(kind.body),
-                caption = null,
-                media = MediaRef.fromSourceJson(kind.source.toJson()),
-                thumbnail = kind.info.thumbnailSource?.let { MediaRef.fromSourceJson(it.toJson()) },
-                mimetype = kind.info.mimetype,
-                sizeBytes = kind.info.size?.toLong(),
-                width = kind.info.width?.toInt(),
-                height = kind.info.height?.toInt(),
-            ) to false
-            is MsgLikeKind.Poll -> pollBody(kind, ownUserId) to kind.hasBeenEdited
-            is MsgLikeKind.Redacted -> MessageBody.Redacted to false
-            is MsgLikeKind.UnableToDecrypt -> MessageBody.UnableToDecrypt(utdReason(kind.msg)) to false
-            else -> MessageBody.Unsupported("Unsupported message") to false
-        }
+        val (body, edited) = bodyOf(msgLike.kind, ownUserId)
         return TimelineEntry.Message(
             key = key,
             id = when (val id = event.eventOrTransactionId) {
@@ -110,6 +95,48 @@ internal object TimelineMapper {
                 .sortedByDescending { it.value.timestamp?.toLong() ?: 0L }
                 .map { it.key },
             inThread = msgLike.threadRoot != null,
+        )
+    }
+
+    /** What a message says, and whether it was edited. */
+    private fun bodyOf(kind: MsgLikeKind, ownUserId: String): Pair<MessageBody, Boolean> = when (kind) {
+        is MsgLikeKind.Message -> messageBody(kind.content) to kind.content.isEdited
+        is MsgLikeKind.Sticker -> MessageBody.Attachment(
+            kind = AttachmentKind.Sticker,
+            filename = ReceivedFiles.displayName(kind.body),
+            caption = null,
+            media = MediaRef.fromSourceJson(kind.source.toJson()),
+            thumbnail = kind.info.thumbnailSource?.let { MediaRef.fromSourceJson(it.toJson()) },
+            mimetype = kind.info.mimetype,
+            sizeBytes = kind.info.size?.toLong(),
+            width = kind.info.width?.toInt(),
+            height = kind.info.height?.toInt(),
+        ) to false
+        is MsgLikeKind.Poll -> pollBody(kind, ownUserId) to kind.hasBeenEdited
+        is MsgLikeKind.Redacted -> MessageBody.Redacted to false
+        is MsgLikeKind.UnableToDecrypt -> MessageBody.UnableToDecrypt(utdReason(kind.msg)) to false
+        else -> MessageBody.Unsupported("Unsupported message") to false
+    }
+
+    /** A message fetched by itself, outside the loaded history; null if it's gone or isn't a message. */
+    fun single(details: InReplyToDetails, ownUserId: String): TimelineEntry.Message? {
+        val event = details.event() as? EmbeddedEventDetails.Ready ?: return null
+        val kind = (event.content as? TimelineItemContent.MsgLike)?.content?.kind ?: return null
+        val (body, edited) = bodyOf(kind, ownUserId)
+        if (body == MessageBody.Redacted) return null
+        val eventId = details.eventId()
+        return TimelineEntry.Message(
+            key = eventId,
+            id = EventRef.Remote(eventId),
+            senderId = event.sender,
+            senderName = event.senderProfile.displayName(),
+            senderAvatarUrl = (event.senderProfile as? ProfileDetails.Ready)?.avatarUrl,
+            isOwn = event.sender == ownUserId,
+            timestampMillis = event.timestamp.toLong(),
+            body = body,
+            isEdited = edited,
+            reactions = emptyList(),
+            sendState = SendState.Sent,
         )
     }
 
@@ -289,7 +316,14 @@ internal object TimelineMapper {
         }
         is TimelineItemContent.CallInvite -> "$sender started a call"
         is TimelineItemContent.RtcNotification -> "$sender started a call"
-        is TimelineItemContent.State -> "$sender changed the room settings"
+        is TimelineItemContent.State -> when (val state = content.content) {
+            is OtherState.RoomPinnedEvents -> when (state.change) {
+                RoomPinnedEventsChange.ADDED -> "$sender pinned a message"
+                RoomPinnedEventsChange.REMOVED -> "$sender unpinned a message"
+                RoomPinnedEventsChange.CHANGED -> "$sender changed the pinned messages"
+            }
+            else -> "$sender changed the room settings"
+        }
         else -> "Unsupported event"
     }
 

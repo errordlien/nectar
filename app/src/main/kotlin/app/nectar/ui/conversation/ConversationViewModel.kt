@@ -617,6 +617,17 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         }
     }
 
+    /** Pins or unpins [message]; [onlyForYou] gets a line to show when other people won't see it. */
+    fun setPinned(message: TimelineEntry.Message, pinned: Boolean, onlyForYou: (String) -> Unit) {
+        val eventId = (message.id as? EventRef.Remote)?.eventId ?: return
+        val c = timelineOf(message.id) ?: return
+        viewModelScope.launch {
+            runCatching { c.setPinned(eventId, pinned) }
+                .onSuccess { reach -> reach.explain(pinned)?.let(onlyForYou) }
+                .onFailure { if (it !is CancellationException) report(if (pinned) "Couldn't pin" else "Couldn't unpin", it) }
+        }
+    }
+
     fun delete(target: EventRef) {
         val c = timelineOf(target) ?: return
         viewModelScope.launch {
