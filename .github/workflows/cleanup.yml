@@ -18,8 +18,8 @@ name: Clean up CI storage
 # schedule only fires from the workflow file on main.
 #
 # pull_request, not pull_request_target: GitHub blocks that one by default in
-# public repos. PRs from forks only get a read-only token, so they're skipped
-# and left to the daily run.
+# public repos. PRs from forks, and ones Dependabot closes, only get a read-only
+# token, so they're skipped and left to the daily run.
 on:
   pull_request:
     types: [closed]
@@ -42,7 +42,7 @@ concurrency:
 
 jobs:
   cleanup:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

@@ -73,7 +73,8 @@ churn (it does, weekly) without rippling through the UI.
   showed up as "error sending request for url". It records the last refusal in
   `TlsDiagnostics` so the login error can say why. Re-check the JNI signature
   (`verifyCertificateChain(Context, String, String, String[], byte[], long,
-  byte[][])`, `VerificationResult.code`/`message`) when bumping `sdk-android`.
+  byte[][])`, `VerificationResult.code`/`message`) when `check-sdk.sh` says it may have
+  changed.
 - `SessionController` (app-scoped, not a ViewModel) owns the one `Client` and
   its `SyncService` per process, serialising restore/login/logout behind a
   mutex. Sync runs in offline mode so it recovers by itself after outages.
@@ -564,6 +565,7 @@ tag, with the same features (`sentry,experimental-x509-identity-verification`).
 UniFFI checksums every function when the library loads, so a mismatch fails
 the smoke test (`desktop/sdk` NativeSdkSmokeTest) rather than at runtime.
 Bumping `matrixRustSdk` in the version catalog updates both halves.
+New versions arrive and get tested by themselves: see [UPDATES.md](UPDATES.md).
 
 **Shared code.** `desktop/core` compiles `core/matrix/src/main/kotlin` and its
 unit tests directly. Only `KeystoreSessionStore`, `MatrixPlatform` and the two

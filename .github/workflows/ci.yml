@@ -8,6 +8,7 @@ name: CI
 # Jobs only run for what a PR touches:
 # - android: anything outside desktop/ and docs
 # - desktop + windows: desktop/, the shared core, the Gradle setup, or CI itself
+# - live: a new Matrix SDK, or the test against a real server itself
 on:
   pull_request:
   workflow_dispatch:  # runs every job
@@ -28,6 +29,7 @@ jobs:
       android: ${{ steps.filter.outputs.android }}
       desktop: ${{ steps.filter.outputs.desktop }}
       updater: ${{ steps.filter.outputs.updater }}
+      live: ${{ steps.filter.outputs.live }}
     steps:
       - id: filter
         env:
@@ -38,23 +40,26 @@ jobs:
             echo "android=true" >> "$GITHUB_OUTPUT"
             echo "desktop=true" >> "$GITHUB_OUTPUT"
             echo "updater=true" >> "$GITHUB_OUTPUT"
+            echo "live=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # The files endpoint caps at 3000 files; plenty for this repo.
           for page in $(seq 1 30); do
-            batch=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100&page=$page" --jq '.[].filename')
+            batch=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100&page=$page" --jq '.[] | .filename, (select(.filename == "gradle/libs.versions.toml") | .patch // "" | select(test("(^|\n)[+-]matrixRustSdk ")) | "(matrix-sdk)")')
             [ -z "$batch" ] && break
             printf '%s\n' "$batch"
           done > files.txt
           echo "Changed files:"; cat files.txt
           ci='^\.github/(workflows/ci\.yml|actions/)'
           gradle='^(gradle/|gradlew|gradle\.properties)'
-          android=false; desktop=false; updater=false
-          grep -Evq '^(desktop/|docs/|[^/]*\.md$|LICENSE$|\.github/workflows/(release|cleanup)\.yml$)' files.txt && android=true
+          android=false; desktop=false; updater=false; live=false
+          grep -Evq '^(\(matrix-sdk\)$|desktop/|docs/|[^/]*\.md$|LICENSE$|\.github/(dependabot|workflows/(release|cleanup|merge-updates))\.yml$)' files.txt && android=true
           grep -Eq "^(desktop/|core/|LICENSE$)|$gradle|$ci" files.txt && desktop=true
           # What the update test covers: the updater, how the app is packaged and
           # started, and the signing script.
           grep -Eq '^(desktop/(update/|scripts/(test-update|fake_github)|app/build\.gradle\.kts|app/src/main/kotlin/app/nectar/desktop/(Main|DesktopUpdates)\.kt)|\.github/scripts/SignUpdate\.java)' files.txt && updater=true
+          grep -Eq '^(\(matrix-sdk\)$|desktop/(live-test/|scripts/(build-sdk|live-test)\.sh$|core/src/test/.*/LiveServerTest\.kt$))' files.txt && live=true
+          echo "live=$live" | tee -a "$GITHUB_OUTPUT"
           echo "updater=$updater" | tee -a "$GITHUB_OUTPUT"
           echo "android=$android" | tee -a "$GITHUB_OUTPUT"
           echo "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
@@ -91,6 +96,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      - name: Check the Matrix SDK version fits
+        run: desktop/scripts/check-sdk.sh
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -128,3 +135,67 @@ jobs:
           if ($LASTEXITCODE -eq 0) { $old = @($published) + $old }
           else { Write-Host '::warning::No published nightly to update from (it may be rebuilding); testing this build only.' }
           desktop/scripts/test-update.ps1 -OldMsi $old -NewMsi desktop/app/build/compose/binaries/main/msi/Nectar-0.0.1.65000.msi -NewVersion $new -NewBuild 65000
+
+  # The Matrix SDK for Linux, for the live test: main's and this PR's.
+  live-sdk:
+    needs: [changes, desktop]
+    if: needs.changes.outputs.live == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        side: [old, new]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.side == 'old' && github.event.pull_request.base.sha || '' }}
+      - id: commit
+        run: echo "commit=$(desktop/scripts/build-sdk.sh --print-commit)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: sdk-linux/libmatrix_sdk_ffi.so
+          key: matrix-sdk-ffi-linux-x64-${{ steps.commit.outputs.commit }}-${{ hashFiles('desktop/scripts/build-sdk.sh') }}
+      - name: Build libmatrix_sdk_ffi.so (once per SDK version and PR)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: desktop/scripts/build-sdk.sh sdk-linux
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdk-linux-${{ matrix.side }}
+          path: sdk-linux/libmatrix_sdk_ffi.so
+          retention-days: 1
+
+  # Two people swap encrypted messages on a real Synapse with main's Nectar,
+  # then this PR's opens the same data and carries on.
+  live:
+    needs: live-sdk
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: new
+      - uses: actions/checkout@v7
+        with:
+          path: old
+          ref: ${{ github.event.pull_request.base.sha }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic  # the open-source one; the default is proprietary
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: sdk-linux-*
+      - name: Sign in and talk, update, carry on
+        run: |
+          # Until main has the test, give it this PR's.
+          if [ ! -d old/desktop/live-test ]; then
+            test=core/src/test/kotlin/app/nectar/desktop/core
+            mkdir -p "old/desktop/$test"
+            cp "new/desktop/$test/LiveServerTest.kt" "old/desktop/$test/"
+            cp new/desktop/core/build.gradle.kts old/desktop/core/build.gradle.kts
+          fi
+          new/desktop/scripts/live-test.sh old sdk-linux-old new sdk-linux-new
