@@ -56,6 +56,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
@@ -173,6 +174,7 @@ import app.nectar.ui.formatFileSize
 import app.nectar.ui.formatTime
 import app.nectar.ui.media.Avatar
 import app.nectar.ui.media.MediaViewer
+import app.nectar.core.matrix.timeline.Forwarding
 import app.nectar.ui.share.OutgoingShare
 import app.nectar.ui.media.openFile
 import app.nectar.ui.media.rememberMatrixBitmap
@@ -206,6 +208,8 @@ fun ConversationScreen(
     onOpenUser: (String) -> Unit,
     /** Ways to call this chat's person; computed on tap so contact links are current. */
     callOptions: () -> List<ChatCallOption> = { emptyList() },
+    /** Forward: pick another chat to send this message to. */
+    onForward: (TimelineEntry.Message) -> Unit = {},
 ) {
     val entries by viewModel.entries.collectAsStateWithLifecycle()
     val info by viewModel.info.collectAsStateWithLifecycle()
@@ -316,6 +320,7 @@ fun ConversationScreen(
             onCancelSend = { viewModel.cancelSend(entry.id) },
             onDelete = { confirmDelete = entry },
             onViewSender = { onOpenUser(entry.senderId) },
+            onForward = { onForward(entry) },
         )
     }
     if (pickingLocation) {
@@ -1159,6 +1164,7 @@ private fun MessageActionsSheet(
     onCancelSend: () -> Unit,
     onDelete: () -> Unit,
     onViewSender: () -> Unit,
+    onForward: () -> Unit,
 ) {
     fun act(block: () -> Unit) = { onDismiss(); block() }
     val sent = entry.sendState == SendState.Sent && entry.id is EventRef.Remote
@@ -1179,6 +1185,7 @@ private fun MessageActionsSheet(
         if (entry.isEditable && entry.body is MessageBody.Text && live) ActionRow(Icons.Outlined.Edit, "Edit", act(onEdit))
         if (entry.body is MessageBody.Text) ActionRow(Icons.Outlined.ContentCopy, "Copy text", act(onCopy))
         if (entry.body is MessageBody.Attachment) ActionRow(Icons.Outlined.OpenInNew, "Open", act(onOpen))
+        if (Forwarding.canForward(entry)) ActionRow(Icons.AutoMirrored.Filled.Forward, "Forward", act(onForward))
         if (live && (entry.body is MessageBody.Attachment || entry.body is MessageBody.Voice || OutgoingShare.textFor(entry.body) != null)) {
             ActionRow(Icons.Outlined.Share, "Share", act(onShare))
         }

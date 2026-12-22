@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.timeline
 
+import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.util.apply
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
@@ -383,6 +384,73 @@ class ConversationTimeline internal constructor(
             )
         }
         handle.join()
+    }
+
+    /**
+     * Re-sends [body] (a message from any chat) here as your own message. Text
+     * keeps its formatting and emotes stay emotes.
+     * Files are fetched with [download] and uploaded again into [tempDir], so
+     * this works between encrypted rooms and into bridged chats, which need a
+     * normal upload. Voice stays a voice message, a location becomes a dropped
+     * pin, and a poll starts fresh. Throws if [body] can't be forwarded.
+     */
+    suspend fun forward(body: MessageBody, download: suspend (MediaRef) -> ByteArray, tempDir: File) {
+        suspend fun fetch(media: MediaRef, filename: String): File {
+            val bytes = download(media)
+            return withContext(Dispatchers.IO) {
+                val dir = File(tempDir, java.util.UUID.randomUUID().toString()).apply { mkdirs() }
+                File(dir, Forwarding.safeFilename(filename)).apply { writeBytes(bytes) }
+            }
+        }
+        when (body) {
+            is MessageBody.Text -> sendForwardedText(body)
+            is MessageBody.Attachment -> {
+                val mimetype = body.mimetype ?: if (body.kind == AttachmentKind.Sticker) "image/png" else null
+                sendAttachment(fetch(body.media, body.filename), mimetype, body.caption, body.width, body.height)
+            }
+            is MessageBody.Voice -> sendVoice(
+                fetch(body.media, body.filename),
+                body.mimetype ?: "audio/ogg",
+                body.durationMillis ?: 0L,
+                body.waveform,
+            )
+            is MessageBody.Location -> {
+                val point = body.point
+                // Always a pin: someone else's "where I am" isn't where you are.
+                if (point != null) sendLocation(point, body.description, isSenderLocation = false) else sendText(body.body)
+            }
+            is MessageBody.Poll -> createPoll(
+                body.question,
+                body.options.map { it.text },
+                body.maxSelections,
+                body.isAnonymous,
+            )
+            else -> throw IllegalArgumentException("This kind of message can't be forwarded")
+        }
+    }
+
+    /**
+     * Sends [text] exactly as it was written: its HTML formatting kept, and an
+     * emote ("/me waves") still an emote. Unlike [sendText] the plain body is
+     * not read as Markdown, so a forward can't change how it looks. A bot's
+     * notice goes out as ordinary text, since you are the one sending it.
+     */
+    private suspend fun sendForwardedText(original: MessageBody.Text) {
+        val text = Forwarding.withoutReplyFallback(original)
+        if (text.body.isBlank()) return
+        val html = text.html?.takeIf { it.isNotBlank() }
+        val emote = text.style == TextStyle.Emote
+        val content = when {
+            html != null && emote -> org.matrix.rustcomponents.sdk.messageEventContentFromHtmlAsEmote(text.body, html)
+            html != null -> org.matrix.rustcomponents.sdk.messageEventContentFromHtml(text.body, html)
+            emote -> org.matrix.rustcomponents.sdk.messageEventContentNew(
+                org.matrix.rustcomponents.sdk.MessageType.Emote(org.matrix.rustcomponents.sdk.EmoteMessageContent(text.body, null)),
+            )
+            else -> org.matrix.rustcomponents.sdk.messageEventContentNew(
+                org.matrix.rustcomponents.sdk.MessageType.Text(org.matrix.rustcomponents.sdk.TextMessageContent(text.body, null)),
+            )
+        }
+        timeline.send(content)
     }
 
     override fun close() {

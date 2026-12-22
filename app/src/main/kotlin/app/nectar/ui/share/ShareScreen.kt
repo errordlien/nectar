@@ -99,7 +99,7 @@ fun ShareScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = onCancel) { Icon(Icons.Filled.Close, "Cancel") } },
-                title = { Text("Send to…") },
+                title = { Text(if (share.isForward) "Forward to…" else "Send to…") },
             )
         },
     ) { padding ->
@@ -177,7 +177,7 @@ private fun SharePreview(share: IncomingShare) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             if (share.hasFiles) {
                 Text(
-                    "Sharing ${share.describeFiles()}",
+                    "${if (share.isForward) "Forwarding" else "Sharing"} ${share.describeFiles()}",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )

@@ -77,6 +77,9 @@ fun QuickSwitcher(
     session: MatrixSession,
     onOpen: (ChatListItem) -> Unit,
     onDismiss: () -> Unit,
+    title: String = "Jump to a chat",
+    /** What Enter does, for the hint line: "open", "send"… */
+    action: String = "open",
 ) {
     var query by remember { mutableStateOf("") }
     var index by remember { mutableStateOf(0) }
@@ -90,7 +93,7 @@ fun QuickSwitcher(
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(16.dp), tonalElevation = 6.dp, shadowElevation = 12.dp, modifier = Modifier.width(520.dp)) {
             Column(Modifier.padding(16.dp)) {
-                Text("Jump to a chat", style = MaterialTheme.typography.titleMedium)
+                Text(title, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.padding(4.dp))
                 OutlinedTextField(
                     value = query,
@@ -135,7 +138,7 @@ fun QuickSwitcher(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "↑↓ to move · Enter to open · Esc to close",
+                        "↑↓ to move · Enter to $action · Esc to close",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),

@@ -71,7 +71,11 @@ import app.nectar.shortcuts.ChatShortcuts
 import app.nectar.share.DirectShare
 import app.nectar.share.IncomingShare
 import app.nectar.share.ShareHistory
+import app.nectar.ui.share.OutgoingShare
 import app.nectar.ui.share.ShareScreen
+import app.nectar.core.matrix.timeline.MessageBody
+import app.nectar.core.matrix.timeline.TimelineEntry
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -148,6 +152,8 @@ fun SignedInRoot(
     var stack by rememberSaveable { mutableStateOf(listOf<String>()) }
     /** Something shared from another app while its chat picker is open. Not saved: its files are only in memory. */
     var sharing by remember { mutableStateOf<IncomingShare?>(null) }
+    /** A message being forwarded; [sharing] then only previews it in the picker. */
+    var forwarding by remember { mutableStateOf<TimelineEntry.Message?>(null) }
     fun push(route: String) {
         stack = stack + route
     }
@@ -155,6 +161,7 @@ fun SignedInRoot(
         if (stack.lastOrNull() == Route.SHARE) {
             sharing?.discard()
             sharing = null
+            forwarding = null
         }
         stack = stack.dropLast(1)
     }
@@ -175,6 +182,7 @@ fun SignedInRoot(
     val shareScope = rememberCoroutineScope()
     fun deliverShare(roomId: String, share: IncomingShare) {
         sharing = null
+        forwarding = null
         conversations.stageShare(roomId, share)
         ShareHistory.get(app).record(roomId)
         ChatShortcuts.reportShared(app, roomId)
@@ -190,6 +198,7 @@ fun SignedInRoot(
             } else {
                 sharing?.takeIf { it !== share }?.discard()
                 sharing = share
+                forwarding = null
                 stack = listOf(Route.SHARE)
             }
         }
@@ -245,6 +254,13 @@ fun SignedInRoot(
                     callOptions = {
                         openRoomId?.let { ChatCalls.options(app, session, it, conversations.entries.value) } ?: emptyList()
                     },
+                    onForward = { entry ->
+                        // Same picker as "Share via"; back returns to this chat.
+                        sharing?.discard()
+                        sharing = forwardPreview(entry)
+                        forwarding = entry
+                        push(Route.SHARE)
+                    },
                 )
                 top.startsWith("details:") -> {
                     val roomId = top.removePrefix("details:")
@@ -269,7 +285,18 @@ fun SignedInRoot(
                             session = session,
                             share = share,
                             mergeContacts = prefs.mergeContactsInChatList,
-                            onPick = { deliverShare(it, share) },
+                            onPick = { roomId ->
+                                val message = forwarding
+                                if (message != null) {
+                                    sharing = null
+                                    forwarding = null
+                                    conversations.forward(message, roomId)
+                                    ShareHistory.get(app).record(roomId)
+                                    openRoom(roomId)
+                                } else {
+                                    deliverShare(roomId, share)
+                                }
+                            },
                             onCancel = ::pop,
                         )
                     }
@@ -413,4 +440,14 @@ private fun StartingUp(state: AppState.LoggedIn, onLogout: () -> Unit) {
             Text(if (state.signingOut) "Signing out…" else "Sign out")
         }
     }
+}
+
+/** What the chat picker shows for a message being forwarded. Nothing is copied yet. */
+private fun forwardPreview(message: TimelineEntry.Message): IncomingShare {
+    val (text, types) = when (val body = message.body) {
+        is MessageBody.Attachment -> body.caption to listOf(body.mimetype)
+        is MessageBody.Voice -> null to listOf(body.mimetype ?: "audio/ogg")
+        else -> OutgoingShare.textFor(body) to emptyList()
+    }
+    return IncomingShare(text, types, CompletableDeferred(emptyList()), roomId = null, isForward = true)
 }

@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -512,6 +513,27 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     fun sharedTextTaken() {
         val (roomId, share) = _stagedShare.value ?: return
         _stagedShare.value = if (share.hasFiles) roomId to IncomingShare(null, share.fileTypes, share.files, share.roomId) else null
+    }
+
+    /**
+     * Forwards [entry] to [roomId] as your own message: text as text, files
+     * downloaded and uploaded again, voice as voice, location as location,
+     * a poll as a fresh poll. Runs in the background; errors show here.
+     */
+    fun forward(entry: TimelineEntry.Message, roomId: String) {
+        val s = session ?: return
+        viewModelScope.launch {
+            runCatching {
+                val target = s.openConversation(roomId)
+                try {
+                    target.forward(entry.body, s.media::content, File(app.cacheDir, "shared").apply { mkdirs() })
+                    // The send queue owns the upload now; give it a moment before dropping this timeline.
+                    delay(5_000)
+                } finally {
+                    target.close()
+                }
+            }.onFailure { if (it !is CancellationException) report("Couldn't forward", it) }
+        }
     }
 
     fun discardShare() {
