@@ -74,6 +74,8 @@ fun NetworkRail(
     onShowScheduled: () -> Unit,
     onShowShortcuts: () -> Unit,
     onVerify: () -> Unit,
+    /** Null when they already are. */
+    onEncryptStorage: (() -> Unit)?,
     onShowNotifications: () -> Unit,
     onShowSettings: () -> Unit,
     /** Null when the server doesn't run Honeycomb. */
@@ -134,6 +136,9 @@ fun NetworkRail(
                 ToolButton(Icons.Default.Settings, "Settings", onClick = { menu = true })
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Verify this PC") }, onClick = { menu = false; onVerify() })
+                    onEncryptStorage?.let { encrypt ->
+                        DropdownMenuItem(text = { Text("Encrypt messages on this PC") }, onClick = { menu = false; encrypt() })
+                    }
                     DropdownMenuItem(text = { Text("Notifications") }, onClick = { menu = false; onShowNotifications() })
                     DropdownMenuItem(text = { Text("Sending, emoji and GIFs") }, onClick = { menu = false; onShowSettings() })
                     onShowBridges?.let { show -> DropdownMenuItem(text = { Text("Bridges") }, onClick = { menu = false; show() }) }

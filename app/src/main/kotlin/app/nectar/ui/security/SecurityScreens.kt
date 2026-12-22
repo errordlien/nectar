@@ -497,6 +497,16 @@ internal fun SecuritySettingsContent(
                 OutlinedButton(onClick = { confirmOff = true }) { Text("Turn off") }
             }
         }
+        StatusCard(
+            title = "Messages on this phone",
+            status = if (session.storageEncrypted) "✅ Encrypted" else "Protected by Android only",
+            detail = if (session.storageEncrypted) {
+                "With a key held in Android's secure storage."
+            } else {
+                "To encrypt them with their own key as well, sign out and sign in again. " +
+                    "Have your recovery key ready, or another verified device."
+            },
+        ) {}
         Text(
             "Verify a contact from their chat to compare emoji with them, like Signal's safety numbers.",
             style = MaterialTheme.typography.bodySmall,

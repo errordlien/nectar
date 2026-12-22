@@ -15,7 +15,7 @@ import java.nio.file.attribute.PosixFilePermissions
  * source on Linux or macOS) it's stored readable only by the user; that's for
  * development, not a supported platform.
  */
-class DesktopSessionStore(dataDir: File) : SessionStore {
+class DesktopSessionStore(private val dataDir: File) : SessionStore {
 
     private val file = File(dataDir, if (isWindows) "session.dpapi" else "session.json")
 
@@ -25,12 +25,19 @@ class DesktopSessionStore(dataDir: File) : SessionStore {
         return runCatching {
             val bytes = file.readBytes()
             val plain = if (isWindows) Crypt32Util.cryptUnprotectData(bytes) else bytes
-            StoredSession.fromJson(plain.decodeToString())
+            relocated(StoredSession.fromJson(plain.decodeToString()))
         }.getOrElse {
             // Different Windows user, or a corrupt file: start fresh.
             file.delete()
             null
         }
+    }
+
+    /** The data folder moved out of the roaming profile (see [AppDirs]); follow it. */
+    private fun relocated(stored: StoredSession): StoredSession {
+        val old = File(stored.dataPath)
+        val now = File(dataDir, "sessions/${old.name}")
+        return if (!old.exists() && now.exists()) stored.copy(dataPath = now.path) else stored
     }
 
     @Synchronized

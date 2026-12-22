@@ -149,7 +149,7 @@ class LiveServerTest {
             this.client = client
             sync = client.syncService().withOfflineMode().finish()
             sync.start()
-            session = MatrixSession.start(client, sync, home.resolve("scheduled"), NoScheduler, manager.searchIndexFiles())
+            session = MatrixSession.start(client, sync, home.resolve("scheduled"), NoScheduler, manager.searchIndexFiles(), manager.storageEncrypted())
         }
 
         suspend fun close() {

@@ -40,6 +40,24 @@ import java.time.format.FormatStyle
 import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.launch
 
+/** For sign-ins from before Nectar encrypted its message store, which can't be done afterwards. */
+@Composable
+fun EncryptStorageDialog(onSignOut: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Encrypt messages on this PC") },
+        text = {
+            Text(
+                "Nectar now encrypts the messages it keeps on this PC with a key that only your Windows account can use. " +
+                    "To switch it on, sign out and sign in again.\n\n" +
+                    "Have your recovery key ready, or another verified device, so older encrypted messages can be read again.",
+            )
+        },
+        confirmButton = { TextButton(onClick = onSignOut) { Text("Sign out") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Not now") } },
+    )
+}
+
 /** Shown while this device can't read encrypted history yet. */
 @Composable
 fun SecurityBanner(session: MatrixSession, onVerify: () -> Unit) {

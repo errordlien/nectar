@@ -12,6 +12,13 @@ data class StoredSession(
     val session: Session,
     val dataPath: String,
     val cachePath: String,
+    /**
+     * Encrypts the stores in [dataPath] and [cachePath]: 32 random bytes in
+     * base64, made at sign-in. Null for sign-ins from before Nectar did this;
+     * the SDK can't encrypt a store afterwards, so those stay as they are
+     * until the person signs in again.
+     */
+    val storeKey: String? = null,
 ) {
     fun toJson(): String = JSONObject()
         .put("accessToken", session.accessToken)
@@ -23,6 +30,7 @@ data class StoredSession(
         .put("slidingSyncVersion", session.slidingSyncVersion.name)
         .put("dataPath", dataPath)
         .put("cachePath", cachePath)
+        .put("storeKey", storeKey ?: JSONObject.NULL)
         .toString()
 
     companion object {
@@ -40,6 +48,7 @@ data class StoredSession(
                 ),
                 dataPath = o.getString("dataPath"),
                 cachePath = o.getString("cachePath"),
+                storeKey = o.optStringOrNull("storeKey"),
             )
         }
 

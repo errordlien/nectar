@@ -2,8 +2,10 @@ package app.nectar.desktop.sdk
 
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertThrows
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import org.matrix.rustcomponents.sdk.ClientBuildException
 import org.matrix.rustcomponents.sdk.ClientBuilder
 import org.matrix.rustcomponents.sdk.LogLevel
 import org.matrix.rustcomponents.sdk.SlidingSyncVersionBuilder
@@ -34,13 +36,18 @@ class NativeSdkSmokeTest {
             runBlocking {
                 // No server needed: a fixed homeserver URL and no sliding sync
                 // discovery. Exercises the async (Rust future) path too.
-                val client = ClientBuilder()
-                    .sqliteStore(SqliteStoreBuilder(dataPath = store.resolve("data").path, cachePath = store.resolve("cache").path))
+                suspend fun open(key: ByteArray) = ClientBuilder()
+                    .sqliteStore(
+                        SqliteStoreBuilder(dataPath = store.resolve("data").path, cachePath = store.resolve("cache").path).key(key),
+                    )
                     .homeserverUrl("https://matrix.invalid")
                     .slidingSyncVersionBuilder(SlidingSyncVersionBuilder.NONE)
                     .build()
-                client.homeserver()
-                client.close()
+                val key = ByteArray(32) { 7 }
+                open(key).run { homeserver(); close() }
+                // The stores are encrypted: the same key opens them again, another doesn't.
+                open(key).close()
+                assertThrows(ClientBuildException::class.java) { runBlocking { open(ByteArray(32) { 8 }) } }
             }
         } finally {
             store.deleteRecursively()
