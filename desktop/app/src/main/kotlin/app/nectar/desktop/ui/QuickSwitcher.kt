@@ -193,6 +193,8 @@ fun ShortcutsDialog(onDismiss: () -> Unit) {
         "Shift+Enter" to "New line",
         "↑ in an empty message box" to "Edit your last message",
         "Esc" to "Cancel reply or edit",
+        "← / → in a picture" to "Previous / next picture",
+        "+ / - / 0 in a picture" to "Zoom in, out, or back to all of it",
         "Ctrl+/" to "This list",
     )
     Dialog(onDismissRequest = onDismiss) {

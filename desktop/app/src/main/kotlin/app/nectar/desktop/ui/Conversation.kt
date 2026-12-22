@@ -99,6 +99,8 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontStyle
@@ -426,6 +428,9 @@ private fun Timeline(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var deleting by remember(conversation) { mutableStateOf<TimelineEntry.Message?>(null) }
+    /** The message whose picture is open over the window. Kept here, as its row goes when the chat scrolls on. */
+    var viewing by remember(conversation) { mutableStateOf<TimelineEntry.Message?>(null) }
+    val openImage = remember(conversation) { { message: TimelineEntry.Message -> viewing = message } }
 
     val reachedEnd by conversation.reachedEnd.collectAsState()
     val targetIndex = remember(reversed, target) { target?.indexIn(reversed) ?: -1 }
@@ -475,16 +480,18 @@ private fun Timeline(
                         above.senderId == entry.senderId &&
                         entry.timestampMillis - above.timestampMillis in 0..GROUP_WINDOW_MS
                     Box(if (i == targetIndex) Modifier.background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(8.dp)).padding(4.dp) else Modifier) {
-                        TimelineRow(
-                            session,
-                            conversation,
-                            entry,
-                            grouped = grouped,
-                            isTarget = i == targetIndex,
-                            onReply = onReply,
-                            onEdit = onEdit,
-                            onDelete = { deleting = it },
-                        )
+                        CompositionLocalProvider(LocalOpenImage provides openImage) {
+                            TimelineRow(
+                                session,
+                                conversation,
+                                entry,
+                                grouped = grouped,
+                                isTarget = i == targetIndex,
+                                onReply = onReply,
+                                onEdit = onEdit,
+                                onDelete = { deleting = it },
+                            )
+                        }
                     }
                 }
             }
@@ -508,6 +515,23 @@ private fun Timeline(
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
         }
+    }
+    viewing?.let { shown ->
+        ImageViewer(
+            message = shown,
+            images = remember(entries) { entries.filterIsInstance<TimelineEntry.Message>().filter { it.picture() != null } },
+            load = session.media::content,
+            onShow = { viewing = it },
+            onSave = { picture, report ->
+                chooseSaveFile(picture.filename)?.let { file ->
+                    report("Saving…")
+                    // Carries on if the viewer is closed meanwhile.
+                    scope.launch { report(saveAttachment(session, picture, file)) }
+                }
+            },
+            onOpenElsewhere = { openPhoto(session, it) },
+            onDismiss = { viewing = null },
+        )
     }
     deleting?.let { m ->
         AlertDialog(
@@ -622,6 +646,7 @@ private fun MessageBubble(
     fun react(key: String) = scope.launch { runCatching { conversation.toggleReaction(target.id, key) } }
     val forward = LocalForwardMessage.current?.takeIf { Forwarding.canForward(target) }
     var photoStatus by remember(message.key) { mutableStateOf<String?>(null) }
+    val openImage = LocalOpenImage.current
 
     Row(
         Modifier
@@ -651,12 +676,7 @@ private fun MessageBubble(
                             {
                                 chooseSaveFile(photo.filename)?.let { file ->
                                     photoStatus = "Saving…"
-                                    scope.launch {
-                                        photoStatus = runCatching {
-                                            val bytes = session.media.content(photo.media)
-                                            withContext(Dispatchers.IO) { saveReceived(file, bytes) }
-                                        }.fold({ "Saved to ${file.name}" }, { "Couldn't save: ${it.message}" })
-                                    }
+                                    scope.launch { photoStatus = saveAttachment(session, photo, file) }
                                 }
                             }
                         },
@@ -733,9 +753,13 @@ private fun MessageBubble(
                             showAll = isTarget,
                             onPick = { picked = it.key },
                             onOpen = { photo ->
-                                photoStatus = "Opening…"
-                                scope.launch {
-                                    photoStatus = runCatching { openPhoto(session, photo) }.fold({ null }, { "Couldn't open: ${it.message}" })
+                                if (photo.picture() != null) {
+                                    openImage(photo)
+                                } else {
+                                    (photo.body as? MessageBody.Attachment)?.let { video ->
+                                        photoStatus = "Opening…"
+                                        scope.launch { photoStatus = openPhoto(session, video) }
+                                    }
                                 }
                             },
                         )
@@ -872,7 +896,10 @@ private fun MessageContent(session: MatrixSession, conversation: MergedConversat
                 fontStyle = if (body.style == TextStyle.Notice) FontStyle.Italic else FontStyle.Normal,
             )
         }
-        is MessageBody.Attachment -> AttachmentContent(session, body)
+        is MessageBody.Attachment -> {
+            val openImage = LocalOpenImage.current
+            AttachmentContent(session, body, onView = { openImage(message) })
+        }
         is MessageBody.Voice -> {
             val player = LocalVoicePlayer.current
             VoiceContent(
@@ -928,9 +955,10 @@ internal const val MAX_INLINE_GIF_BYTES = 12L * 1024 * 1024
 /**
  * Opens a photo or video full size in Windows' default app for it. The file is
  * named after what it really contains: the sender picks the filename, and a
- * program called a photo must never run.
+ * program called a photo must never run. Returns why it wasn't opened, or null
+ * when it was.
  */
-private suspend fun openPhoto(session: MatrixSession, photo: MessageBody.Attachment) {
+private suspend fun openPhoto(session: MatrixSession, photo: MessageBody.Attachment): String? = try {
     val bytes = session.media.content(photo.media)
     withContext(Dispatchers.IO) {
         val extension = MediaFiles.extensionOf(bytes) ?: error("this isn't a photo or video Nectar knows. Save it instead if you trust the sender.")
@@ -943,6 +971,22 @@ private suspend fun openPhoto(session: MatrixSession, photo: MessageBody.Attachm
         }
         java.awt.Desktop.getDesktop().open(file)
     }
+    null
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    "Couldn't open: ${e.message}"
+}
+
+/** Saves [attachment] to [target]. Returns how it went. */
+private suspend fun saveAttachment(session: MatrixSession, attachment: MessageBody.Attachment, target: File): String = try {
+    val bytes = session.media.content(attachment.media)
+    withContext(Dispatchers.IO) { saveReceived(target, bytes) }
+    "Saved to ${target.name}"
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    "Couldn't save: ${e.message}"
 }
 
 /**
@@ -976,9 +1020,10 @@ private suspend fun openWithSystem(session: MatrixSession, ref: app.nectar.core.
 private const val CANT_OPEN = "Nectar only opens documents, pictures, audio and video. Save this file instead, and only run it if you trust the sender."
 
 @Composable
-private fun AttachmentContent(session: MatrixSession, body: MessageBody.Attachment) {
+private fun AttachmentContent(session: MatrixSession, body: MessageBody.Attachment, onView: () -> Unit) {
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<String?>(null) }
+    val view = Modifier.pointerHoverIcon(PointerIcon.Hand).clickable(onClickLabel = "Open picture", onClick = onView)
     Column {
         val animated = (body.mimetype == "image/gif" || body.mimetype == "image/webp") &&
             (body.sizeBytes ?: 0L) <= MAX_INLINE_GIF_BYTES
@@ -990,16 +1035,16 @@ private fun AttachmentContent(session: MatrixSession, body: MessageBody.Attachme
                 key = body.media.value,
                 load = { session.media.content(body.media) },
                 contentDescription = body.caption ?: body.filename,
-                modifier = Modifier.size((w * scale).dp, (h * scale).dp).clip(RoundedCornerShape(8.dp)),
+                modifier = Modifier.size((w * scale).dp, (h * scale).dp).clip(RoundedCornerShape(8.dp)).then(view),
             )
         } else if (body.kind == AttachmentKind.Image || body.kind == AttachmentKind.Sticker) {
             val density = LocalDensity.current
             val maxPx = with(density) { 320.dp.roundToPx() }
             val image = rememberMatrixImage(session.media, body.thumbnail ?: body.media, maxPx, maxPx)
             if (image != null) {
-                Image(image, contentDescription = body.caption ?: body.filename, modifier = Modifier.sizeIn(maxWidth = 320.dp, maxHeight = 320.dp).clip(RoundedCornerShape(8.dp)))
+                Image(image, contentDescription = body.caption ?: body.filename, modifier = Modifier.sizeIn(maxWidth = 320.dp, maxHeight = 320.dp).clip(RoundedCornerShape(8.dp)).then(view))
             } else {
-                Box(Modifier.size(200.dp, 140.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp)))
+                Box(Modifier.size(200.dp, 140.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surface).then(view))
             }
         } else {
             Text("📎 ${body.filename}" + (body.sizeBytes?.let { " (${formatFileSize(it)})" } ?: ""))
@@ -1009,12 +1054,7 @@ private fun AttachmentContent(session: MatrixSession, body: MessageBody.Attachme
             TextButton(onClick = {
                 val target = chooseSaveFile(body.filename) ?: return@TextButton
                 status = "Saving…"
-                scope.launch {
-                    status = runCatching {
-                        val bytes = session.media.content(body.media)
-                        withContext(Dispatchers.IO) { saveReceived(target, bytes) }
-                    }.fold({ "Saved to ${target.name}" }, { "Couldn't save: ${it.message}" })
-                }
+                scope.launch { status = saveAttachment(session, body, target) }
             }) { Text("Save…") }
             if (body.kind == AttachmentKind.Audio || body.kind == AttachmentKind.Video || body.kind == AttachmentKind.File) {
                 TextButton(onClick = { scope.launch { status = openWithSystem(session, body.media, body.filename) } }) { Text("Open") }

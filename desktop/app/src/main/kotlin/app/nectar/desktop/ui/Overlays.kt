@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.window.DialogProperties
 
 /*
  * Dialogs and menus that stay visible during a call.
@@ -53,9 +54,9 @@ fun AlertDialog(
 }
 
 @Composable
-fun Dialog(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
+fun Dialog(onDismissRequest: () -> Unit, properties: DialogProperties = DialogProperties(), content: @Composable () -> Unit) {
     Overlays.Shown()
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismissRequest, content = content)
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismissRequest, properties = properties, content = content)
 }
 
 @Composable
