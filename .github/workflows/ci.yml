@@ -120,7 +120,7 @@ jobs:
         shell: pwsh
         run: |
           $new = '0.0.1-nightly.65000'
-          ./gradlew -p desktop :app:packageMsi "-Pnectar.desktopVersion=$new" -Pnectar.desktopBuild=65000 "-Pnectar.updateChannel=nightly" --stacktrace
+          ./gradlew -p desktop :app:packageMsi "-Pnectar.desktopVersion=$new" "-Pnectar.desktopBuild=65000" "-Pnectar.updateChannel=nightly" --stacktrace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $old = @('dist/nectar-windows.msi')
           $published = "$env:RUNNER_TEMP/published.msi"
