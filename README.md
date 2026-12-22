@@ -119,6 +119,7 @@ The desktop app is its own Gradle build in `desktop/` (no Android SDK needed):
 
 ```sh
 desktop/scripts/build-sdk.sh desktop/app/resources/windows-x64   # Rust SDK, once per SDK version
+cargo build --release --manifest-path desktop/webview/Cargo.toml  # calls inside the window; copy the DLL next to the SDK
 ./gradlew -p desktop :app:run                                     # run from source
 ./gradlew -p desktop :app:packageMsi                              # installer (on Windows)
 ```
@@ -144,12 +145,15 @@ set up. To do it by hand, follow Element Call's
   only, not the phone's sound.
 - **Leaving the call screen on Android** shrinks the call to a small window.
   Closing that window hangs up.
-- **On Windows** the call opens in its own Microsoft Edge window (or Chrome, or
-  your default browser if you have neither).
+- **On Windows** the call shows inside Nectar, above the chat's messages, and
+  carries on when you open another chat. It uses WebView2, which is part of
+  Windows 11 and nearly every Windows 10; without it the call opens in a
+  separate Edge or browser window.
 - **Older groups** may only let admins join calls. Nectar offers admins to open
   them to everyone; groups made in Nectar from now on already are.
 
 ## Licence
 
 AGPL-3.0. See [LICENSE](LICENSE). The apps include
-[Element Call](https://github.com/element-hq/element-call), also AGPL-3.0.
+[Element Call](https://github.com/element-hq/element-call), also AGPL-3.0, and
+on Windows Microsoft's WebView2 loader (BSD-3-Clause).

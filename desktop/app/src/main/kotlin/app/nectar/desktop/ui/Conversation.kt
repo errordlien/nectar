@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -51,9 +52,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -190,11 +189,18 @@ fun ConversationPane(
             CallButtons(session, item)
         }
         HorizontalDivider()
-        CallBanner(session, item)
-        if (item.rooms.size == 1 && item.primary.isInvite) {
-            InvitePane(session, item.primary)
-        } else {
-            RoomTimeline(session, item, rooms, roomSet, target, onLeaveTarget)
+        val call = callShownIn(roomSet)
+        var chatHidden by remember(call?.roomId) { mutableStateOf(false) }
+        CallBanner(session, item, chatHidden, onHideChat = { chatHidden = it })
+        if (call != null) CallStage(call, Modifier.weight(if (chatHidden) 1f else 0.6f))
+        // Hidden, not gone: what you were typing is still there afterwards.
+        val chat = if (call == null) Modifier.weight(1f) else if (chatHidden) Modifier.height(0.dp) else Modifier.weight(0.4f)
+        Box(chat.fillMaxWidth()) {
+            if (item.rooms.size == 1 && item.primary.isInvite) {
+                InvitePane(session, item.primary)
+            } else {
+                RoomTimeline(session, item, rooms, roomSet, target, onLeaveTarget)
+            }
         }
     }
 }
