@@ -390,8 +390,8 @@ class ConversationTimeline internal constructor(
      * Re-sends [body] (a message from any chat) here as your own message.
      * Files are fetched with [download] and uploaded again into [tempDir], so
      * this works between encrypted rooms and into bridged chats, which need a
-     * normal upload. Voice stays a voice message, a location a location, and a
-     * poll starts fresh. Throws if [body] can't be forwarded.
+     * normal upload. Voice stays a voice message, a location becomes a dropped
+     * pin, and a poll starts fresh. Throws if [body] can't be forwarded.
      */
     suspend fun forward(body: MessageBody, download: suspend (MediaRef) -> ByteArray, tempDir: File) {
         suspend fun fetch(media: MediaRef, filename: String): File {
@@ -415,7 +415,8 @@ class ConversationTimeline internal constructor(
             )
             is MessageBody.Location -> {
                 val point = body.point
-                if (point != null) sendLocation(point, body.description, body.isSenderLocation) else sendText(body.body)
+                // Always a pin: someone else's "where I am" isn't where you are.
+                if (point != null) sendLocation(point, body.description, isSenderLocation = false) else sendText(body.body)
             }
             is MessageBody.Poll -> createPoll(
                 body.question,

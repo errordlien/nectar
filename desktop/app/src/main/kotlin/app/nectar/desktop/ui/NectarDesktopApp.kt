@@ -276,15 +276,17 @@ private fun SignedIn(
                 if (model.network != null && model.network !in ChatListOrdering.networks(target, session.userId)) pickNetwork(null)
                 open(target)
                 scope.launch {
+                    // Decrypted copies of forwarded files live here only until the send queue has them.
+                    val dir = forwardTempDir()
                     runCatching {
                         val timeline = session.openConversation(roomId)
                         try {
-                            val dir = File(System.getProperty("java.io.tmpdir"), "nectar-forward").apply { mkdirs() }
                             timeline.forward(message.body, session.media::content, dir)
                             // The send queue owns the upload now; give it a moment before dropping this timeline.
                             delay(5_000)
                         } finally {
                             timeline.close()
+                            dir.deleteRecursively()
                         }
                     }.onFailure { if (it !is kotlin.coroutines.cancellation.CancellationException) forwardError = "Couldn't forward to ${target.name}: ${it.message ?: it}" }
                 }
@@ -359,4 +361,16 @@ private fun railCounts(items: List<ChatListItem>, ownUserId: String): Map<Networ
         }
     }
     return (unread.keys + mentions.keys).associateWith { RailCount(unread[it] ?: 0, mentions[it] ?: 0) }
+}
+
+/**
+ * A fresh folder for one forward's downloaded files, under the system temp
+ * folder. They are decrypted, so the caller deletes it when the send is done;
+ * folders left by an earlier run that ended mid-forward are removed here.
+ */
+private fun forwardTempDir(): File {
+    val root = File(System.getProperty("java.io.tmpdir"), "nectar-forward").apply { mkdirs() }
+    val cutoff = System.currentTimeMillis() - java.util.concurrent.TimeUnit.HOURS.toMillis(1)
+    root.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.deleteRecursively() }
+    return File(root, java.util.UUID.randomUUID().toString()).apply { mkdirs() }
 }
