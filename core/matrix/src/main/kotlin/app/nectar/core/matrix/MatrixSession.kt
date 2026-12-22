@@ -7,6 +7,7 @@ import app.nectar.core.matrix.calls.MatrixCalls
 import app.nectar.core.matrix.contacts.ContactDirectory
 import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.media.MediaLoader
+import app.nectar.core.matrix.pins.PinStore
 import app.nectar.core.matrix.rooms.RoomController
 import app.nectar.core.matrix.rooms.RoomListRepository
 import app.nectar.core.matrix.scheduling.DeviceScheduler
@@ -85,6 +86,7 @@ class MatrixSession private constructor(
     val honeycomb = Honeycomb(client, userId)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val pins = PinStore(client::accountData, client::setAccountData, scope)
     private var sendQueueHandle: TaskHandle? = null
     private val pendingReenables = ConcurrentHashMap<String, Job>()
 
@@ -139,7 +141,7 @@ class MatrixSession private constructor(
                 reportUtds = false,
             ),
         )
-        val conversation = ConversationTimeline(room, timeline, userId, isLive = focus is TimelineFocus.Live) { conversations.remove(it) }
+        val conversation = ConversationTimeline(room, timeline, userId, isLive = focus is TimelineFocus.Live, pins.room(roomId)) { conversations.remove(it) }
         conversations += conversation
         try {
             conversation.start()

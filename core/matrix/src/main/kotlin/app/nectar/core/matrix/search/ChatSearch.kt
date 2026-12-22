@@ -1,6 +1,7 @@
 package app.nectar.core.matrix.search
 
 import app.nectar.core.matrix.contacts.Network
+import app.nectar.core.matrix.pins.PinNotices
 import app.nectar.core.matrix.timeline.ConversationTimeline
 import app.nectar.core.matrix.timeline.MergedConversation
 import app.nectar.core.matrix.timeline.TimelineEntry
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -68,7 +70,33 @@ class ChatSearch internal constructor(
 
     private data class Progress(val input: Input, val loading: Boolean = true, val paused: Boolean = false, val failed: Boolean = false)
 
-    private class Pinned(val roomId: String, val network: Network?, val timeline: ConversationTimeline)
+    /**
+     * One room's pinned messages. [timeline] has those pinned for everyone;
+     * [own] the rest, which are fetched one at a time. Null until that's done.
+     */
+    private class Pinned(val roomId: String, val network: Network?, val timeline: ConversationTimeline) {
+        val own = MutableStateFlow<List<TimelineEntry>?>(null)
+
+        suspend fun followOwn() {
+            val fetched = HashMap<String, TimelineEntry.Message>()
+            combine(timeline.pinnedIds, timeline.info) { all, info -> all - info.pinnedEventIds.toSet() }
+                .distinctUntilChanged()
+                .collectLatest { ids ->
+                    if (own.value != null) own.value = ids.mapNotNull { fetched[it] }
+                    for (id in ids - fetched.keys) {
+                        try {
+                            fetched[id] = timeline.message(id) ?: continue
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            continue // Gone, or offline: left out, and tried again when the pins change.
+                        }
+                        own.value = ids.mapNotNull { fetched[it] }
+                    }
+                    own.value = ids.mapNotNull { fetched[it] }
+                }
+        }
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val roomId = rooms.first().first
@@ -82,12 +110,15 @@ class ChatSearch internal constructor(
     private val conversation = MutableStateFlow<MergedConversation?>(null)
     private val pinned = MutableStateFlow<List<Pinned>?>(null)
 
+    /** The search [findPinNotices] last finished for; asking again for the same one goes further back. */
+    private var noticesFoundFor: Input? = null
+
     @Volatile
     private var closed = false
 
     private val history: Flow<List<TimelineEntry>> = conversation.flatMapLatest { it?.entries ?: flowOf(emptyList()) }
     private val pins: Flow<List<TimelineEntry>> = pinned.flatMapLatest { open ->
-        if (open.isNullOrEmpty()) flowOf(emptyList()) else combine(open.map { p -> p.timeline.entries.map { p to it } }) { pinnedEntries(it.toList()) }
+        if (open.isNullOrEmpty()) flowOf(emptyList()) else combine(open.map { p -> combine(p.timeline.entries, p.own) { all, own -> p to all + own.orEmpty() } }) { pinnedEntries(it.toList()) }
     }
 
     private val source: Flow<Pair<Input, List<TimelineEntry>>> = input.flatMapLatest { i ->
@@ -102,7 +133,7 @@ class ChatSearch internal constructor(
             query = i.query,
             items = items(i, entries, found),
             searching = loading,
-            endReached = !loading && !p.failed && (i.section == ChatSection.Pinned || atStart && asked && (!i.byWords || found.endReached)),
+            endReached = !loading && !p.failed && (i.section == ChatSection.Pinned && !p.paused || atStart && asked && (!i.byWords || found.endReached)),
             paused = !loading && p.paused,
             failed = !loading && p.failed,
             indexing = i.byWords && index.indexing,
@@ -172,7 +203,7 @@ class ChatSearch internal constructor(
     private suspend fun load(i: Input): Boolean {
         if (i.section == ChatSection.Pinned) {
             loadPinned()
-            return true
+            return findPinNotices(i)
         }
         if (i.byWords) {
             // Not for long: words common in other chats can keep the index busy, while this chat's history is at hand.
@@ -198,8 +229,33 @@ class ChatSearch internal constructor(
         val open = pinned.value ?: openPinnedRooms()
         // They arrive once fetched. One that can't be never does, so don't wait for that forever.
         withTimeoutOrNull(PINNED_WAIT_MS) {
-            open.filter { it.timeline.info.value.pinnedCount > 0 }.forEach { p -> p.timeline.entries.first { it.isNotEmpty() } }
+            open.filter { it.timeline.info.value.pinnedEventIds.isNotEmpty() }.forEach { p -> p.timeline.entries.first { it.isNotEmpty() } }
+            open.forEach { p -> p.own.first { it != null } }
         }
+    }
+
+    /**
+     * WhatsApp and Signal pins are only mentioned in the chat's history (see
+     * [PinNotices]), and each timeline notes the ones it loads. Goes back
+     * through some of it, once and not for every query; false if there's more.
+     */
+    private suspend fun findPinNotices(i: Input): Boolean {
+        if (pinned.value.orEmpty().none { (it.network ?: it.timeline.info.value.network) in PinNotices.NETWORKS }) return true
+        val chat = openChat()
+        val before = noticesFoundFor
+        if (before != null && before != i) {
+            noticesFoundFor = i
+            return chat.reachedStart.value
+        }
+        repeat(MAX_PAGES) {
+            if (chat.loadOlder(EVENTS_PER_PAGE)) {
+                noticesFoundFor = i
+                return true
+            }
+            delay(SETTLE_MS)
+        }
+        noticesFoundFor = i
+        return false
     }
 
     private suspend fun openPinnedRooms(): List<Pinned> {
@@ -220,6 +276,7 @@ class ChatSearch internal constructor(
             throw e
         }
         pinned.value = open
+        open.forEach { p -> scope.launch { p.followOwn() } }
         if (closed) open.forEach { it.timeline.close() }
         return open
     }

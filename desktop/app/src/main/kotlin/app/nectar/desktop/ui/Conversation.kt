@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -139,6 +140,7 @@ import java.io.File
 import java.net.URI
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -452,6 +454,9 @@ private fun DropOverlay(title: String) {
 /** Consecutive messages from one sender within this window share one header. */
 private const val GROUP_WINDOW_MS = 5 * 60 * 1000L
 
+/** How long a line about a pin stays under its message. */
+private const val PIN_STATUS_MS = 6_000L
+
 @Composable
 private fun Timeline(
     session: MatrixSession,
@@ -689,6 +694,22 @@ private fun MessageBubble(
     fun react(key: String) = scope.launch { runCatching { conversation.toggleReaction(target.id, key) } }
     val forward = LocalForwardMessage.current?.takeIf { Forwarding.canForward(target) }
     var photoStatus by remember(message.key) { mutableStateOf<String?>(null) }
+    var pinStatus by remember(message.key) { mutableStateOf<String?>(null) }
+    LaunchedEffect(pinStatus) {
+        if (pinStatus != null) {
+            delay(PIN_STATUS_MS)
+            pinStatus = null
+        }
+    }
+    fun setPinned(eventId: String, pinned: Boolean) = scope.launch {
+        pinStatus = try {
+            conversation.setPinned(eventId, pinned).explain(pinned)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            "Couldn't ${if (pinned) "pin" else "unpin"}: ${e.message ?: e}"
+        }
+    }
     val openImage = LocalOpenImage.current
 
     Row(
@@ -713,6 +734,9 @@ private fun MessageBubble(
                         onEdit = { onEdit(target) },
                         onCopy = { plainText(target.body)?.let(::copyToClipboard) },
                         onDelete = { onDelete(target) },
+                        onPin = (target.id as? EventRef.Remote)?.takeIf { target.body != MessageBody.Redacted }?.let { id ->
+                            { setPinned(id.eventId, !target.isPinned) }
+                        },
                         onForward = forward?.let { f -> { f(target) } },
                         // Other files have a Save button under them.
                         onSave = (target.body as? MessageBody.Attachment)?.takeIf { message.album.isNotEmpty() }?.let { photo ->
@@ -820,11 +844,17 @@ private fun MessageBubble(
                             SendState.Sent -> if (own && (message.album.lastOrNull() ?: message).readBy.isNotEmpty()) append(" · read")
                         }
                     }
-                    if (meta.isNotEmpty() || message.network != null || message.sendState == SendState.Failed) {
+                    if (meta.isNotEmpty() || message.isPinned || message.network != null || message.sendState == SendState.Failed) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             // Merged chats: which network this message came over.
                             message.network?.let {
                                 RailTooltip(it.label) { NetworkIcon(it, size = 14.dp) }
+                                Spacer(Modifier.width(4.dp))
+                            }
+                            if (message.isPinned) {
+                                RailTooltip("Pinned") {
+                                    Icon(Icons.Outlined.PushPin, "Pinned", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                                 Spacer(Modifier.width(4.dp))
                             }
                             Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -835,6 +865,7 @@ private fun MessageBubble(
                     }
                 }
             }
+            pinStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (message.reactions.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 3.dp)) {
                     message.reactions.forEach { r ->
@@ -873,6 +904,7 @@ private fun HoverToolbar(
     onEdit: () -> Unit,
     onCopy: () -> Unit,
     onDelete: () -> Unit,
+    onPin: (() -> Unit)?,
     onForward: (() -> Unit)?,
     onSave: (() -> Unit)?,
 ) {
@@ -895,6 +927,7 @@ private fun HoverToolbar(
             if (message.id is EventRef.Remote) ToolbarIcon(Icons.AutoMirrored.Filled.Reply, "Reply", onReply)
             if (message.isEditable) ToolbarIcon(Icons.Default.Edit, "Edit", onEdit)
             if (onForward != null) ToolbarIcon(Icons.AutoMirrored.Filled.Forward, "Forward", onForward)
+            if (onPin != null) ToolbarIcon(Icons.Outlined.PushPin, if (message.isPinned) "Unpin" else "Pin", onPin)
             if (onSave != null) ToolbarIcon(Icons.Default.Download, "Save", onSave)
             if (plainText(message.body) != null) ToolbarIcon(Icons.Default.ContentCopy, "Copy text", onCopy)
             if (message.isOwn && message.body != MessageBody.Redacted) ToolbarIcon(Icons.Default.Delete, "Delete", onDelete)

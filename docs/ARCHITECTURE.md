@@ -553,10 +553,30 @@ on Windows it's a panel beside the chat (Ctrl+Shift+F).
 - **All** with a query first asks a `MessageSearch` limited to the chat's rooms
   (the server takes a room filter; the SDK's index doesn't, so other chats'
   results are dropped), then looks further back than the index goes.
-- **Pinned** is the SDK's pinned-events timeline. Nectar can't pin yet; these
-  were pinned in other apps.
+- **Pinned** is the SDK's pinned-events timeline plus your own pins and the ones
+  from WhatsApp and Signal (see [Pinned messages](#pinned-messages)), which are
+  fetched one at a time.
 - It opens its own live timeline, but the SDK shares each room's loaded history,
   so an open chat gets longer too while a search goes back through it.
+
+## Pinned messages
+
+`ConversationTimeline.setPinned` pins or unpins, and every message says whether
+it `isPinned`. There are two kinds of pin:
+
+- *For everyone*: `m.room.pinned_events`, in Matrix rooms where you're allowed to.
+- *For you*: `core/matrix/pins/`, kept in account data (`app.nectar.pins.<room id>`,
+  event ids only), so it follows you between devices. Used where the room doesn't
+  let you pin, and in every bridged chat.
+
+Bridged chats can't use the first kind. As of mautrix v26.12 no bridge passes a
+Matrix pin on to its network ([mautrix/go#478](https://github.com/mautrix/go/pull/478)
+proposes it), and most portals keep room state to the bridge or group admins.
+The other way round, WhatsApp's and Signal's bridges post an `m.notice` ("Pinned
+a message", as a reply to it); `PinNotices` reads those from the history as it
+loads. Limits: a pin made while the chat is closed shows up once that part of the
+history loads, and a pin that expires in the other app stays here until it's
+unpinned, because the notice doesn't say how long it lasts.
 
 ## Bridge logins through Honeycomb
 

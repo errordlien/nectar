@@ -55,6 +55,7 @@ object PhotoAlbums {
         timestampMillis = album.last().timestampMillis,
         sendState = if (album.any { it.sendState == SendState.Sending }) SendState.Sending else SendState.Sent,
         readBy = album.asReversed().flatMap { it.readBy }.distinct(),
+        isPinned = album.any { it.isPinned },
         // Drawn on each photo instead.
         reactions = emptyList(),
         album = album,

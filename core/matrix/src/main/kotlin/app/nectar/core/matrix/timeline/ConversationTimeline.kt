@@ -2,7 +2,11 @@ package app.nectar.core.matrix.timeline
 
 import app.nectar.core.matrix.util.AnimatedImages
 import app.nectar.core.matrix.util.DeferredClose
+import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.media.MediaRef
+import app.nectar.core.matrix.pins.PinNotices
+import app.nectar.core.matrix.pins.PinRecords
+import app.nectar.core.matrix.pins.RoomPins
 import app.nectar.core.matrix.util.apply
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
@@ -12,9 +16,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.matrix.rustcomponents.sdk.AssetType
@@ -53,9 +60,30 @@ data class ConversationInfo(
     val avatarUrl: String?,
     val isDirect: Boolean,
     val memberCount: Long,
-    /** Messages pinned in the chat, whether or not they're loaded. */
-    val pinnedCount: Int = 0,
+    /** Messages pinned for everyone, whether or not they're loaded. */
+    val pinnedEventIds: List<String> = emptyList(),
+    /** You're allowed to pin for everyone here. */
+    val canPin: Boolean = false,
+    /** The network this room is bridged to; null for plain Matrix. */
+    val network: Network? = null,
 )
+
+/** Who sees a change to a pin. */
+enum class PinReach {
+    Everyone,
+
+    /** You, on all your devices: it's kept in your account, not in the chat. */
+    OnlyYou;
+
+    /** What to say after pinning or unpinning, if it isn't what people would expect. */
+    fun explain(pinned: Boolean): String? = when (this) {
+        Everyone -> null
+        OnlyYou -> "${if (pinned) "Pinned" else "Unpinned"} for you in Nectar. It doesn't change for anyone else."
+    }
+}
+
+/** Thrown when unpinning a message somebody pinned for everyone, without the right to. */
+class PinNotAllowed : Exception("you don't have permission in this chat")
 
 /**
  * A live view of one room's timeline: the items, back-pagination, and the
@@ -73,6 +101,7 @@ class ConversationTimeline internal constructor(
     private val ownUserId: String,
     /** False for a view of older history around one message; see [paginateForwards]. */
     val isLive: Boolean,
+    private val pins: RoomPins,
     private val onClosed: (ConversationTimeline) -> Unit,
 ) : AutoCloseable {
 
@@ -107,6 +136,13 @@ class ConversationTimeline internal constructor(
     )
     val info: StateFlow<ConversationInfo> = _info.asStateFlow()
 
+    /** Ids of every message pinned here, for everyone or just for you. */
+    val pinnedIds: Flow<Set<String>> =
+        combine(_info, pins.records) { info, own -> pinnedIds(info, own) }.distinctUntilChanged()
+
+    private fun pinnedIds(info: ConversationInfo = _info.value, own: PinRecords = pins.records.value): Set<String> =
+        info.pinnedEventIds.toSet() + own.pinned
+
     /** Quoted messages fetched by [loadReplyDetails], by event id. */
     private val replies = java.util.concurrent.ConcurrentHashMap<String, ReplyPreview>()
     private val loadingReplies = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -120,7 +156,18 @@ class ConversationTimeline internal constructor(
             val items = mutableListOf<TimelineEntry>()
             for (batch in diffs) {
                 batch.forEach { items.apply(TimelineMapper.diff(it, ownUserId)) }
-                _entries.value = items.withLoadedReplies(replies)
+                pins.observe(PinNotices.read(items, ownUserId))
+                val pinned = pinnedIds()
+                _entries.value = items.withLoadedReplies(replies).map { it.pinnedIn(pinned) }
+            }
+        }
+        // An empty batch republishes the entries with the pins marked.
+        scope.launch { pinnedIds.collect { diffs.trySend(emptyList()) } }
+        scope.launch {
+            while (true) {
+                pins.reload()
+                // Picks up pins made on another device (sync updates the store).
+                delay(PINS_REFRESH_MS)
             }
         }
         handles += timeline.addListener(object : TimelineListener {
@@ -360,6 +407,35 @@ class ConversationTimeline internal constructor(
         timeline.toggleReaction(target.toFfi(), key)
     }
 
+    /**
+     * Pins or unpins the message [eventId]: for everyone if the room allows it,
+     * else just for you. Bridged chats are always just for you, because no
+     * bridge passes a pin on, so the other person wouldn't see it anyway.
+     */
+    suspend fun setPinned(eventId: String, pinned: Boolean): PinReach {
+        val chat = _info.value
+        val forEveryone = eventId in chat.pinnedEventIds
+        if (pinned) {
+            if (forEveryone) return PinReach.Everyone
+            if (chat.canPin && chat.network == null) {
+                timeline.pinEvent(eventId)
+                return PinReach.Everyone
+            }
+            pins.set(eventId, pinned = true)
+            return PinReach.OnlyYou
+        }
+        if (forEveryone) {
+            if (!chat.canPin) throw PinNotAllowed()
+            timeline.unpinEvent(eventId)
+        }
+        if (eventId in pins.records.value.pinned) pins.set(eventId, pinned = false)
+        return if (forEveryone) PinReach.Everyone else PinReach.OnlyYou
+    }
+
+    /** Fetches one message by itself, wherever it is in the history; null if it's gone. */
+    internal suspend fun message(eventId: String): TimelineEntry.Message? =
+        timeline.loadReplyDetails(eventId).use { TimelineMapper.single(it, ownUserId) }
+
     suspend fun redact(target: EventRef) {
         timeline.redactEvent(target.toFfi(), reason = null)
     }
@@ -567,10 +643,16 @@ class ConversationTimeline internal constructor(
         avatarUrl = avatarUrl,
         isDirect = isDirect,
         memberCount = joinedMembersCount.toLong(),
-        pinnedCount = pinnedEventIds.size,
+        pinnedEventIds = pinnedEventIds,
+        canPin = powerLevels?.use { it.canOwnUserPinUnpin() } == true,
+        network = Network.forRoom(serviceMembers, heroes.map { it.userId }, ownUserId),
     )
+
+    private fun TimelineEntry.pinnedIn(ids: Set<String>): TimelineEntry =
+        if (this is TimelineEntry.Message && (id as? EventRef.Remote)?.eventId in ids) copy(isPinned = true) else this
 
     private companion object {
         const val RETRY_PAUSE_MS = 3_000L
+        const val PINS_REFRESH_MS = 30_000L
     }
 }

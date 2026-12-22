@@ -93,6 +93,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
@@ -347,6 +348,7 @@ fun ConversationScreen(
             onOpen = { (entry.body as? MessageBody.Attachment)?.let { openAttachment(it) } },
             onRetry = { viewModel.retrySend(entry.id) },
             onCancelSend = { viewModel.cancelSend(entry.id) },
+            onPin = { viewModel.setPinned(entry, !entry.isPinned, ::toast) },
             onDelete = { confirmDelete = entry },
             onViewSender = { onOpenUser(entry.senderId) },
             onForward = { onForward(entry) },
@@ -983,6 +985,10 @@ private fun MetaLine(entry: TimelineEntry.Message, isRead: Boolean, color: Color
             NetworkBadge(it, size = 14.dp)
             Spacer(Modifier.width(4.dp))
         }
+        if (entry.isPinned) {
+            Icon(Icons.Outlined.PushPin, "Pinned", Modifier.size(14.dp), tint = color)
+            Spacer(Modifier.width(4.dp))
+        }
         Text(
             buildString {
                 if (entry.isEdited) append("edited · ")
@@ -1245,6 +1251,7 @@ private fun MessageActionsSheet(
     onOpen: () -> Unit,
     onRetry: () -> Unit,
     onCancelSend: () -> Unit,
+    onPin: () -> Unit,
     onDelete: () -> Unit,
     onViewSender: () -> Unit,
     onForward: () -> Unit,
@@ -1272,6 +1279,7 @@ private fun MessageActionsSheet(
         if (live && (entry.body is MessageBody.Attachment || entry.body is MessageBody.Voice || OutgoingShare.textFor(entry.body) != null)) {
             ActionRow(Icons.Outlined.Share, "Share", act(onShare))
         }
+        if (sent && live) ActionRow(Icons.Outlined.PushPin, if (entry.isPinned) "Unpin" else "Pin", act(onPin))
         if (!entry.isOwn) ActionRow(Icons.Outlined.Person, "View ${entry.senderName ?: "sender"}", act(onViewSender))
         if (entry.sendState == SendState.Failed) ActionRow(Icons.Outlined.Refresh, "Retry sending", act(onRetry))
         if (entry.sendState != SendState.Sent) {

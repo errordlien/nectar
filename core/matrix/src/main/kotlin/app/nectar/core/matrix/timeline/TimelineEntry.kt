@@ -44,6 +44,8 @@ sealed interface TimelineEntry {
         val readBy: List<String> = emptyList(),
         /** Part of a thread (shown inline for now). */
         val inThread: Boolean = false,
+        /** Pinned in this chat, for everyone or just for you. */
+        val isPinned: Boolean = false,
         /**
          * Set only in a merged (one person, several networks) conversation:
          * the room this message lives in, so actions and replies go there.
