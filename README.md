@@ -101,6 +101,14 @@ Both install for your user only (no admin needed). They aren't code-signed
 yet, so Windows SmartScreen says "Windows protected your PC": choose
 **More info → Run anyway**.
 
+#### Updates
+
+Nectar for Windows updates itself. It checks the release every few hours,
+downloads a newer build in the background, pops up a notification and shows
+**Restart to update** at the top of the window. That closes Nectar, installs the
+new version and opens it again, with no installer to click through. **Settings →
+Updates** has the version and "Check now".
+
 Not on Windows (yet): ringing for calls on bridged networks, Android Auto, share sheet, voice
 recording, and notifications while Nectar is fully closed (desktop apps get
 no push; keep it in the tray).

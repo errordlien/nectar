@@ -13,6 +13,7 @@ kotlin {
 dependencies {
     implementation(project(":core"))
     implementation(project(":media"))
+    implementation(project(":update"))
     implementation(compose.desktop.currentOs)
     implementation(libs.cmp.material3)
     implementation(libs.cmp.material.icons.extended)
@@ -25,10 +26,15 @@ dependencies {
 // MSI versions must be MAJOR.MINOR.BUILD with BUILD <= 65535; CI passes the run number.
 val desktopVersion = providers.gradleProperty("nectar.desktopVersion").getOrElse("0.1.0")
 
+// "nightly" or "stable" turns on in-app updates from that release; only
+// release.yml sets it, so PR and local builds never replace themselves.
+val updateChannel = providers.gradleProperty("nectar.updateChannel").getOrElse("")
+
 compose.desktop {
     application {
         mainClass = "app.nectar.desktop.MainKt"
         jvmArgs += listOf("-Dfile.encoding=UTF-8", "-Xss4m")
+        jvmArgs += listOf("-Dnectar.version=$desktopVersion", "-Dnectar.update.channel=$updateChannel")
 
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)

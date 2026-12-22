@@ -27,6 +27,7 @@ jobs:
     outputs:
       android: ${{ steps.filter.outputs.android }}
       desktop: ${{ steps.filter.outputs.desktop }}
+      updater: ${{ steps.filter.outputs.updater }}
     steps:
       - id: filter
         env:
@@ -36,6 +37,7 @@ jobs:
           if [ -z "$PR" ]; then
             echo "android=true" >> "$GITHUB_OUTPUT"
             echo "desktop=true" >> "$GITHUB_OUTPUT"
+            echo "updater=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # The files endpoint caps at 3000 files; plenty for this repo.
@@ -47,9 +49,13 @@ jobs:
           echo "Changed files:"; cat files.txt
           ci='^\.github/(workflows/ci\.yml|actions/)'
           gradle='^(gradle/|gradlew|gradle\.properties)'
-          android=false; desktop=false
+          android=false; desktop=false; updater=false
           grep -Evq '^(desktop/|docs/|[^/]*\.md$|LICENSE$|\.github/workflows/(release|cleanup)\.yml$)' files.txt && android=true
           grep -Eq "^(desktop/|core/|LICENSE$)|$gradle|$ci" files.txt && desktop=true
+          # What the update test covers: the updater, how the app is packaged and
+          # started, and the signing script.
+          grep -Eq '^(desktop/(update/|scripts/(test-update|fake_github)|app/build\.gradle\.kts|app/src/main/kotlin/app/nectar/desktop/(Main|DesktopUpdates)\.kt)|\.github/scripts/SignUpdate\.java)' files.txt && updater=true
+          echo "updater=$updater" | tee -a "$GITHUB_OUTPUT"
           echo "android=$android" | tee -a "$GITHUB_OUTPUT"
           echo "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
 
@@ -93,7 +99,7 @@ jobs:
         with:
           cache-provider: basic  # the open-source one; the default is proprietary
       - name: Core tests and desktop compile
-        run: ./gradlew -p desktop :core:test :media:test :app:compileKotlin --stacktrace
+        run: ./gradlew -p desktop :core:test :media:test :update:test :app:compileKotlin --stacktrace
 
   # The real Windows build: SDK DLL smoke test, media tests, both installers.
   # Waits for the Linux check so a compile error doesn't burn Windows minutes.
@@ -107,3 +113,12 @@ jobs:
       - uses: ./.github/actions/windows-build
         with:
           version: 1.0.${{ github.run_number }}
+      # Installs this build, then lets it update itself to a newer one.
+      - name: In-app update, old version to new
+        if: needs.changes.outputs.updater == 'true'
+        shell: pwsh
+        run: |
+          $new = "1.0.$(${{ github.run_number }} + 1)"
+          ./gradlew -p desktop :app:packageMsi "-Pnectar.desktopVersion=$new" "-Pnectar.updateChannel=nightly" --stacktrace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          desktop/scripts/test-update.ps1 -OldMsi dist/nectar-windows.msi -NewMsi "desktop/app/build/compose/binaries/main/msi/Nectar-$new.msi" -NewVersion $new
