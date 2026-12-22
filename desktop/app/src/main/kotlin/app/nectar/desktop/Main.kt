@@ -19,6 +19,7 @@ import androidx.compose.ui.window.rememberWindowState
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.core.matrix.SessionController
+import app.nectar.core.matrix.net.PostQuantumTls
 import app.nectar.desktop.ui.CallProblemDialog
 import app.nectar.desktop.ui.IncomingCallWindow
 import app.nectar.desktop.ui.LocalDesktopCalls
@@ -51,6 +52,7 @@ fun main() {
 
     val dirs = AppDirs.forCurrentUser()
     DesktopPlatform.init(dirs, debug = System.getenv("NECTAR_DEBUG") == "1")
+    PostQuantumTls.install()?.let { System.err.println("Post-quantum TLS is off for app requests: $it") }
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val sessions = MutableStateFlow<MatrixSession?>(null)

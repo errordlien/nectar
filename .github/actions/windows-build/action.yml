@@ -86,6 +86,13 @@ runs:
         ./gradlew -p desktop :sdk:test --stacktrace
         grep -q 'tests="1" skipped="0" failures="0" errors="0"' desktop/sdk/build/test-results/test/*.xml \
           || { echo "::error::The SDK smoke test didn't run or failed"; exit 1; }
+    - name: Check the app's connections are post-quantum
+      shell: bash
+      run: |
+        export NECTAR_SDK_LIB_DIR="$(cygpath -w "$PWD/desktop/app/resources/windows-x64")"
+        ./gradlew -p desktop :core:test --tests '*PostQuantumTlsTest' --stacktrace
+        grep -q 'tests="3" skipped="0" failures="0" errors="0"' desktop/core/build/test-results/test/*PostQuantumTlsTest.xml \
+          || { echo "::error::The post-quantum test didn't run or failed"; exit 1; }
     - name: Media and updater tests on Windows
       shell: bash
       run: ./gradlew -p desktop :media:test :update:test --stacktrace

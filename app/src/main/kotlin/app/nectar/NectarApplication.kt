@@ -2,6 +2,7 @@ package app.nectar
 
 import android.app.Application
 import android.content.pm.ApplicationInfo
+import android.util.Log
 import app.nectar.calls.CallNotifier
 import app.nectar.calls.CallRedirector
 import app.nectar.calls.ContactsCallBack
@@ -11,6 +12,7 @@ import app.nectar.core.matrix.KeystoreSessionStore
 import app.nectar.core.matrix.MatrixPlatform
 import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.core.matrix.SessionController
+import app.nectar.core.matrix.net.PostQuantumTls
 import app.nectar.core.matrix.push.MatrixPush
 import app.nectar.push.GooglePush
 import app.nectar.push.MessageNotifier
@@ -107,6 +109,7 @@ class NectarApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        PostQuantumTls.install()?.let { Log.w("Nectar", "Post-quantum TLS is off for app requests", it) }
         MatrixPlatform.init(this, debug = debuggable)
         GooglePush.init(this)
         deviceScheduler = WorkDeviceScheduler(this)

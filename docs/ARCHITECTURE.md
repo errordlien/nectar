@@ -484,6 +484,28 @@ Nectar; the flow and SDK settings are ported from
 - Undecryptable messages show the SDK's UTD cause in plain words
   (`UtdReason`) with "Verify to decrypt" when verifying could help.
 
+## Post-quantum connections
+
+Every connection Nectar makes offers X25519MLKEM768, a post-quantum key exchange
+combined with the usual X25519, so traffic recorded today stays unreadable to a
+future quantum computer. The server has to pick it; Honeycomb's checks page shows
+whether yours does.
+
+- **Matrix (the Rust SDK):** rustls with aws-lc-rs offers it, but last, because the
+  SDK builds rustls without `prefer-post-quantum`. Servers that prefer it ask for
+  it, at the cost of one extra round trip per new connection. Tested with nginx
+  (OpenSSL 3.5) and Go's TLS, which Caddy and Traefik use.
+- **Requests from Kotlin** (discovery, contacts, search, push setup, Honeycomb,
+  maps, GIFs, updates): neither Android 17 nor Java 21 has it, so
+  `net/PostQuantumTls` gives `HttpsURLConnection` a Conscrypt socket factory at
+  startup. The platform still checks certificates.
+- **Calls and web sign-ins** use the system WebView or WebView2, which are Chromium.
+- `PostQuantumTlsTest` reads the handshakes, so an update can't quietly drop it.
+
+Not covered: end-to-end encryption itself (Olm and Megolm), which waits for the
+Matrix spec ([matrix-spec#2491](https://github.com/matrix-org/matrix-spec/issues/2491)),
+and push through Google or a UnifiedPush app, which make their own connections.
+
 ## Search
 
 The chat list's search box finds chats and contacts by name, phone number,

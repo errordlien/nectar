@@ -35,5 +35,13 @@ dependencies {
     api(project(":sdk"))
     // Built into Android; a library on the desktop JVM.
     api(libs.org.json)
+    // Post-quantum TLS (net/PostQuantumTls). The same library as Android's.
+    implementation(libs.conscrypt.openjdk)
     testImplementation(libs.junit)
+}
+
+tasks.test {
+    // Lets PostQuantumTlsTest check the real SDK library too (set in the Windows build).
+    System.getenv("NECTAR_SDK_LIB_DIR")?.let { environment("NECTAR_SDK_LIB_DIR", it) }
+    inputs.property("sdkLibDir", providers.environmentVariable("NECTAR_SDK_LIB_DIR").orElse(""))
 }
