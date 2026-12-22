@@ -41,7 +41,8 @@ updates:
       # to change it.
       - dependency-name: 'net.java.dev.jna:*'
       # Published with a different numbering and no source to build Windows from.
-      # Without this it would hide every 26.x release after it.
+      # Without this it would hide every 26.x release after it. Only this one:
+      # if they move to the new numbering for good, we want to hear about it.
       - dependency-name: 'org.matrix.rustcomponents:sdk-android'
         versions: ['2026.12.21']
 

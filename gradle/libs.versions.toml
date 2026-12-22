@@ -27,7 +27,8 @@ fragment = "1.9.2"
 # Desktop (Windows) app, desktop/. Checked 2026-12-18 on Maven Central.
 composeMultiplatform = "1.13.0"
 composeMaterialIcons = "1.7.3"
-# Same JNA as sdk-android 26.12.02's POM, which the bindings were generated against.
+# Same JNA as sdk-android's POM, which the bindings were generated against
+# (desktop/scripts/check-sdk.sh compares them).
 jna = "5.18.1"
 junit = "4.13.2"
 # Pure-Java Opus (BSD-3) for Windows voice messages.

@@ -5,15 +5,22 @@
    old. It covers the Matrix SDK, Element Call, the Android and desktop
    libraries, the Rust crates of the Windows call window, and the GitHub actions.
 2. **CI** builds and tests both apps, as for any pull request.
-3. **`merge-updates.yml`** merges the pull request if CI passed, and starts the
-   nightly build. If CI failed, it leaves a comment and the old version stays.
+3. **`merge-updates.yml`** merges the pull request if CI passed. It then runs CI
+   on `main`, because two updates can each be fine and still not work together,
+   and builds the nightly if that passes too. If CI failed on the pull request,
+   it leaves a comment and the old version stays. If it fails on `main`, it opens
+   an issue and publishes nothing.
 
 It doesn't merge, and comments to say so:
 
 - a new major version (libraries numbered by date don't count);
+- a new minor version of Element Call, which is still 0.x, because no test places
+  a real call;
 - anything that changes `.github/workflows`, which GitHub doesn't let a workflow
   merge;
-- a pull request someone has pushed to.
+- anything that changes Nectar's own version, which would publish a release.
+
+A pull request that someone has pushed to is theirs to merge.
 
 A new version reaches people as a nightly. The next release has it too, once
 someone raises `nectar` in `gradle/libs.versions.toml`.

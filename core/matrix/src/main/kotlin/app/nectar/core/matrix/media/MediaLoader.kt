@@ -19,7 +19,7 @@ class MediaLoader internal constructor(private val client: Client) {
     suspend fun image(ref: MediaRef, widthPx: Int, heightPx: Int): ByteArray = withContext(Dispatchers.IO) {
         val source = ref.toSource()
         if (ref.isEncrypted) {
-            client.getMediaContent(source)
+            client.getMediaContent(source, progressWatcher = null)
         } else {
             client.getMediaThumbnail(source, widthPx.toULong(), heightPx.toULong(), animated = false)
         }
@@ -27,7 +27,7 @@ class MediaLoader internal constructor(private val client: Client) {
 
     /** The original file. */
     suspend fun content(ref: MediaRef): ByteArray = withContext(Dispatchers.IO) {
-        client.getMediaContent(ref.toSource())
+        client.getMediaContent(ref.toSource(), progressWatcher = null)
     }
 
     private val MediaRef.isEncrypted: Boolean get() = !isMxcUrl && value.trimStart().startsWith("{")
