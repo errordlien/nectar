@@ -124,7 +124,9 @@ import app.nectar.core.matrix.timeline.ReplyPreview
 import app.nectar.core.matrix.timeline.TimelineEntry
 import app.nectar.core.matrix.util.Emoticons
 import app.nectar.core.matrix.util.MediaFiles
+import app.nectar.core.matrix.util.ReceivedFiles
 import app.nectar.desktop.DesktopPrefs
+import app.nectar.desktop.saveReceived
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.Toolkit
@@ -652,7 +654,7 @@ private fun MessageBubble(
                                     scope.launch {
                                         photoStatus = runCatching {
                                             val bytes = session.media.content(photo.media)
-                                            withContext(Dispatchers.IO) { file.writeBytes(bytes) }
+                                            withContext(Dispatchers.IO) { saveReceived(file, bytes) }
                                         }.fold({ "Saved to ${file.name}" }, { "Couldn't save: ${it.message}" })
                                     }
                                 }
@@ -878,7 +880,11 @@ private fun MessageContent(session: MatrixSession, conversation: MergedConversat
                 key = body.media.value,
                 player = player,
                 load = { session.media.content(body.media) },
-                onOpenElsewhere = { scope.launch { openWithSystem(session, body.media, body.filename) } },
+                onOpenElsewhere = {
+                    // Named after what it's played as; many bridges leave the ending out.
+                    val name = body.filename.takeIf(ReceivedFiles::canOpenDirectly) ?: "voice-message.ogg"
+                    scope.launch { openWithSystem(session, body.media, name) }
+                },
             )
         }
         is MessageBody.Location -> LocationContent(body)
@@ -933,26 +939,41 @@ private suspend fun openPhoto(session: MatrixSession, photo: MessageBody.Attachm
         val dir = java.nio.file.Files.createTempDirectory("nectar-photo").toFile().apply { deleteOnExit() }
         val file = File(dir, "$name.$extension").apply {
             deleteOnExit()
-            writeBytes(bytes)
+            saveReceived(this, bytes)
         }
         java.awt.Desktop.getDesktop().open(file)
     }
 }
 
-/** Saves [ref] to a temp file and opens it with Windows' default app. */
-private suspend fun openWithSystem(session: MatrixSession, ref: app.nectar.core.matrix.media.MediaRef, filename: String) {
-    runCatching {
+/**
+ * Saves [ref] to a temp file and opens it with Windows' default app. Only
+ * documents and media: a program or script somebody sent must never run from
+ * a click in a chat. Returns why it wasn't opened, or null when it was.
+ */
+private suspend fun openWithSystem(session: MatrixSession, ref: app.nectar.core.matrix.media.MediaRef, filename: String): String? {
+    if (!ReceivedFiles.canOpenDirectly(filename)) return CANT_OPEN
+    return try {
         val bytes = session.media.content(ref)
-        val safe = filename.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "file" }
-        val file = withContext(Dispatchers.IO) {
-            File(File(System.getProperty("java.io.tmpdir"), "nectar-open").apply { mkdirs() }, safe).apply {
-                writeBytes(bytes)
-                deleteOnExit()
+        withContext(Dispatchers.IO) {
+            // Own folder, as files from different chats can share a name.
+            val dir = java.nio.file.Files.createTempDirectory("nectar-open").toFile().apply { deleteOnExit() }
+            val file = File(dir, ReceivedFiles.safeName(filename)).apply { deleteOnExit() }
+            if (!saveReceived(file, bytes)) {
+                // Without the mark, Office and other apps would trust it like your own file.
+                file.delete()
+                return@withContext "Couldn't mark this file as downloaded, so Nectar didn't open it. Save it instead if you trust the sender."
             }
+            java.awt.Desktop.getDesktop().open(file)
+            null
         }
-        java.awt.Desktop.getDesktop().open(file)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        "Couldn't open: ${e.message}"
     }
 }
+
+private const val CANT_OPEN = "Nectar only opens documents, pictures, audio and video. Save this file instead, and only run it if you trust the sender."
 
 @Composable
 private fun AttachmentContent(session: MatrixSession, body: MessageBody.Attachment) {
@@ -989,12 +1010,14 @@ private fun AttachmentContent(session: MatrixSession, body: MessageBody.Attachme
                 val target = chooseSaveFile(body.filename) ?: return@TextButton
                 status = "Saving…"
                 scope.launch {
-                    status = runCatching { target.writeBytes(session.media.content(body.media)) }
-                        .fold({ "Saved to ${target.name}" }, { "Couldn't save: ${it.message}" })
+                    status = runCatching {
+                        val bytes = session.media.content(body.media)
+                        withContext(Dispatchers.IO) { saveReceived(target, bytes) }
+                    }.fold({ "Saved to ${target.name}" }, { "Couldn't save: ${it.message}" })
                 }
             }) { Text("Save…") }
             if (body.kind == AttachmentKind.Audio || body.kind == AttachmentKind.Video || body.kind == AttachmentKind.File) {
-                TextButton(onClick = { scope.launch { openWithSystem(session, body.media, body.filename) } }) { Text("Open") }
+                TextButton(onClick = { scope.launch { status = openWithSystem(session, body.media, body.filename) } }) { Text("Open") }
             }
             status?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
         }
@@ -1358,7 +1381,7 @@ private fun chooseOpenFiles(): List<File> {
 
 private fun chooseSaveFile(suggested: String): File? {
     val dialog = FileDialog(null as Frame?, "Save", FileDialog.SAVE)
-    dialog.file = suggested
+    dialog.file = ReceivedFiles.safeName(suggested)
     dialog.isVisible = true
     val name = dialog.file ?: return null
     return File(dialog.directory, name)
