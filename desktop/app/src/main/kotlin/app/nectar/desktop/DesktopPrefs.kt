@@ -37,17 +37,6 @@ object DesktopPrefs {
             }
         }
 
-    /** "Not now" on the offer to set up updates; Settings → Updates still has it. */
-    var updateSetupDismissed: Boolean
-        get() = runCatching { prefs.getBoolean(KEY_UPDATE_SETUP_DISMISSED, false) }.getOrDefault(false)
-        set(value) {
-            runCatching {
-                prefs.putBoolean(KEY_UPDATE_SETUP_DISMISSED, value)
-                prefs.flush()
-            }
-        }
-
-    private const val KEY_UPDATE_SETUP_DISMISSED = "update_setup_dismissed"
     private const val KEY_KLIPY = "klipy_key"
     private const val KEY_AUTO_EMOJI = "auto_emoji"
 }
