@@ -68,7 +68,8 @@ fun rememberMatrixBitmap(ref: MediaRef?, widthPx: Int, heightPx: Int): ImageBitm
     return state.value
 }
 
-private fun decodeSampled(bytes: ByteArray, reqWidth: Int, reqHeight: Int): ImageBitmap? {
+/** Decodes [bytes] at the smallest size that still fills [reqWidth] x [reqHeight]. */
+internal fun decodeSampled(bytes: ByteArray, reqWidth: Int, reqHeight: Int): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     var sample = 1

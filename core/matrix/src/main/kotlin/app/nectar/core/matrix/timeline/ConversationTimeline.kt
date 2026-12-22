@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.timeline
 
+import app.nectar.core.matrix.util.AnimatedImages
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.util.apply
 import java.io.File
@@ -356,7 +357,7 @@ class ConversationTimeline internal constructor(
                     thumbnailInfo = null,
                     thumbnailSource = null,
                     blurhash = null,
-                    isAnimated = mimetype == "image/gif",
+                    isAnimated = AnimatedImages.isAnimated(file, mimetype),
                 ),
             )
             mimetype?.startsWith("video/") == true -> timeline.sendVideo(
