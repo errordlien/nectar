@@ -186,7 +186,7 @@ private fun SwitcherRow(item: ChatListItem, session: MatrixSession, highlighted:
 fun ShortcutsDialog(onDismiss: () -> Unit) {
     val rows = listOf(
         "Ctrl+K" to "Jump to a chat",
-        "Ctrl+F" to "Search the chat list",
+        "Ctrl+F" to "Search chats, contacts and messages",
         "Alt+↑ / Alt+↓" to "Previous / next chat",
         "Ctrl+0" to "All networks",
         "Ctrl+1 … Ctrl+9" to "Pick a network on the rail",

@@ -1,5 +1,6 @@
 package app.nectar.ui.rooms
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -75,6 +76,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -91,6 +93,7 @@ import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.rooms.NotificationLevel
 import app.nectar.core.matrix.rooms.RoomFilter
 import app.nectar.core.matrix.rooms.RoomSummary
+import app.nectar.core.matrix.search.MessageTarget
 import app.nectar.push.LowPriorityRooms
 import app.nectar.push.PushStatus
 import app.nectar.shortcuts.ChatShortcuts
@@ -119,6 +122,7 @@ fun RoomListScreen(
     sort: ChatListSort,
     onSortChange: (ChatListSort) -> Unit,
     onOpenRoom: (roomId: String) -> Unit,
+    onOpenMessage: (MessageTarget) -> Unit,
     onOpenDetails: (roomId: String) -> Unit,
     onStartChat: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -135,11 +139,16 @@ fun RoomListScreen(
     if (filter == RoomFilter.Favourites) filter = RoomFilter.All
     var query by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(filter, query) { rooms.setFilter(filter, query) }
+    LaunchedEffect(session, query) { session.search.setQuery(query) }
+    BackHandler(enabled = query.isNotEmpty()) { query = "" }
+    var searchFocused by remember { mutableStateOf(false) }
+    val searching = searchFocused || query.isNotBlank()
     /** Bridge filter, separate from [filter]: null is every network. Not kept across restarts. */
     var bridgeName by rememberSaveable { mutableStateOf<String?>(null) }
     val bridge = bridgeName?.let { name -> Network.entries.firstOrNull { it.name == name } }
     // Our own sorting and the bridge filter need every room, not just the first page.
-    LaunchedEffect(sort, bridge) { rooms.setLoadAll(sort.needsAllRooms || bridge != null) }
+    // So does search: contacts come from the chats that have loaded.
+    LaunchedEffect(sort, bridge, searching) { rooms.setLoadAll(sort.needsAllRooms || bridge != null || searching) }
     val people by contacts.state.collectAsStateWithLifecycle()
     val favouriteRooms by rooms.favourites.collectAsStateWithLifecycle()
     val favourites = remember(favouriteRooms, people, mergeContacts, bridge) {
@@ -235,6 +244,7 @@ fun RoomListScreen(
     }
 
     val listState = rememberLazyListState()
+    val searchListState = rememberLazyListState()
     val expandedFab by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
 
     Scaffold(
@@ -261,8 +271,11 @@ fun RoomListScreen(
         Column(Modifier.padding(padding).fillMaxSize().readableWidth()) {
             OutlinedTextField(
                 value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Search chats") },
+                onValueChange = {
+                    query = it
+                    searchListState.requestScrollToItem(0)
+                },
+                placeholder = { Text("Search chats and messages", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = if (query.isNotEmpty()) {
                     { IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, contentDescription = "Clear search") } }
@@ -278,7 +291,8 @@ fun RoomListScreen(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 16.dp)
+                    .onFocusChanged { searchFocused = it.isFocused },
             )
             if (showFavouritesRow) {
                 FavouritesRow(
@@ -307,18 +321,43 @@ fun RoomListScreen(
             pushProblem(pushStatus)?.let { problem ->
                 PushBanner(problem, onFix = onOpenNotifications)
             }
-            if (people.suggestions.isNotEmpty() && mergeContacts) {
+            if (people.suggestions.isNotEmpty() && mergeContacts && query.isBlank()) {
                 SuggestionsBanner(people.suggestions.size, onReview = { reviewing = true })
             }
-            val unfiltered = filter == RoomFilter.All && query.isBlank() && bridge == null
+            val unfiltered = filter == RoomFilter.All && bridge == null
+            val accept: (RoomSummary) -> Unit = { room ->
+                runner.run("Couldn't join", onSuccess = { onOpenRoom(room.roomId) }) {
+                    session.roomController(room.roomId).use { it.join() }
+                }
+            }
+            val decline: (RoomSummary) -> Unit = { room ->
+                runner.run("Couldn't decline") { session.roomController(room.roomId).use { it.leave() } }
+            }
             when {
+                query.isNotBlank() -> SearchResults(
+                    session = session,
+                    query = query,
+                    filter = filter,
+                    network = bridge,
+                    chats = items,
+                    // Whichever chats a name matched, before the network filter.
+                    chatRoomIds = remember(state.rooms) { state.rooms.mapTo(HashSet()) { it.roomId } },
+                    contacts = people,
+                    listState = searchListState,
+                    onOpen = openItem,
+                    onLongPress = { actionsFor = it },
+                    onAccept = accept,
+                    onDecline = decline,
+                    onOpenRoom = onOpenRoom,
+                    onOpenMessage = onOpenMessage,
+                )
                 state.rooms.isEmpty() && !state.loaded -> Box(Modifier.fillMaxSize(), Alignment.Center) {
                     CircularProgressIndicator()
                 }
                 state.rooms.isEmpty() || (items.isEmpty() && !showFavouritesRow) -> EmptyState(
                     when {
                         unfiltered -> "No chats yet"
-                        bridge != null && filter == RoomFilter.All && query.isBlank() -> "No ${bridge.label} chats"
+                        bridge != null && filter == RoomFilter.All -> "No ${bridge.label} chats"
                         else -> "No chats match"
                     },
                     when {
@@ -334,14 +373,8 @@ fun RoomListScreen(
                     listState = listState,
                     onOpen = openItem,
                     onLongPress = { actionsFor = it },
-                    onAccept = { room ->
-                        runner.run("Couldn't join", onSuccess = { onOpenRoom(room.roomId) }) {
-                            session.roomController(room.roomId).use { it.join() }
-                        }
-                    },
-                    onDecline = { room ->
-                        runner.run("Couldn't decline") { session.roomController(room.roomId).use { it.leave() } }
-                    },
+                    onAccept = accept,
+                    onDecline = decline,
                     onNearEnd = rooms::loadMore,
                 )
             }
@@ -589,7 +622,7 @@ private fun BridgeChip(bridge: Network?, options: List<Network>, onPick: (Networ
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RoomRow(item: ChatListItem, ownUserId: String, onClick: () -> Unit, onLongClick: () -> Unit) {
+internal fun RoomRow(item: ChatListItem, ownUserId: String, onClick: () -> Unit, onLongClick: () -> Unit) {
     val room = item.primary
     val muted = item.rooms.all { it.isMuted }
     Row(
@@ -662,7 +695,7 @@ private fun RoomRow(item: ChatListItem, ownUserId: String, onClick: () -> Unit, 
 }
 
 @Composable
-private fun InviteRow(room: RoomSummary, ownUserId: String, onAccept: () -> Unit, onDecline: () -> Unit) {
+internal fun InviteRow(room: RoomSummary, ownUserId: String, onAccept: () -> Unit, onDecline: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()

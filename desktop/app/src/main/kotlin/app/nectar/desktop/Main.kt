@@ -64,6 +64,8 @@ fun main() {
             ssoRedirectUri = redirect.ssoRedirectUri,
             sessionStore = DesktopSessionStore(dirs.data),
             deviceName = if (isWindows) "Nectar Windows" else "Nectar Desktop",
+            // The SDK names the index's folders after room ids, whose ":" Windows doesn't allow.
+            searchIndexOnDisk = !isWindows,
         ),
         scope = scope,
         scheduledDir = dirs.scheduled,

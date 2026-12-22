@@ -9,9 +9,10 @@ import java.time.format.FormatStyle
 private val timeFormat = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
 private val dateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
 private val dayMonthFormat = DateTimeFormatter.ofPattern("d MMM")
+private val dayMonthYearFormat = DateTimeFormatter.ofPattern("d MMM yyyy")
 private val weekdayFormat = DateTimeFormatter.ofPattern("EEE")
 
-/** Room-list style: time today, weekday this week, otherwise day and month. */
+/** Room-list style: time today, weekday this week, otherwise the date. */
 fun formatListTimestamp(millis: Long, zone: ZoneId = ZoneId.systemDefault()): String {
     val dateTime = Instant.ofEpochMilli(millis).atZone(zone)
     val today = LocalDate.now(zone)
@@ -19,7 +20,8 @@ fun formatListTimestamp(millis: Long, zone: ZoneId = ZoneId.systemDefault()): St
     return when {
         date == today -> dateTime.format(timeFormat)
         date.isAfter(today.minusDays(7)) -> dateTime.format(weekdayFormat)
-        else -> dateTime.format(dayMonthFormat)
+        date.year == today.year -> dateTime.format(dayMonthFormat)
+        else -> dateTime.format(dayMonthYearFormat)
     }
 }
 

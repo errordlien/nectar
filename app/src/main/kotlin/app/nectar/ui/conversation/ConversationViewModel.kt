@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.scheduling.ScheduledMessage
+import app.nectar.core.matrix.search.MessageTarget
 import kotlin.coroutines.cancellation.CancellationException
 import app.nectar.core.matrix.timeline.AttachmentsNotSent
 import app.nectar.core.matrix.timeline.ConversationInfo
@@ -36,6 +37,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -78,6 +80,27 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     private val parts = MutableStateFlow<List<Part>>(emptyList())
     private val person = MutableStateFlow<Person?>(null)
 
+    /** The part of one room's history around a found message. */
+    private class Focus(val target: MessageTarget, val timeline: ConversationTimeline)
+
+    /** Null until the history around [focusTarget] is open. */
+    private val focus = MutableStateFlow<Focus?>(null)
+    private var focusing: Job? = null
+
+    /** What [open] was last asked for, so a configuration change doesn't go back to it. */
+    private var requestedTarget: MessageTarget? = null
+
+    /** Messages seen around a found one, by the room they're in, for replies and edits begun there. */
+    private val focusedRooms = HashMap<EventRef, String>()
+
+    private val _focusTarget = MutableStateFlow<MessageTarget?>(null)
+
+    /**
+     * The found message this chat is showing, with the history around it.
+     * Null when it's showing the latest messages, as chats normally do.
+     */
+    val focusTarget: StateFlow<MessageTarget?> = _focusTarget.asStateFlow()
+
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
@@ -107,7 +130,8 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         .map { it.size > 1 }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    val entries: StateFlow<List<TimelineEntry>> = sources
+    /** The latest messages, whether or not they're what's on screen. */
+    private val liveEntries: StateFlow<List<TimelineEntry>> = sources
         .map { s ->
             when (s.size) {
                 0 -> emptyList()
@@ -117,6 +141,28 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** [live] normally; while a found message is shown, [focused] of its history, or [opening] until that's open. */
+    private fun <T> shown(live: StateFlow<T>, opening: T, focused: (Focus) -> Flow<T>): StateFlow<T> =
+        combine(_focusTarget, focus) { target, f -> (target != null) to f }
+            .distinctUntilChanged()
+            .flatMapLatest { (focusing, f) ->
+                when {
+                    !focusing -> live
+                    f == null -> flowOf(opening)
+                    else -> focused(f)
+                }
+            }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, live.value)
+
+    /** What's on screen, oldest first. */
+    val entries: StateFlow<List<TimelineEntry>> = shown(liveEntries, emptyList()) { f ->
+        combine(f.timeline.entries, parts) { list, ps ->
+            // As MergedTimeline does, so actions find the right room.
+            val network = ps.firstOrNull { it.roomId == f.target.roomId }?.network
+            if (ps.size < 2) list else list.map { if (it is TimelineEntry.Message) it.copy(roomId = f.target.roomId, network = network) else it }
+        }
+    }
 
     /** True once the timeline is open and the composer can send. */
     val ready: StateFlow<Boolean> = parts
@@ -135,13 +181,24 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val paginating: StateFlow<Boolean> = parts
-        .flatMapLatest { ps -> if (ps.isEmpty()) flowOf(false) else combine(ps.map { it.timeline.paginating }) { a -> a.any { it } } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val paginating: StateFlow<Boolean> = shown(
+        parts
+            .flatMapLatest { ps -> if (ps.isEmpty()) flowOf(false) else combine(ps.map { it.timeline.paginating }) { a -> a.any { it } } }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, false),
+        opening = true,
+    ) { it.timeline.paginating }
 
-    val reachedStart: StateFlow<Boolean> = sources
-        .map { s -> s.isNotEmpty() && s.all { it.reachedStart } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val reachedStart: StateFlow<Boolean> = shown(
+        sources
+            .map { s -> s.isNotEmpty() && s.all { it.reachedStart } }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, false),
+        opening = false,
+    ) { it.timeline.reachedStart }
+
+    private val live = MutableStateFlow(true)
+
+    /** Whether the newest message is loaded; false only in the history around a found message. */
+    val reachedEnd: StateFlow<Boolean> = shown(live, opening = false) { it.timeline.reachedEnd }
 
     /** Other people typing in the open chat (on any of its networks). */
     val typing: StateFlow<List<MemberInfo>> = parts
@@ -162,7 +219,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
      * Where a new (non-reply) message goes: the network you picked, else the
      * one they last wrote on. Replies always go to the replied-to message's room.
      */
-    val sendRoom: StateFlow<ComposerTarget?> = combine(parts, chosenRoom, entries) { ps, chosen, list ->
+    val sendRoom: StateFlow<ComposerTarget?> = combine(parts, chosenRoom, liveEntries) { ps, chosen, list ->
         if (ps.size < 2) return@combine null
         val picked = chosen?.takeIf { c -> ps.any { it.roomId == c } }
         val room = picked ?: MergedTimeline.defaultSendRoom(list) ?: ps.first().roomId
@@ -182,14 +239,17 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         return ps.firstOrNull { it.roomId == room } ?: ps.first()
     }
 
-    /** The part holding the message [ref]; the primary one for plain chats. */
+    /** The live part of the room holding the message [ref]; the primary one for plain chats. */
     private fun partOf(ref: EventRef): Part? {
         val ps = parts.value
         if (ps.size < 2) return ps.firstOrNull()
         val roomId = entries.value.firstOrNull { it is TimelineEntry.Message && it.id == ref }
-            ?.let { (it as TimelineEntry.Message).roomId }
+            ?.let { (it as TimelineEntry.Message).roomId } ?: focusedRooms[ref]
         return ps.firstOrNull { it.roomId == roomId } ?: ps.first()
     }
+
+    /** The timeline showing the message [ref], to act on it. */
+    private fun timelineOf(ref: EventRef): ConversationTimeline? = focus.value?.timeline ?: partOf(ref)?.timeline
 
     /** The part a reply to [eventId] must go to (replies can't cross rooms), else where new messages go. */
     private fun partFor(replyTo: String?): Part? =
@@ -215,10 +275,20 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
      * room belongs to a linked contact, every room with that person opens
      * with it and they show as one conversation. Linking or unlinking while
      * it's open adds or drops rooms live.
+     *
+     * With [target], shows the history around that message until [leaveFocus].
      */
-    fun open(session: MatrixSession, roomId: String) {
-        if (this.session === session && this.roomId == roomId) return
+    fun open(session: MatrixSession, roomId: String, target: MessageTarget? = null) {
+        if (this.session === session && this.roomId == roomId) {
+            if (target != requestedTarget) {
+                requestedTarget = target
+                focusOn(session, target)
+            }
+            return
+        }
         closeConversation()
+        requestedTarget = target
+        focusOn(session, target)
         useFilesOf(session)
         this.session = session
         this.roomId = roomId
@@ -265,7 +335,38 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         parts.value = next
     }
 
+    private fun focusOn(session: MatrixSession, target: MessageTarget?) {
+        leaveFocus()
+        if (target == null) return
+        _focusTarget.value = target
+        focusing = viewModelScope.launch {
+            try {
+                focus.value = Focus(target, session.openConversation(target.roomId, target.eventId))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Offline, or the server no longer has it: the chat itself still works.
+                _focusTarget.value = null
+                report("Couldn't go to that message", e)
+            }
+        }
+    }
+
+    /** Goes from the history around a found message to the latest messages. */
+    fun leaveFocus() {
+        focusing?.cancel()
+        focusing = null
+        _focusTarget.value = null
+        val left = focus.value ?: return
+        focus.value = null
+        left.timeline.entries.value.forEach { if (it is TimelineEntry.Message) focusedRooms[it.id] = left.target.roomId }
+        left.timeline.close()
+    }
+
     fun closeConversation() {
+        leaveFocus()
+        focusedRooms.clear()
+        requestedTarget = null
         voicePlayer.stop()
         opening?.cancel()
         opening = null
@@ -278,7 +379,16 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         openRoom.value = null
     }
 
+    /** Loads newer messages below the history around a found message. */
+    fun loadNewer() {
+        focus.value?.timeline?.paginateForwards()
+    }
+
     fun loadOlder() {
+        if (_focusTarget.value != null) {
+            focus.value?.timeline?.paginateBackwards()
+            return
+        }
         val ps = parts.value
         if (ps.size < 2) {
             ps.firstOrNull()?.timeline?.paginateBackwards()
@@ -290,6 +400,8 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     }
 
     fun markAsRead() {
+        // Reading old messages doesn't mean you've seen the new ones.
+        if (_focusTarget.value != null) return
         val ps = parts.value
         if (ps.isEmpty()) return
         val public = prefs.state.value.sendReadReceipts
@@ -315,6 +427,10 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     }
 
     fun loadReplyDetails(eventId: String) {
+        focus.value?.let { f ->
+            viewModelScope.launch { f.timeline.loadReplyDetails(eventId) }
+            return
+        }
         val ps = parts.value
         if (ps.isEmpty()) return
         // The reply lives in the same room as the message quoting it.
@@ -342,7 +458,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
 
     /** Edits your own message. */
     fun edit(target: EventRef, text: String, onFailed: (String) -> Unit) {
-        val c = partOf(target)?.timeline ?: return
+        val c = timelineOf(target) ?: return
         viewModelScope.launch {
             runCatching { c.edit(target, text) }.onFailure {
                 onFailed(text)
@@ -367,6 +483,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
      */
     fun send(text: String, replyTo: String? = null, onFailed: (String) -> Unit): Boolean {
         val c = partFor(replyTo)?.timeline ?: return false
+        leaveFocus()
         viewModelScope.launch {
             c.setTyping(false)
             runCatching { if (replyTo != null) c.reply(text, replyTo) else c.sendText(text) }.onFailure {
@@ -380,6 +497,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     /** Shares a location (your own position, or a dropped pin). */
     fun sendLocation(point: GeoPoint, isSenderLocation: Boolean, description: String?, replyTo: String? = null) {
         val c = partFor(replyTo)?.timeline ?: return
+        leaveFocus()
         viewModelScope.launch {
             runCatching { c.sendLocation(point, description, isSenderLocation, replyTo) }
                 .onFailure { report("Couldn't send location", it) }
@@ -391,14 +509,17 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         val c = sendPart()?.timeline ?: return
         viewModelScope.launch {
             runCatching { c.createPoll(question, answers, if (multipleChoice) answers.size else 1, anonymous) }
-                .onSuccess { onDone() }
+                .onSuccess {
+                    onDone()
+                    leaveFocus()
+                }
                 .onFailure { report("Couldn't start poll", it) }
         }
     }
 
     fun vote(poll: EventRef, answerIds: List<String>) {
         val id = (poll as? EventRef.Remote)?.eventId ?: return
-        val c = partOf(poll)?.timeline ?: return
+        val c = timelineOf(poll) ?: return
         viewModelScope.launch {
             runCatching { c.vote(id, answerIds) }.onFailure { report("Couldn't vote", it) }
         }
@@ -406,7 +527,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
 
     fun endPoll(poll: EventRef, question: String) {
         val id = (poll as? EventRef.Remote)?.eventId ?: return
-        val c = partOf(poll)?.timeline ?: return
+        val c = timelineOf(poll) ?: return
         viewModelScope.launch {
             runCatching { c.endPoll(id, question) }.onFailure { report("Couldn't end poll", it) }
         }
@@ -450,6 +571,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     /** Sends a finished recording. */
     fun sendVoice(recording: VoiceRecording, replyTo: String? = null) {
         val c = partFor(replyTo)?.timeline ?: return
+        leaveFocus()
         viewModelScope.launch {
             runCatching { c.sendVoice(recording.file, recording.mimetype, recording.durationMillis, recording.waveform, replyTo) }
                 .onFailure { report("Couldn't send voice message", it) }
@@ -485,14 +607,14 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     }
 
     fun toggleReaction(target: EventRef, key: String) {
-        val c = partOf(target)?.timeline ?: return
+        val c = timelineOf(target) ?: return
         viewModelScope.launch {
             runCatching { c.toggleReaction(target, key) }.onFailure { report("Couldn't react", it) }
         }
     }
 
     fun delete(target: EventRef) {
-        val c = partOf(target)?.timeline ?: return
+        val c = timelineOf(target) ?: return
         viewModelScope.launch {
             runCatching { c.redact(target) }.onFailure { report("Couldn't delete", it) }
         }
@@ -639,6 +761,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         if (files.isEmpty()) return false
         val c = partFor(replyTo)?.timeline ?: return false
         val account = filesSession
+        leaveFocus()
         val ids = items.mapTo(HashSet()) { it.id }
         roomsOf(openRoom.value, openRoomIds.value).forEach { r -> updatePending(r) { list -> list.filter { it.id !in ids } } }
         val text = caption.trim()

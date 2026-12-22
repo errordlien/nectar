@@ -10,6 +10,7 @@ import app.nectar.core.matrix.auth.DiscoveryAttempt
 import app.nectar.core.matrix.auth.HomeserverDiscovery
 import app.nectar.core.matrix.auth.HomeserverNotFoundException
 import app.nectar.core.matrix.auth.IdentityProvider
+import app.nectar.core.matrix.search.SearchIndexFiles
 import kotlinx.coroutines.CancellationException
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientBuildException
@@ -83,7 +84,18 @@ class MatrixSessionManager(
     private val sessionStore: SessionStore,
     /** Shown in the user's session list, e.g. "Nectar Android". */
     private val deviceName: String,
+    /**
+     * Keep the message search index on disk. Off on Windows: the SDK names its
+     * folders after room ids, whose ":" Windows doesn't allow. The index then
+     * lives in memory and is rebuilt from the message store at each launch.
+     */
+    private val searchIndexOnDisk: Boolean = true,
 ) {
+
+    /** The signed-in account's search index files; null when signed out. */
+    suspend fun searchIndexFiles(): SearchIndexFiles? = withContext(Dispatchers.IO) {
+        sessionStore.load()?.let { SearchIndexFiles(File(it.dataPath, "search-indexed"), persistent = searchIndexOnDisk) }
+    }
 
     /** Restores the last session, or returns null if there isn't one. */
     suspend fun restore(): Client? = withContext(Dispatchers.IO) {
@@ -334,6 +346,12 @@ class MatrixSessionManager(
             .roomKeyRecipientStrategy(CollectStrategy.ERROR_ON_VERIFIED_USER_PROBLEM)
             .decryptionSettings(DecryptionSettings(senderDeviceTrustRequirement = TrustRequirement.UNTRUSTED))
             .enableShareHistoryOnInvite(true)
+            // Lets the search index fetch older messages (MessageSearch.startIndexing).
+            .enableAutomaticBackPagination(true)
+            // Next to the message store, which holds the same text, so not
+            // encrypted separately. In dataPath because Android may delete single
+            // files from the cache folder, which would corrupt the index.
+            .run { if (searchIndexOnDisk) withSearchIndexStore(File(dataPath, "search").path, null) else this }
 
     /** Keeps the stored session current when the SDK refreshes tokens. */
     private val sessionDelegate = object : ClientSessionDelegate {

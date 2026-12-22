@@ -122,6 +122,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -159,6 +160,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.scheduling.ScheduledMessage
+import app.nectar.core.matrix.search.MessageTarget
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.compose.runtime.DisposableEffect
@@ -227,6 +229,8 @@ fun ConversationScreen(
     val info by viewModel.info.collectAsStateWithLifecycle()
     val paginating by viewModel.paginating.collectAsStateWithLifecycle()
     val reachedStart by viewModel.reachedStart.collectAsStateWithLifecycle()
+    val reachedEnd by viewModel.reachedEnd.collectAsStateWithLifecycle()
+    val focusTarget by viewModel.focusTarget.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val scheduled by viewModel.scheduled.collectAsStateWithLifecycle()
     val ready by viewModel.ready.collectAsStateWithLifecycle()
@@ -240,7 +244,8 @@ fun ConversationScreen(
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    val listState = rememberLazyListState()
+    // Leaving a found message starts at the latest ones, not where you'd scrolled to.
+    val listState = key(focusTarget) { rememberLazyListState() }
 
     var replyingTo by remember { mutableStateOf<TimelineEntry.Message?>(null) }
     var editing by remember { mutableStateOf<TimelineEntry.Message?>(null) }
@@ -439,8 +444,12 @@ fun ConversationScreen(
                     isDirect = info?.isDirect == true,
                     paginating = paginating,
                     reachedStart = reachedStart,
+                    reachedEnd = reachedEnd,
+                    target = focusTarget,
                     viewModel = viewModel,
                     onLoadOlder = viewModel::loadOlder,
+                    onLoadNewer = viewModel::loadNewer,
+                    onLeaveFocus = viewModel::leaveFocus,
                     onSeenLatest = viewModel::markAsRead,
                     onReact = { entry, key -> viewModel.toggleReaction(entry.id, key) },
                     onLongPress = { actionsFor = it },
@@ -450,14 +459,16 @@ fun ConversationScreen(
                     onJumpToReply = ::scrollTo,
                     modifier = Modifier.fillMaxSize(),
                 )
-                val showJump by remember { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
+                val scrolledUp by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = showJump,
+                    visible = scrolledUp || focusTarget != null,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
                 ) {
-                    SmallFloatingActionButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
+                    SmallFloatingActionButton(
+                        onClick = { if (focusTarget != null) viewModel.leaveFocus() else scope.launch { listState.animateScrollToItem(0) } },
+                    ) {
                         Icon(Icons.Filled.KeyboardArrowDown, "Jump to latest")
                     }
                 }
@@ -551,8 +562,13 @@ private fun Timeline(
     isDirect: Boolean,
     paginating: Boolean,
     reachedStart: Boolean,
+    reachedEnd: Boolean,
+    /** A found message to show, highlighted, with the history around it; null for the latest messages. */
+    target: MessageTarget?,
     viewModel: ConversationViewModel,
     onLoadOlder: () -> Unit,
+    onLoadNewer: () -> Unit,
+    onLeaveFocus: () -> Unit,
     onSeenLatest: () -> Unit,
     onReact: (TimelineEntry.Message, String) -> Unit,
     onLongPress: (TimelineEntry.Message) -> Unit,
@@ -570,14 +586,39 @@ private fun Timeline(
         reversed.indexOfFirst { it is TimelineEntry.Message && it.readBy.isNotEmpty() }.takeIf { it >= 0 } ?: Int.MAX_VALUE
     }
 
-    LaunchedEffect(listState, reachedStart, paginating) {
-        if (paginating) return@LaunchedEffect
+    val targetIndex = remember(reversed, target) { target?.indexIn(reversed) ?: -1 }
+    /** The target has been scrolled to, so scrolling is the reader's from here. */
+    var placed by rememberSaveable(target?.eventId) { mutableStateOf(target == null) }
+    LaunchedEffect(listState, targetIndex >= 0) {
+        if (placed || targetIndex < 0) return@LaunchedEffect
+        // A third of the way up, so what was said next shows too.
+        listState.scrollToItem(targetIndex, -listState.layoutInfo.viewportSize.height / 3)
+        placed = true
+    }
+    if (target != null) {
+        LaunchedEffect(listState, reachedEnd, paginating, placed, entries.size) {
+            if (paginating || !placed || reachedEnd) return@LaunchedEffect
+            snapshotFlow { listState.firstVisibleItemIndex <= 5 }
+                .distinctUntilChanged()
+                .collect { nearBottom -> if (nearBottom) onLoadNewer() }
+        }
+        // This history doesn't get new messages, so scrolling to its end returns to the live chat.
+        LaunchedEffect(listState, reachedEnd, placed) {
+            if (!reachedEnd || !placed) return@LaunchedEffect
+            snapshotFlow { listState.isScrollInProgress && !listState.canScrollBackward }
+                .collect { atEnd -> if (atEnd) onLeaveFocus() }
+        }
+    }
+
+    LaunchedEffect(listState, reachedStart, paginating, placed, entries.size) {
+        if (paginating || !placed) return@LaunchedEffect
         snapshotFlow {
             val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             last >= listState.layoutInfo.totalItemsCount - 5
         }.distinctUntilChanged().collect { nearTop -> if (nearTop && !reachedStart) onLoadOlder() }
     }
     LaunchedEffect(listState, entries.lastOrNull()?.key) {
+        if (target != null) return@LaunchedEffect
         if (listState.firstVisibleItemIndex <= 1) {
             if (entries.isNotEmpty()) listState.animateScrollToItem(0)
             onSeenLatest()
@@ -610,6 +651,7 @@ private fun Timeline(
                         joinsOlder = joinsOlder,
                         joinsNewer = joinsNewer,
                         isRead = entry.isOwn && index >= newestReadIndex,
+                        highlighted = index == targetIndex,
                         viewModel = viewModel,
                         onReact = { onReact(entry, it) },
                         onLongPress = { onLongPress(entry) },
@@ -686,6 +728,8 @@ private fun MessageRow(
     joinsOlder: Boolean,
     joinsNewer: Boolean,
     isRead: Boolean,
+    /** This is the message a search was opened at. */
+    highlighted: Boolean,
     viewModel: ConversationViewModel,
     onReact: (String) -> Unit,
     onLongPress: () -> Unit,
@@ -717,6 +761,7 @@ private fun MessageRow(
     Box(
         Modifier
             .fillMaxWidth()
+            .background(if (highlighted) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f) else Color.Transparent)
             .then(
                 if (canReply) {
                     Modifier.pointerInput(entry.key) {

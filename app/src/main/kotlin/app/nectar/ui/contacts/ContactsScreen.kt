@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.core.matrix.contacts.ContactDirectory
 import app.nectar.core.matrix.contacts.Person
+import app.nectar.core.matrix.search.ContactSearch
 import app.nectar.ui.components.BadgedAvatar
 import app.nectar.ui.components.NetworkChip
 import app.nectar.ui.components.rememberActionRunner
@@ -94,11 +95,7 @@ fun ContactsScreen(
     val people = remember(state.people, query) {
         val q = query.trim()
         state.people
-            .filter { p ->
-                q.isEmpty() || p.name.contains(q, ignoreCase = true) ||
-                    p.identities.any { it.userId.contains(q, ignoreCase = true) || it.network.label.contains(q, ignoreCase = true) } ||
-                    p.identities.any { id -> id.identifiers.any { it.contains(q, ignoreCase = true) } }
-            }
+            .filter { p -> ContactSearch.matches(p, q) || p.networks.any { it.label.contains(q, ignoreCase = true) } }
             .sortedBy { it.name.lowercase() }
     }
 

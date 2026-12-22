@@ -202,6 +202,17 @@ class RoomListRepository internal constructor(
             }
         }
 
+    /** Details of [roomIds] whatever the list is filtered to; ones that can't be read are left out. */
+    suspend fun summaries(roomIds: List<String>): List<RoomSummary> = roomIds.mapNotNull { id ->
+        try {
+            room(id).use { it.toSummary() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** Tells sliding sync to keep full state for [roomIds] (e.g. the open conversation). */
     internal suspend fun subscribe(roomIds: List<String>) {
         try {

@@ -475,6 +475,31 @@ Nectar; the flow and SDK settings are ported from
 - Undecryptable messages show the SDK's UTD cause in plain words
   (`UtdReason`) with "Verify to decrypt" when verifying could help.
 
+## Search
+
+The chat list's search box finds chats and contacts by name, phone number,
+email or Matrix id (`ContactSearch`), and messages by what they say
+(`MessageSearch`, one per session). Message results merge two sources:
+
+- **The SDK's index on the device**, which covers encrypted chats. New messages
+  are indexed as they sync; `startIndexing()` fetches about the last three
+  months of every chat in the background, at most once a day.
+- **The homeserver's `/search`**, which covers all history but only of
+  unencrypted chats. The search words go to your own homeserver. If the server
+  has search turned off, the index alone still works.
+
+Every word must appear and matches from its start. The index has no prefix
+operator for single words, so `SearchQuery.prefixQuery` writes a term range.
+
+On Windows the index is in memory and rebuilt at each start: the SDK names its
+folders after room ids, whose `:` Windows doesn't allow.
+
+A result opens its chat with a second, event-focused timeline around the
+message (`openConversation(roomId, aroundEventId)`), shown instead of the live
+one. Sending always goes through the live timeline and returns to it. Loading
+that history needs the server. The index knows an edited message by its edit
+event, so `MessageTarget.indexIn` falls back to the closest message in time.
+
 ## Windows desktop app
 
 `desktop/` is a separate Gradle build (`./gradlew -p desktop …`) so it needs

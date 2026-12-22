@@ -70,6 +70,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -109,6 +110,7 @@ import androidx.compose.ui.unit.dp
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.contacts.ChatListItem
 import app.nectar.core.matrix.rooms.RoomSummary
+import app.nectar.core.matrix.search.MessageTarget
 import app.nectar.core.matrix.timeline.AttachmentKind
 import app.nectar.core.matrix.timeline.Forwarding
 import app.nectar.core.matrix.timeline.MergedConversation
@@ -126,7 +128,11 @@ import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import java.io.File
 import java.net.URI
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -137,7 +143,14 @@ import kotlinx.coroutines.withContext
  * you pick a network.
  */
 @Composable
-fun ConversationPane(session: MatrixSession, item: ChatListItem, onRoomsChanged: (Set<String>) -> Unit) {
+fun ConversationPane(
+    session: MatrixSession,
+    item: ChatListItem,
+    /** A found message to open at, with the history around it; null for the latest messages. */
+    target: MessageTarget?,
+    onLeaveTarget: () -> Unit,
+    onRoomsChanged: (Set<String>) -> Unit,
+) {
     // Every room of a linked person, as Android opens them: the ones in the chat
     // list first (newest first), then any the contact directory knows but the
     // list hasn't loaded (older chats further down).
@@ -181,7 +194,7 @@ fun ConversationPane(session: MatrixSession, item: ChatListItem, onRoomsChanged:
         if (item.rooms.size == 1 && item.primary.isInvite) {
             InvitePane(session, item.primary)
         } else {
-            RoomTimeline(session, item, rooms, roomSet)
+            RoomTimeline(session, item, rooms, roomSet, target, onLeaveTarget)
         }
     }
 }
@@ -232,6 +245,8 @@ private fun RoomTimeline(
     item: ChatListItem,
     rooms: List<Pair<String, app.nectar.core.matrix.contacts.Network?>>,
     roomSet: Set<String>,
+    target: MessageTarget?,
+    onLeaveTarget: () -> Unit,
 ) {
     val title = item.name
     var openError by remember(roomSet) { mutableStateOf<String?>(null) }
@@ -242,6 +257,37 @@ private fun RoomTimeline(
             .getOrNull()
         value = opened
         awaitDispose { opened?.close() }
+    }
+    // A separate view of the history around a found message. Everything you
+    // write still goes through the live conversation above.
+    var targetError by remember(roomSet, target) { mutableStateOf<String?>(null) }
+    val leaveTarget by rememberUpdatedState(onLeaveTarget)
+    val around by produceState<MergedConversation?>(null, roomSet, target) {
+        value = null
+        val t = target ?: return@produceState
+        val opened = try {
+            val network = rooms.firstOrNull { it.first == t.roomId }?.second
+            MergedConversation.open(listOf(t.roomId to network)) { session.openConversation(it, t.eventId) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Offline, or the server no longer has it: the chat itself still works.
+            targetError = "Couldn't go to that message: ${e.message ?: e}"
+            return@produceState
+        }
+        value = opened
+        awaitDispose { opened.close() }
+    }
+    LaunchedEffect(conversation) { conversation?.paginateBackwards() }
+    // Sending anything returns to the latest messages, where it shows up.
+    LaunchedEffect(conversation, target) {
+        val live = conversation ?: return@LaunchedEffect
+        if (target == null) return@LaunchedEffect
+        live.entries
+            .map { list -> (list.lastOrNull() as? TimelineEntry.Message)?.id as? EventRef.Local }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect { if (it != null) leaveTarget() }
     }
     var mode by remember(roomSet) { mutableStateOf<ComposerMode>(ComposerMode.New) }
     var dragging by remember(roomSet) { mutableStateOf(false) }
@@ -282,13 +328,30 @@ private fun RoomTimeline(
         ) {
             CompositionLocalProvider(LocalVoicePlayer provides voicePlayer) {
                 Column(Modifier.fillMaxSize()) {
-                    Timeline(
-                        session,
-                        c,
-                        Modifier.weight(1f),
-                        onReply = { mode = ComposerMode.Reply(it); runCatching { composerFocus.requestFocus() } },
-                        onEdit = { mode = ComposerMode.Edit(it); runCatching { composerFocus.requestFocus() } },
-                    )
+                    val focused = target?.takeIf { targetError == null }
+                    val shown = if (focused != null) around else c
+                    fun compose(message: TimelineEntry.Message, next: ComposerMode) {
+                        // The live conversation may not have loaded that far back.
+                        if (focused != null) c.noteRoom(message.id, focused.roomId)
+                        mode = next
+                        runCatching { composerFocus.requestFocus() }
+                    }
+                    if (shown == null) {
+                        Box(Modifier.weight(1f)) { Centered { Text("Opening…", color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+                    } else {
+                        key(shown) {
+                            Timeline(
+                                session,
+                                shown,
+                                Modifier.weight(1f),
+                                target = focused,
+                                onLeaveTarget = onLeaveTarget,
+                                onReply = { compose(it, ComposerMode.Reply(it)) },
+                                onEdit = { compose(it, ComposerMode.Edit(it)) },
+                            )
+                        }
+                    }
+                    targetError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp)) }
                     dropError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp)) }
                     Composer(
                         session,
@@ -337,6 +400,9 @@ private fun Timeline(
     session: MatrixSession,
     conversation: MergedConversation,
     modifier: Modifier,
+    /** The found message [conversation] is the history around; null when it's live. */
+    target: MessageTarget?,
+    onLeaveTarget: () -> Unit,
     onReply: (TimelineEntry.Message) -> Unit,
     onEdit: (TimelineEntry.Message) -> Unit,
 ) {
@@ -349,12 +415,36 @@ private fun Timeline(
     val scope = rememberCoroutineScope()
     var deleting by remember(conversation) { mutableStateOf<TimelineEntry.Message?>(null) }
 
-    LaunchedEffect(conversation) { conversation.paginateBackwards() }
-    LaunchedEffect(conversation, reversed.size) {
+    val reachedEnd by conversation.reachedEnd.collectAsState()
+    val targetIndex = remember(reversed, target) { target?.indexIn(reversed) ?: -1 }
+    /** The target has been scrolled to, so scrolling is the reader's from here. */
+    var placed by remember(target) { mutableStateOf(target == null) }
+    LaunchedEffect(target, targetIndex >= 0) {
+        if (placed || targetIndex < 0) return@LaunchedEffect
+        // A third of the way up, so what was said next shows too.
+        listState.scrollToItem(targetIndex, -listState.layoutInfo.viewportSize.height / 3)
+        placed = true
+    }
+    LaunchedEffect(conversation, reversed.size, placed) {
+        if (!placed) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .collect { last -> if (!reachedStart && last >= reversed.size - 5) conversation.paginateBackwards() }
     }
-    LaunchedEffect(conversation, entries.lastOrNull()?.key) { conversation.markAsRead() }
+    if (target == null) {
+        LaunchedEffect(conversation, entries.lastOrNull()?.key) { conversation.markAsRead() }
+    } else {
+        LaunchedEffect(conversation, reversed.size, placed, reachedEnd) {
+            if (!placed) return@LaunchedEffect
+            snapshotFlow { listState.firstVisibleItemIndex to (listState.isScrollInProgress && !listState.canScrollBackward) }
+                .collect { (first, atEnd) ->
+                    when {
+                        !reachedEnd -> if (first <= 5) conversation.paginateForwards()
+                        // This history doesn't get new messages, so scrolling to its end returns to the live chat.
+                        atEnd -> onLeaveTarget()
+                    }
+                }
+        }
+    }
     val awayFromBottom by remember { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
 
     Column(modifier) {
@@ -371,15 +461,17 @@ private fun Timeline(
                     val grouped = entry is TimelineEntry.Message && above != null &&
                         above.senderId == entry.senderId &&
                         entry.timestampMillis - above.timestampMillis in 0..GROUP_WINDOW_MS
-                    TimelineRow(
-                        session,
-                        conversation,
-                        entry,
-                        grouped = grouped,
-                        onReply = onReply,
-                        onEdit = onEdit,
-                        onDelete = { deleting = it },
-                    )
+                    Box(if (i == targetIndex) Modifier.background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(8.dp)).padding(4.dp) else Modifier) {
+                        TimelineRow(
+                            session,
+                            conversation,
+                            entry,
+                            grouped = grouped,
+                            onReply = onReply,
+                            onEdit = onEdit,
+                            onDelete = { deleting = it },
+                        )
+                    }
                 }
             }
             VerticalScrollbar(
@@ -387,9 +479,9 @@ private fun Timeline(
                 reverseLayout = true,
                 modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp, horizontal = 2.dp),
             )
-            if (awayFromBottom) {
+            if (awayFromBottom || target != null) {
                 SmallFloatingActionButton(
-                    onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                    onClick = { if (target != null) onLeaveTarget() else scope.launch { listState.animateScrollToItem(0) } },
                     modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
                 ) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Jump to latest") }
             }

@@ -50,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +76,7 @@ import app.nectar.share.IncomingShare
 import app.nectar.share.ShareHistory
 import app.nectar.ui.share.OutgoingShare
 import app.nectar.ui.share.ShareScreen
+import app.nectar.core.matrix.search.MessageTarget
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.core.matrix.timeline.TimelineEntry
 import kotlinx.coroutines.CompletableDeferred
@@ -103,11 +105,18 @@ private enum class Tab(val label: String, val icon: ImageVector, val selectedIco
 
 /**
  * Screens pushed over the tabs, as strings so the stack survives process
- * death in saved state: `room:<id>`, `details:<id>`, `scheduled:<id>`,
- * `start`, `share` (picking a chat for something shared from another app).
+ * death in saved state: `room:<id>` (or `room:<id>|<event id>|<time>` to open
+ * at a found message), `details:<id>`, `scheduled:<id>`, `start`, `share`
+ * (picking a chat for something shared from another app).
  */
 private object Route {
     fun room(id: String) = "room:$id"
+    fun message(target: MessageTarget) = "room:${target.roomId}|${target.eventId}|${target.timestampMillis}"
+    fun roomId(route: String) = route.removePrefix("room:").substringBefore('|')
+    fun target(route: String): MessageTarget? {
+        val (roomId, eventId, time) = route.removePrefix("room:").split('|').takeIf { it.size == 3 } ?: return null
+        return MessageTarget(roomId, eventId, time.toLongOrNull() ?: return null)
+    }
     fun details(id: String) = "details:$id"
     fun scheduled(id: String) = "scheduled:$id"
     const val START = "start"
@@ -171,9 +180,15 @@ fun SignedInRoot(
         // Opening a chat from anywhere replaces whatever was on top of the tabs.
         stack = listOf(Route.room(roomId))
     }
+    fun openMessage(target: MessageTarget) {
+        stack = listOf(Route.message(target))
+    }
+    // Keeps the chat list's search and scroll position while a chat is open on top of it.
+    val tabStates = rememberSaveableStateHolder()
 
     // The conversation stays open while its details are on top of it.
-    val openRoomId = stack.lastOrNull { it.startsWith("room:") }?.removePrefix("room:")
+    val openRoute = stack.lastOrNull { it.startsWith("room:") }
+    val openRoomId = openRoute?.let(Route::roomId)
     val conversations = viewModel { ConversationViewModel(app) }
     LaunchedEffect(Unit) {
         (app as NectarApplication).roomRequests.collect { openRoom(it) }
@@ -220,9 +235,14 @@ fun SignedInRoot(
         (app as NectarApplication).visibleLinkedRoomIds = linkedRoomIds.toSet()
         onPauseOrDispose { (app as NectarApplication).visibleLinkedRoomIds = emptySet() }
     }
-    LaunchedEffect(session, openRoomId) {
-        if (openRoomId != null) conversations.open(session, openRoomId) else conversations.closeConversation()
+    LaunchedEffect(session, openRoute) {
+        if (openRoute != null) {
+            conversations.open(session, Route.roomId(openRoute), Route.target(openRoute))
+        } else {
+            conversations.closeConversation()
+        }
     }
+    LaunchedEffect(session) { session.search.startIndexing() }
     // Chats you open go to the top of the app icon's long-press menu.
     LaunchedEffect(session, openRoomId) {
         val target = openRoomId?.let { ChatShortcuts.describe(session, it) } ?: return@LaunchedEffect
@@ -333,17 +353,20 @@ fun SignedInRoot(
         val tabContent = @Composable {
             if (tab != Tab.Chats) BackHandler { tab = Tab.Chats }
             when (tab) {
-                Tab.Chats -> RoomListScreen(
-                    session = session,
-                    mergeContacts = prefs.mergeContactsInChatList,
-                    sort = prefs.chatListSort,
-                    onSortChange = { sort -> AppPrefs.get(context).update { it.copy(chatListSort = sort) } },
-                    onOpenRoom = ::openRoom,
-                    onOpenDetails = { push(Route.details(it)) },
-                    onStartChat = { push(Route.START) },
-                    onOpenSettings = { tab = Tab.Settings },
-                    onOpenNotifications = { showNotifications = true },
-                )
+                Tab.Chats -> tabStates.SaveableStateProvider(Tab.Chats.name) {
+                    RoomListScreen(
+                        session = session,
+                        mergeContacts = prefs.mergeContactsInChatList,
+                        sort = prefs.chatListSort,
+                        onSortChange = { sort -> AppPrefs.get(context).update { it.copy(chatListSort = sort) } },
+                        onOpenRoom = ::openRoom,
+                        onOpenMessage = ::openMessage,
+                        onOpenDetails = { push(Route.details(it)) },
+                        onStartChat = { push(Route.START) },
+                        onOpenSettings = { tab = Tab.Settings },
+                        onOpenNotifications = { showNotifications = true },
+                    )
+                }
                 Tab.Contacts -> ContactsScreen(session.contacts, onOpenRoom = ::openRoom)
                 Tab.Scheduled -> ScheduledScreen(session.scheduler, roomId = null, onBack = null)
                 Tab.Settings -> SettingsScreen(
