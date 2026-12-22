@@ -540,6 +540,24 @@ one. Sending always goes through the live timeline and returns to it. Loading
 that history needs the server. The index knows an edited message by its edit
 event, so `MessageTarget.indexIn` falls back to the closest message in time.
 
+### Inside one chat
+
+`ChatSearch` (from `MatrixSession.chatSearch(rooms)`, one per open search)
+searches one chat, linked rooms included, as a whole or by `ChatSection`:
+images, videos, links, polls or pinned. Without a query it lists what's there.
+Android opens it from the chat's search button and from **Media** in Chat info;
+on Windows it's a panel beside the chat (Ctrl+Shift+F).
+
+- Nobody can list an encrypted chat's media for us, so it goes back through the
+  chat's own messages, up to 2,000 at a time, then asks whether to go on.
+- **All** with a query first asks a `MessageSearch` limited to the chat's rooms
+  (the server takes a room filter; the SDK's index doesn't, so other chats'
+  results are dropped), then looks further back than the index goes.
+- **Pinned** is the SDK's pinned-events timeline. Nectar can't pin yet; these
+  were pinned in other apps.
+- It opens its own live timeline, but the SDK shares each room's loaded history,
+  so an open chat gets longer too while a search goes back through it.
+
 ## Bridge logins through Honeycomb
 
 `core/matrix/honeycomb/`. On servers that run [Honeycomb](https://github.com/errordlien/Honeycomb), `Honeycomb.discover()` finds its client API at `<homeserver>/_honeycomb/client/v1`, or where `/.well-known/matrix/client` says (`net.hive.honeycomb.api`), and Settings shows **Bridges** (Windows: in the menu). Every call carries the session's own Matrix access token; Honeycomb checks it with Synapse and forwards the mautrix bridgev2 provisioning API (v3) as that person.

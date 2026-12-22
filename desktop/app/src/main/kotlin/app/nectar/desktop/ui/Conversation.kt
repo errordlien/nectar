@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -64,6 +65,7 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -157,6 +159,11 @@ fun ConversationPane(
     target: MessageTarget?,
     onLeaveTarget: () -> Unit,
     onRoomsChanged: (Set<String>) -> Unit,
+    /** The search and media panel beside the chat; null while it's closed. */
+    panel: ChatPanel?,
+    onPanelChange: (ChatPanel?) -> Unit,
+    /** Shows a message found in the panel. */
+    onOpenMessage: (MessageTarget) -> Unit,
 ) {
     // Every room of a linked person, as Android opens them: the ones in the chat
     // list first (newest first), then any the contact directory knows but the
@@ -172,6 +179,7 @@ fun ConversationPane(
     val roomSet = remember(rooms) { rooms.mapTo(LinkedHashSet()) { it.first } }
     LaunchedEffect(roomSet) { onRoomsChanged(roomSet) }
     val networks = remember(rooms) { rooms.mapNotNull { it.second }.distinct() }
+    val isInvite = item.rooms.size == 1 && item.primary.isInvite
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -195,6 +203,17 @@ fun ConversationPane(
             }
             Spacer(Modifier.weight(1f))
             CallButtons(session, item)
+            if (!isInvite) ChatPanel.entries.forEach { p ->
+                RailTooltip(p.label) {
+                    IconButton(onClick = { onPanelChange(if (panel == p) null else p) }) {
+                        Icon(
+                            p.icon,
+                            contentDescription = p.label,
+                            tint = if (panel == p) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
         }
         HorizontalDivider()
         val call = callShownIn(roomSet)
@@ -203,11 +222,32 @@ fun ConversationPane(
         if (call != null) CallStage(call, Modifier.weight(if (chatHidden) 1f else 0.6f))
         // Hidden, not gone: what you were typing is still there afterwards.
         val chat = if (call == null) Modifier.weight(1f) else if (chatHidden) Modifier.height(0.dp) else Modifier.weight(0.4f)
-        Box(chat.fillMaxWidth()) {
-            if (item.rooms.size == 1 && item.primary.isInvite) {
-                InvitePane(session, item.primary)
-            } else {
-                RoomTimeline(session, item, rooms, roomSet, target, onLeaveTarget)
+        BoxWithConstraints(chat.fillMaxWidth()) {
+            val narrow = maxWidth < NARROW_CHAT
+            Row(Modifier.fillMaxSize()) {
+                // Too narrow for both: the panel takes the chat's place, which stays there unseen, drafts and all.
+                Box(if (panel != null && narrow) Modifier.width(0.dp) else Modifier.weight(1f)) {
+                    if (isInvite) {
+                        InvitePane(session, item.primary)
+                    } else {
+                        RoomTimeline(session, item, rooms, roomSet, target, onLeaveTarget)
+                    }
+                }
+                if (panel != null && !isInvite) {
+                    if (!narrow) VerticalDivider()
+                    ChatSearchPanel(
+                        session,
+                        rooms,
+                        panel,
+                        openMessage = target,
+                        onOpenMessage = {
+                            if (narrow) onPanelChange(null)
+                            onOpenMessage(it)
+                        },
+                        onClose = { onPanelChange(null) },
+                        modifier = if (narrow) Modifier.weight(1f) else Modifier.width(340.dp),
+                    )
+                }
             }
         }
     }
@@ -238,6 +278,9 @@ private fun InvitePane(session: MatrixSession, room: RoomSummary) {
         }
     }
 }
+
+/** A chat narrower than this has no room for the search and media panel beside it. */
+private val NARROW_CHAT = 700.dp
 
 /** A dialog opened from the composer's + menu. */
 private enum class Picker { Gif, GifSettings, Poll, Location }
@@ -958,7 +1001,7 @@ internal const val MAX_INLINE_GIF_BYTES = 12L * 1024 * 1024
  * program called a photo must never run. Returns why it wasn't opened, or null
  * when it was.
  */
-private suspend fun openPhoto(session: MatrixSession, photo: MessageBody.Attachment): String? = try {
+internal suspend fun openPhoto(session: MatrixSession, photo: MessageBody.Attachment): String? = try {
     val bytes = session.media.content(photo.media)
     withContext(Dispatchers.IO) {
         val extension = MediaFiles.extensionOf(bytes) ?: error("this isn't a photo or video Nectar knows. Save it instead if you trust the sender.")
@@ -979,7 +1022,7 @@ private suspend fun openPhoto(session: MatrixSession, photo: MessageBody.Attachm
 }
 
 /** Saves [attachment] to [target]. Returns how it went. */
-private suspend fun saveAttachment(session: MatrixSession, attachment: MessageBody.Attachment, target: File): String = try {
+internal suspend fun saveAttachment(session: MatrixSession, attachment: MessageBody.Attachment, target: File): String = try {
     val bytes = session.media.content(attachment.media)
     withContext(Dispatchers.IO) { saveReceived(target, bytes) }
     "Saved to ${target.name}"
@@ -994,7 +1037,7 @@ private suspend fun saveAttachment(session: MatrixSession, attachment: MessageBo
  * documents and media: a program or script somebody sent must never run from
  * a click in a chat. Returns why it wasn't opened, or null when it was.
  */
-private suspend fun openWithSystem(session: MatrixSession, ref: app.nectar.core.matrix.media.MediaRef, filename: String): String? {
+internal suspend fun openWithSystem(session: MatrixSession, ref: app.nectar.core.matrix.media.MediaRef, filename: String): String? {
     if (!ReceivedFiles.canOpenDirectly(filename)) return CANT_OPEN
     return try {
         val bytes = session.media.content(ref)
@@ -1419,7 +1462,7 @@ private fun chooseOpenFiles(): List<File> {
     return dialog.files.toList()
 }
 
-private fun chooseSaveFile(suggested: String): File? {
+internal fun chooseSaveFile(suggested: String): File? {
     val dialog = FileDialog(null as Frame?, "Save", FileDialog.SAVE)
     dialog.file = ReceivedFiles.safeName(suggested)
     dialog.isVisible = true

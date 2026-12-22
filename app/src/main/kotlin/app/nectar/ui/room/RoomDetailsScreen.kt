@@ -33,9 +33,11 @@ import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -77,6 +79,7 @@ import app.nectar.core.matrix.rooms.NotificationLevel
 import app.nectar.core.matrix.rooms.RoomController
 import app.nectar.core.matrix.rooms.RoomMember
 import app.nectar.core.matrix.rooms.RoomSummary
+import app.nectar.core.matrix.search.ChatSection
 import app.nectar.ui.components.ActionTile
 import app.nectar.ui.components.BadgedAvatar
 import app.nectar.ui.components.NetworkChip
@@ -86,6 +89,7 @@ import app.nectar.ui.components.SwitchRow
 import app.nectar.ui.components.rememberActionRunner
 import app.nectar.ui.contacts.PersonSheet
 import app.nectar.ui.profile.UserProfileSheet
+import app.nectar.ui.search.icon
 
 /** Opens a [RoomController] for [roomId] and closes it when the caller leaves composition. */
 @Composable
@@ -114,6 +118,8 @@ fun RoomDetailsScreen(
     onBack: () -> Unit,
     onOpenRoom: (String) -> Unit,
     onOpenScheduled: () -> Unit,
+    /** Opens the chat's search; null to type first, or a section to look through. */
+    onSearch: (ChatSection?) -> Unit,
     onLeft: () -> Unit,
 ) {
     val controller = rememberRoomController(session, roomId)
@@ -350,6 +356,25 @@ fun RoomDetailsScreen(
                     })
                 }
                 HorizontalDivider(Modifier.padding(top = 8.dp))
+            }
+
+            if (!d.isInvite) {
+                item {
+                    SectionHeader("Media")
+                    FlowRow(
+                        Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ChatSection.entries.forEach { section ->
+                            AssistChip(
+                                onClick = { onSearch(section) },
+                                label = { Text(section.label) },
+                                leadingIcon = { Icon(section.icon, null, Modifier.size(18.dp)) },
+                            )
+                        }
+                    }
+                    SettingsRow(Icons.Outlined.Search, "Search this chat", onClick = { onSearch(null) })
+                }
             }
 
             if (person != null) {

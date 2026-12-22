@@ -75,6 +75,7 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.AddReaction
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Call
@@ -95,6 +96,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -198,6 +200,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import app.nectar.prefs.AppPrefs
 import app.nectar.core.matrix.util.Emoticons
+import app.nectar.core.matrix.util.Links
 
 private val QUICK_REACTIONS = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
 
@@ -216,6 +219,8 @@ fun ConversationScreen(
     onBack: () -> Unit,
     onOpenScheduled: () -> Unit,
     onOpenDetails: () -> Unit,
+    /** Searches this chat. */
+    onSearch: () -> Unit,
     onOpenUser: (String) -> Unit,
     /** Ways to call this chat's person; computed on tap so contact links are current. */
     callOptions: () -> List<ChatCallOption> = { emptyList() },
@@ -433,8 +438,24 @@ fun ConversationScreen(
                         }
                     }) { Icon(Icons.Outlined.Call, "Call") }
                     onVideoCall?.let { IconButton(onClick = it) { Icon(Icons.Outlined.Videocam, "Video call") } }
-                    IconButton(onClick = onOpenScheduled) { Icon(Icons.Outlined.Schedule, "Scheduled messages") }
-                    IconButton(onClick = onOpenDetails) { Icon(Icons.Outlined.Info, "Chat info") }
+                    IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "Search this chat") }
+                    // The rest in a menu: with large text, more buttons leave no room for the name.
+                    Box {
+                        var menu by remember { mutableStateOf(false) }
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Chat info and media") },
+                                leadingIcon = { Icon(Icons.Outlined.Info, null) },
+                                onClick = { menu = false; onOpenDetails() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Scheduled messages") },
+                                leadingIcon = { Icon(Icons.Outlined.Schedule, null) },
+                                onClick = { menu = false; onOpenScheduled() },
+                            )
+                        }
+                    }
                 },
             )
         },
@@ -1076,7 +1097,7 @@ private fun rememberRichText(body: MessageBody.Text): AnnotatedString {
 
 private fun linkify(text: String, style: TextLinkStyles): AnnotatedString = buildAnnotatedString {
     var last = 0
-    LinkPreview.findUrls(text).forEach { match ->
+    Links.findAll(text).forEach { match ->
         append(text.substring(last, match.range.first))
         withLink(LinkAnnotation.Url(match.value, style)) { append(match.value) }
         last = match.range.last + 1
@@ -1105,7 +1126,7 @@ private fun MessageContent(body: MessageBody, textColor: Color) {
 
 @Composable
 private fun LinkPreviewCard(message: TimelineEntry.Message, text: String, viewModel: ConversationViewModel) {
-    val url = remember(text) { LinkPreview.findUrls(text).firstOrNull()?.value } ?: return
+    val url = remember(text) { Links.findAll(text).firstOrNull()?.value } ?: return
     val preview by produceState<LinkPreview?>(null, url) { value = viewModel.linkPreview(message, url) }
     val p = preview ?: return
     val uriHandler = LocalUriHandler.current

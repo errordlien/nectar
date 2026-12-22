@@ -7,7 +7,10 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -142,6 +145,16 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
         if (!isMerged) return parts.first().timeline.paginateBackwards()
         val rooms = MergedTimeline.roomsToPaginate(sources.value)
         parts.filter { it.roomId in rooms }.forEach { it.timeline.paginateBackwards() }
+    }
+
+    /**
+     * Like [paginateBackwards], [count] events per room, but waits for them.
+     * Returns whether every room is at its start; throws if one can't load.
+     */
+    internal suspend fun loadOlder(count: Int): Boolean = coroutineScope {
+        val rooms = if (isMerged) MergedTimeline.roomsToPaginate(snapshot()).toSet() else roomIds.toSet()
+        parts.filter { it.roomId in rooms }.map { async { it.timeline.loadOlder(count) } }.awaitAll()
+        parts.all { it.timeline.reachedStart.value }
     }
 
     /** Loads newer messages when this shows older history. */

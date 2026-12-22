@@ -52,12 +52,15 @@ class SearchIndexFiles(val stamp: File, val persistent: Boolean)
  * encrypted chats and goes back about three months, and the homeserver's
  * search, which covers all history but only of unencrypted chats.
  *
- * One per session, so results are still there when you come back from a chat.
+ * One per session, so results are still there when you come back from a chat,
+ * and one for each [ChatSearch], which looks only in that chat's rooms.
  */
 class MessageSearch internal constructor(
     private val client: Client,
     private val ownUserId: String,
     private val files: SearchIndexFiles?,
+    /** The rooms to search; null for every chat. */
+    private val onlyIn: Set<String>? = null,
 ) : AutoCloseable {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -249,7 +252,7 @@ class MessageSearch internal constructor(
             if (ended) return
             // The server is only asked once you've stopped typing for a moment.
             if (nextBatch == null) delay(SERVER_PAUSE_MS)
-            val page = server.page(query, nextBatch)
+            val page = server.page(query, nextBatch, onlyIn)
             if (page == null) failed = true
             nextBatch = page?.nextBatch
             ended = nextBatch == null
@@ -288,7 +291,8 @@ class MessageSearch internal constructor(
     /** Null keeps the SDK's indexes right for a result that can't be shown. */
     private suspend fun SearchServiceResult.toHit(): MessageHit? = when (this) {
         is SearchServiceResult.Message -> {
-            val room = joinedRoom(roomId)
+            // The index can't be asked for one room, so the others' results are dropped here.
+            val room = if (onlyIn == null || roomId in onlyIn) joinedRoom(roomId) else null
             val text = TimelineMapper.searchText(result.content)
             if (room == null || text == null) null else MessageHit(
                 room = room,

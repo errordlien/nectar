@@ -26,6 +26,7 @@ import app.nectar.core.matrix.timeline.GeoPoint
 import app.nectar.core.matrix.timeline.MemberInfo
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.prefs.AppPrefs
+import app.nectar.ui.media.downloadToCache
 import app.nectar.core.matrix.timeline.TimelineEntry
 import app.nectar.core.matrix.timeline.MergedTimeline
 import app.nectar.core.matrix.timeline.TimelineSource
@@ -477,9 +478,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         val s = session ?: error("Not signed in")
         val dir = File(app.cacheDir, "shared").apply { mkdirs() }
         pruneOldUploads(dir)
-        val file = File(File(dir, UUID.randomUUID().toString()).apply { mkdirs() }, filename.replace('/', '_').ifBlank { "file" })
-        file.writeBytes(s.media.content(media))
-        file
+        downloadToCache(app, s.media, media, filename)
     }
 
     /**

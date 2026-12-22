@@ -25,10 +25,5 @@ data class LinkPreview(
                 siteName = str("og:site_name"),
             )
         }
-
-        private val URL = Regex("""https?://[^\s<>"')\]]+[^\s<>"')\].,;:!?]""", RegexOption.IGNORE_CASE)
-
-        /** Every http(s) link in [text], with its range. */
-        fun findUrls(text: String): List<MatchResult> = URL.findAll(text).toList()
     }
 }

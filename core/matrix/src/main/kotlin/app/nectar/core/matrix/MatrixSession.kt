@@ -5,11 +5,13 @@ import app.nectar.core.matrix.calls.CallPowerLevels
 import app.nectar.core.matrix.calls.CallWatcher
 import app.nectar.core.matrix.calls.MatrixCalls
 import app.nectar.core.matrix.contacts.ContactDirectory
+import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.media.MediaLoader
 import app.nectar.core.matrix.rooms.RoomController
 import app.nectar.core.matrix.rooms.RoomListRepository
 import app.nectar.core.matrix.scheduling.DeviceScheduler
 import app.nectar.core.matrix.scheduling.MessageScheduler
+import app.nectar.core.matrix.search.ChatSearch
 import app.nectar.core.matrix.search.MessageSearch
 import app.nectar.core.matrix.search.SearchIndexFiles
 import app.nectar.core.matrix.honeycomb.Honeycomb
@@ -93,32 +95,51 @@ class MatrixSession private constructor(
      * Opens the live timeline for [roomId], or with [aroundEventId] the part of
      * its history around that message (needs the server). The caller must close it.
      */
-    suspend fun openConversation(roomId: String, aroundEventId: String? = null): ConversationTimeline {
+    suspend fun openConversation(roomId: String, aroundEventId: String? = null): ConversationTimeline = openTimeline(
+        roomId,
+        if (aroundEventId == null) {
+            TimelineFocus.Live(hideThreadedEvents = false)
+        } else {
+            TimelineFocus.Event(
+                eventId = aroundEventId,
+                numContextEvents = CONTEXT_EVENTS,
+                threadMode = TimelineEventFocusThreadMode.Automatic(hideThreadedEvents = false),
+            )
+        },
+        // Track receipts on messages so bubbles can show who has read them.
+        TimelineReadReceiptTracking.MESSAGE_LIKE_EVENTS,
+    )
+
+    /**
+     * Searches one chat's messages and media. [chatRooms] is every room it
+     * shows (several for a linked contact) with its network, the opened one
+     * first. The caller must close it.
+     */
+    fun chatSearch(chatRooms: List<Pair<String, Network?>>): ChatSearch = ChatSearch(
+        rooms = chatRooms,
+        openLive = { openTimeline(it, TimelineFocus.Live(hideThreadedEvents = false), TimelineReadReceiptTracking.DISABLED) },
+        openPinned = { openTimeline(it, TimelineFocus.PinnedEvents, TimelineReadReceiptTracking.DISABLED) },
+        messages = MessageSearch(client, userId, files = null, onlyIn = chatRooms.mapTo(LinkedHashSet()) { it.first }),
+        indexing = search.state,
+    )
+
+    private suspend fun openTimeline(roomId: String, focus: TimelineFocus, receipts: TimelineReadReceiptTracking): ConversationTimeline {
         rooms.subscribe(listOf(roomId))
         val room = rooms.room(roomId)
-        // Track receipts on messages so bubbles can show who has read them.
         val timeline = room.timelineWithConfiguration(
             TimelineConfiguration(
-                focus = if (aroundEventId == null) {
-                    TimelineFocus.Live(hideThreadedEvents = false)
-                } else {
-                    TimelineFocus.Event(
-                        eventId = aroundEventId,
-                        numContextEvents = CONTEXT_EVENTS,
-                        threadMode = TimelineEventFocusThreadMode.Automatic(hideThreadedEvents = false),
-                    )
-                },
+                focus = focus,
                 filter = TimelineFilter.All,
                 internalIdPrefix = null,
                 dateDividerMode = DateDividerMode.DAILY,
-                trackReadReceipts = TimelineReadReceiptTracking.MESSAGE_LIKE_EVENTS,
+                trackReadReceipts = receipts,
                 // Only feeds a UTD analytics hook (Element X's Sentry/PostHog). Nectar has
                 // none, and the SDK refuses to build the timeline without one. The reason
                 // shown in the UI comes from each event's own UtdCause, so it still works.
                 reportUtds = false,
             ),
         )
-        val conversation = ConversationTimeline(room, timeline, userId, isLive = aroundEventId == null) { conversations.remove(it) }
+        val conversation = ConversationTimeline(room, timeline, userId, isLive = focus is TimelineFocus.Live) { conversations.remove(it) }
         conversations += conversation
         try {
             conversation.start()
