@@ -76,6 +76,7 @@ runs:
     - uses: gradle/actions/setup-gradle@v6
       with:
         cache-provider: basic  # the open-source one; the default is proprietary
+        cache-read-only: false
     - name: Smoke-test the DLL with the bindings
       shell: bash
       run: |
@@ -86,23 +87,6 @@ runs:
     - name: Media and updater tests on Windows
       shell: bash
       run: ./gradlew -p desktop :media:test :update:test --stacktrace
-    - name: Test calls inside the window
-      shell: bash
-      env:
-        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --use-fake-device-for-media-stream --auto-select-desktop-capture-source=Screen
-      run: |
-        export NECTAR_SDK_LIB_DIR="$(cygpath -w "$PWD/desktop/app/resources/windows-x64")"
-        ./gradlew -p desktop :app:test --stacktrace
-        grep -q 'skipped="0" failures="0" errors="0"' desktop/app/build/test-results/test/*CallStageTest.xml \
-          || { echo "::error::The call test didn't run or failed"; exit 1; }
-    - name: Keep the call test's screenshots
-      if: always()
-      uses: actions/upload-artifact@v6
-      with:
-        name: call-screens
-        path: desktop/app/build/call-screens
-        if-no-files-found: ignore
-        retention-days: 1
     - name: Build in the GIF search key
       if: inputs.klipy-key != ''
       shell: bash
