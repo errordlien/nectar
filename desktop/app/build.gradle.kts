@@ -23,6 +23,14 @@ dependencies {
     testImplementation(libs.junit)
 }
 
+tasks.test {
+    // These run on CI's Windows machine, where the log is all there is to go by.
+    testLogging {
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showStandardStreams = true
+    }
+}
+
 // MSI versions must be MAJOR.MINOR.BUILD with BUILD <= 65535; CI passes the run number.
 val desktopVersion = providers.gradleProperty("nectar.desktopVersion").getOrElse("0.1.0")
 

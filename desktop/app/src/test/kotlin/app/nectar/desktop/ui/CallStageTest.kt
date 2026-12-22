@@ -137,7 +137,13 @@ class CallStageTest {
 
     private fun capture(name: String) {
         val folder = File("build/call-screens").apply { mkdirs() }
-        ImageIO.write(robot.createScreenCapture(Rectangle(Toolkit.getDefaultToolkit().screenSize)), "png", File(folder, "$name.png"))
+        val shot = robot.createScreenCapture(Rectangle(Toolkit.getDefaultToolkit().screenSize))
+        ImageIO.write(shot, "png", File(folder, "$name.png"))
+        // TEMPORARY: to look at from the log.
+        val small = java.awt.image.BufferedImage(640, 480, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        small.createGraphics().drawImage(shot, 0, 0, 640, 480, null)
+        val bytes = java.io.ByteArrayOutputStream().also { ImageIO.write(small, "jpg", it) }.toByteArray()
+        println("SHOT $name ${java.util.Base64.getEncoder().encodeToString(bytes)}")
     }
 
     private companion object {
