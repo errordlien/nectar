@@ -13,6 +13,12 @@ inputs:
     description: Optional GIF search key to build in
     required: false
     default: ''
+  update-channel:
+    description: >
+      Release the app updates itself from, "nightly" or "stable". Empty turns
+      in-app updates off.
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -69,9 +75,9 @@ runs:
         ./gradlew -p desktop :sdk:test --stacktrace
         grep -q 'tests="1" skipped="0" failures="0" errors="0"' desktop/sdk/build/test-results/test/*.xml \
           || { echo "::error::The SDK smoke test didn't run or failed"; exit 1; }
-    - name: Media tests on Windows (Opus voice, GIF search parsing)
+    - name: Media and updater tests on Windows
       shell: bash
-      run: ./gradlew -p desktop :media:test --stacktrace
+      run: ./gradlew -p desktop :media:test :update:test --stacktrace
     - name: Build in the GIF search key
       if: inputs.klipy-key != ''
       shell: bash
@@ -83,7 +89,10 @@ runs:
         printf '%s' "$KLIPY_KEY" > desktop/app/src/main/resources/klipy.key
     - name: Build installers
       shell: bash
-      run: ./gradlew -p desktop :app:packageMsi :app:packageExe -Pnectar.desktopVersion=${{ inputs.version }} --stacktrace
+      run: |
+        ./gradlew -p desktop :app:packageMsi :app:packageExe --stacktrace \
+          -Pnectar.desktopVersion=${{ inputs.version }} \
+          -Pnectar.updateChannel=${{ inputs.update-channel }}
     - name: Collect installers
       shell: bash
       run: |

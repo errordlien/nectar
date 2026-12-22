@@ -9,6 +9,11 @@ import java.io.File
  * source on Linux or macOS for development.
  */
 class AppDirs private constructor(val data: File, val cache: File) {
+    /**
+     * Downloaded updates. Next to the cache rather than in it: the app itself
+     * is installed in %LOCALAPPDATA%\Nectar, which the installer is replacing.
+     */
+    val updates: File get() = File(cache.parentFile, "${cache.name}Updates")
     val logs: File get() = File(cache, "logs")
     val scheduled: File get() = File(data, "scheduled")
 

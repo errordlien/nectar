@@ -64,27 +64,32 @@ fun NectarDesktopApp(
 ) {
     val state by controller.state.collectAsState()
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        when (val s = state) {
-            AppState.Loading -> Centered { CircularProgressIndicator() }
-            is AppState.LoggedOut -> LoginScreen(s, controller)
-            is AppState.LoggedIn -> {
-                val session by controller.session.collectAsState()
-                val current = session
-                if (current == null) {
-                    Centered {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator()
-                            Spacer(Modifier.height(16.dp))
-                            Text("Connecting to ${s.homeserver}…")
+        Column(Modifier.fillMaxSize()) {
+            UpdateBanner()
+            Box(Modifier.weight(1f)) {
+                when (val s = state) {
+                    AppState.Loading -> Centered { CircularProgressIndicator() }
+                    is AppState.LoggedOut -> LoginScreen(s, controller)
+                    is AppState.LoggedIn -> {
+                        val session by controller.session.collectAsState()
+                        val current = session
+                        if (current == null) {
+                            Centered {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    CircularProgressIndicator()
+                                    Spacer(Modifier.height(16.dp))
+                                    Text("Connecting to ${s.homeserver}…")
+                                }
+                            }
+                        } else {
+                            SignedIn(
+                                s, current, controller, shortcuts, onVisibleRoomsChanged,
+                                openRoomRequests, onOpenRoomHandled, notificationsSupported, onTestNotification,
+                            )
                         }
+                        LogoutWarning(s, controller)
                     }
-                } else {
-                    SignedIn(
-                        s, current, controller, shortcuts, onVisibleRoomsChanged,
-                        openRoomRequests, onOpenRoomHandled, notificationsSupported, onTestNotification,
-                    )
                 }
-                LogoutWarning(s, controller)
             }
         }
     }
@@ -119,6 +124,7 @@ private fun SignedIn(
     var showShortcuts by remember { mutableStateOf(false) }
     var showNotifications by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showUpdates by remember { mutableStateOf(false) }
     /** The message whose Forward was clicked, while its chat picker is open. */
     var forwarding by remember { mutableStateOf<TimelineEntry.Message?>(null) }
     var forwardError by remember { mutableStateOf<String?>(null) }
@@ -215,6 +221,7 @@ private fun SignedIn(
                 onVerify = { showConfirm = true },
                 onShowNotifications = { showNotifications = true },
                 onShowSettings = { showSettings = true },
+                onShowUpdates = { showUpdates = true },
                 onSignOut = { controller.logout() },
             )
             ChatListPane(
@@ -312,6 +319,7 @@ private fun SignedIn(
         NotificationsDialog(supported = notificationsSupported, onTest = onTestNotification, onDismiss = { showNotifications = false })
     }
     if (showSettings) SendingSettingsDialog(onDismiss = { showSettings = false })
+    if (showUpdates) UpdatesDialog(onDismiss = { showUpdates = false })
     if (showScheduled) ScheduledDialog(session, onDismiss = { showScheduled = false })
     if (showConfirm && security.device != DeviceTrust.Verified && verifyStep is VerificationStep.Idle && !showRecovery) {
         ConfirmIdentityDialog(

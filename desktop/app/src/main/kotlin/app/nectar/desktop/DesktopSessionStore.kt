@@ -2,10 +2,7 @@ package app.nectar.desktop
 
 import app.nectar.core.matrix.SessionStore
 import app.nectar.core.matrix.StoredSession
-import com.sun.jna.platform.win32.Crypt32Util
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.attribute.PosixFilePermissions
 
 /**
  * Keeps the session (access token, device id, store paths) on disk.
@@ -17,36 +14,19 @@ import java.nio.file.attribute.PosixFilePermissions
  */
 class DesktopSessionStore(dataDir: File) : SessionStore {
 
-    private val file = File(dataDir, if (isWindows) "session.dpapi" else "session.json")
+    private val file = SecretFile(File(dataDir, if (isWindows) "session.dpapi" else "session.json"))
 
     @Synchronized
     override fun load(): StoredSession? {
-        if (!file.exists()) return null
-        return runCatching {
-            val bytes = file.readBytes()
-            val plain = if (isWindows) Crypt32Util.cryptUnprotectData(bytes) else bytes
-            StoredSession.fromJson(plain.decodeToString())
-        }.getOrElse {
-            // Different Windows user, or a corrupt file: start fresh.
-            file.delete()
-            null
-        }
+        val stored = runCatching { file.read()?.let(StoredSession::fromJson) }.getOrNull()
+        // Different Windows user, or a corrupt file: start fresh.
+        if (stored == null) file.write(null)
+        return stored
     }
 
     @Synchronized
-    override fun save(stored: StoredSession) {
-        val plain = stored.toJson().encodeToByteArray()
-        val bytes = if (isWindows) Crypt32Util.cryptProtectData(plain) else plain
-        val tmp = File(file.parentFile, "${file.name}.tmp")
-        tmp.writeBytes(bytes)
-        if (!isWindows) {
-            runCatching { Files.setPosixFilePermissions(tmp.toPath(), PosixFilePermissions.fromString("rw-------")) }
-        }
-        Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-    }
+    override fun save(stored: StoredSession) = file.write(stored.toJson())
 
     @Synchronized
-    override fun clear() {
-        file.delete()
-    }
+    override fun clear() = file.write(null)
 }

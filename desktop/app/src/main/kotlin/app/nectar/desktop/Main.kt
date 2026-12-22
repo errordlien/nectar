@@ -22,6 +22,7 @@ import app.nectar.core.matrix.SessionController
 import app.nectar.desktop.ui.CallProblemDialog
 import app.nectar.desktop.ui.IncomingCallWindow
 import app.nectar.desktop.ui.LocalDesktopCalls
+import app.nectar.desktop.ui.LocalUpdates
 import app.nectar.desktop.ui.MissingSdkScreen
 import app.nectar.desktop.ui.NectarDesktopApp
 import app.nectar.desktop.ui.ShortcutRouter
@@ -82,6 +83,7 @@ fun main() {
     }
     val notifier = DesktopNotifier(scope, controller, dirs.data)
     val calls = DesktopCalls(scope, sessions, dirs.cache)
+    val updates = DesktopUpdates.create(scope, dirs, notifier, calls)
 
     application {
         var visible by remember { mutableStateOf(true) }
@@ -97,6 +99,8 @@ fun main() {
             redirect.close()
             exitApplication()
         }
+        // The installer waits for Nectar to close, then opens the new version.
+        LaunchedEffect(Unit) { updates?.quitRequests?.collect { quit() } }
 
         // Stays in the tray when the window is closed, so messages still notify
         // and send-later messages held on this PC still go out.
@@ -145,7 +149,7 @@ fun main() {
                 onDispose { window.removeWindowFocusListener(listener) }
             }
             NectarTheme {
-                CompositionLocalProvider(LocalDesktopCalls provides calls) {
+                CompositionLocalProvider(LocalDesktopCalls provides calls, LocalUpdates provides updates) {
                     NectarDesktopApp(
                         controller = controller,
                         shortcuts = shortcuts,
