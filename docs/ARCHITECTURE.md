@@ -331,10 +331,14 @@ Matrix rooms only; bridges can't carry calls.
   `getDisplayMedia`, so `ScreenCapture` sends the page JPEG frames (at most 15
   a second, the next only once the last is shown) and `CallPage.SCREEN_SHARE`
   makes a video track of them.
-- **Windows** (`DesktopCalls`, `:media` `CallPageServer`). Compose Desktop has
-  no web view with WebRTC, so the page opens in an Edge app window with its own
-  profile, served from 127.0.0.1 under a random path. Edge brings its own
-  screen picker.
+- **Windows** (`DesktopCalls`, `:media` `CallPageServer` and `CallWebView`).
+  The page is served from 127.0.0.1 under a random path and shown with WebView2,
+  the Edge engine in Windows, which brings its own screen picker. Compose has no
+  web view, so `desktop/webview` is a small Rust library that puts one in a
+  child window of Nectar's. It has its own thread, and moves to a hidden window
+  while the call's chat isn't open. A child window covers anything Compose
+  draws, so dialogs and menus come from `ui/Overlays.kt`, which hides the call
+  while one is open. Without WebView2 the page opens in an Edge app window.
 - **Ringing** uses the same path as bridged calls. Declining tells the caller
   and your other devices; answering elsewhere stops the ring.
 - **If an app dies mid-call**, the homeserver removes it from the call through

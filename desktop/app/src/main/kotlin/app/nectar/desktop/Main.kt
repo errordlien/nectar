@@ -166,6 +166,11 @@ fun main() {
             }
         }
         // Its own window, so it shows while Nectar is in the tray.
-        IncomingCallWindow(calls, icon)
+        IncomingCallWindow(calls, icon, onAnswered = { roomId ->
+            // The call shows in its chat.
+            notifier.openRoom(roomId)
+            visible = true
+            bringToFront = true
+        })
     }
 }
