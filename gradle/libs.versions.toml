@@ -16,7 +16,7 @@ work = "2.12.0"
 sharetarget = "1.2.0"
 # Last release of the Material icon set; no longer versioned with the Compose BOM.
 materialIcons = "1.7.8"
-matrixRustSdk = "26.12.02"
+matrixRustSdk = "26.12.17"
 # UnifiedPush connector (Maven Central). Push without Google services.
 unifiedpush = "3.3.6"
 # Google push (FCM). BoM 35.3.0 = firebase-messaging 26.0.3 (2026-12-09).
