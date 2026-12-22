@@ -64,7 +64,19 @@ data class ReplyPreview(
     val state: State,
 ) {
     enum class State { Loading, Ready, Unavailable }
+
+    companion object {
+        fun unavailable(eventId: String) = ReplyPreview(eventId, null, null, null, State.Unavailable)
+    }
 }
+
+/** Fills in quoted messages the timeline doesn't have itself from [loaded], by the quoted event's id. */
+internal fun List<TimelineEntry>.withLoadedReplies(loaded: Map<String, ReplyPreview>): List<TimelineEntry> =
+    if (loaded.isEmpty()) toList() else map { entry ->
+        val reply = (entry as? TimelineEntry.Message)?.inReplyTo
+        val found = reply?.takeIf { it.state != ReplyPreview.State.Ready }?.let { loaded[it.eventId] }
+        if (found == null) entry else entry.copy(inReplyTo = found)
+    }
 
 /**
  * Identifies an event for actions (react, retry, redact). Local echoes only

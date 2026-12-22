@@ -845,7 +845,7 @@ private fun MessageRow(
                         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).width(IntrinsicSize.Max)) {
                             if (!own && !isDirect && !joinsOlder) SenderName(entry)
                             entry.inReplyTo?.let { reply ->
-                                ReplyQuote(reply, own, onLoad = { viewModel.loadReplyDetails(reply.eventId) }, onClick = { onJumpToReply(reply.eventId) })
+                                ReplyQuote(reply, own, onLoad = { viewModel.loadReplyDetails(entry) }, onClick = { onJumpToReply(reply.eventId) })
                                 Spacer(Modifier.height(6.dp))
                             }
                             val poll = entry.body as? MessageBody.Poll
@@ -978,8 +978,10 @@ private fun ReceiptAvatars(userIds: List<String>, viewModel: ConversationViewMod
 
 @Composable
 private fun ReplyQuote(reply: ReplyPreview, own: Boolean, onLoad: () -> Unit, onClick: () -> Unit) {
-    LaunchedEffect(reply.eventId, reply.state) {
-        if (reply.state == ReplyPreview.State.Loading) onLoad()
+    // Not keyed on the exact state, so a failure is retried when you scroll back, not in a loop.
+    val ready = reply.state == ReplyPreview.State.Ready
+    LaunchedEffect(reply.eventId, ready) {
+        if (!ready) onLoad()
     }
     val accent = reply.senderId?.let(::senderColour) ?: MaterialTheme.colorScheme.outline
     Row(

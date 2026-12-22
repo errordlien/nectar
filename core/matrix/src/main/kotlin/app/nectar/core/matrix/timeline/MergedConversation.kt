@@ -151,6 +151,12 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
 
     suspend fun setTyping(typing: Boolean) = sendPart().setTyping(typing)
 
+    /** Fetches the message [message] quotes, from the room they're both in. */
+    fun loadReplyDetails(message: TimelineEntry.Message) {
+        val quoted = message.inReplyTo?.eventId ?: return
+        (parts.firstOrNull { it.roomId == message.roomId } ?: parts.first()).timeline.loadReplyDetails(quoted)
+    }
+
     suspend fun sendText(text: String) = sendPart().sendText(text)
 
     suspend fun reply(text: String, eventId: String) = partOf(EventRef.Remote(eventId)).reply(text, eventId)
