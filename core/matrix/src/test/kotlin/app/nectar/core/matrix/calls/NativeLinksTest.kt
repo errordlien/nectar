@@ -13,7 +13,7 @@ class NativeLinksTest {
         assertEquals("100012345", NativeLinks.nativeId("@meta_100012345:hs", Network.Messenger))
         assertEquals("61400000000", NativeLinks.nativeId("@whatsapp_61400000000:hs", Network.WhatsApp))
         // Bridges configured with their own username template.
-        assertEquals("516329695", NativeLinks.nativeId("@fbmessenger_516329695:hs", Network.Messenger))
+        assertEquals("100000001", NativeLinks.nativeId("@fbmessenger_100000001:hs", Network.Messenger))
         assertEquals("777", NativeLinks.nativeId("@mybridge_777:hs", Network.Messenger))
         // Opaque ids address nobody.
         assertNull(NativeLinks.nativeId("@whatsapp_lid-98765:hs", Network.WhatsApp))
