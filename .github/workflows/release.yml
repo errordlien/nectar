@@ -30,6 +30,7 @@ jobs:
       code: ${{ steps.version.outputs.code }}
       channel: ${{ steps.version.outputs.channel }}
       windows: ${{ steps.version.outputs.windows }}
+      superseded: ${{ steps.superseded.outputs.superseded }}
     env:
       # One workflow for nightly and tags, so run_number only ever grows.
       # +100 leaves room below for hand-built test versions.
@@ -146,8 +147,21 @@ jobs:
           fi
           cat changes.md >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Publish nightly
+      # GitHub won't let a workflow tag a commit whose workflow files differ from
+      # main's, so this build can't be published if they changed while it ran.
+      # Checked before the old nightly is deleted; main's next run publishes.
+      - name: Check main's workflows haven't changed since
+        id: superseded
         if: steps.version.outputs.channel == 'nightly'
+        run: |
+          git fetch --no-tags origin main
+          if ! git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- .github/workflows; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Not published: main's workflows changed during this build. The newer build publishes instead."
+          fi
+
+      - name: Publish nightly
+        if: steps.version.outputs.channel == 'nightly' && steps.superseded.outputs.superseded != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ steps.version.outputs.name }}
@@ -203,6 +217,7 @@ jobs:
   # Runs after the APK job, which (re)creates the release the installers go on.
   windows:
     needs: release
+    if: needs.release.outputs.superseded != 'true'
     runs-on: windows-latest
     timeout-minutes: 150
     steps:
@@ -244,6 +259,8 @@ jobs:
       actions: write  # start the release build
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - name: Release this version if it's new
         env:
           GH_TOKEN: ${{ github.token }}
@@ -252,6 +269,11 @@ jobs:
           if [ "$tag" = v ]; then echo "::error::No version in gradle/libs.versions.toml"; exit 1; fi
           if [ -n "$(git ls-remote origin "refs/tags/$tag")" ]; then
             echo "$tag is already released."
+            exit 0
+          fi
+          git fetch --no-tags origin main
+          if ! git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- .github/workflows; then
+            echo "::notice::main's workflows changed during this build; the newer build releases $tag."
             exit 0
           fi
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
