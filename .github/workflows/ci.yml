@@ -54,7 +54,7 @@ jobs:
           grep -Eq "^(desktop/|core/|LICENSE$)|$gradle|$ci" files.txt && desktop=true
           # What the update test covers: the updater, how the app is packaged and
           # started, and the signing script.
-          grep -Eq '^(desktop/(update/|scripts/test-update|app/build\.gradle\.kts|app/src/main/kotlin/app/nectar/desktop/(Main|DesktopUpdates)\.kt)|\.github/scripts/SignUpdate\.java)' files.txt && updater=true
+          grep -Eq '^(desktop/(update/|scripts/(test-update|fake_github)|app/build\.gradle\.kts|app/src/main/kotlin/app/nectar/desktop/(Main|DesktopUpdates)\.kt)|\.github/scripts/SignUpdate\.java)' files.txt && updater=true
           echo "updater=$updater" | tee -a "$GITHUB_OUTPUT"
           echo "android=$android" | tee -a "$GITHUB_OUTPUT"
           echo "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
