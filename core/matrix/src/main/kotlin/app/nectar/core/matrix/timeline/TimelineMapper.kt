@@ -136,7 +136,7 @@ internal object TimelineMapper {
         )
     }
 
-    private fun replyPreview(details: InReplyToDetails): ReplyPreview {
+    fun replyPreview(details: InReplyToDetails): ReplyPreview {
         val eventId = details.eventId()
         return when (val event = details.event()) {
             is EmbeddedEventDetails.Ready -> ReplyPreview(
@@ -146,9 +146,11 @@ internal object TimelineMapper {
                 text = previewText(event.content) ?: "Message",
                 state = ReplyPreview.State.Ready,
             )
-            is EmbeddedEventDetails.Error, EmbeddedEventDetails.Unavailable ->
-                ReplyPreview(eventId, null, null, null, ReplyPreview.State.Unavailable)
-            else -> ReplyPreview(eventId, null, null, null, ReplyPreview.State.Loading)
+            is EmbeddedEventDetails.Error -> ReplyPreview.unavailable(eventId)
+            // "Unavailable" is the SDK's word for "not in the loaded timeline and not
+            // asked for yet", not for a failure: see ConversationTimeline.loadReplyDetails.
+            is EmbeddedEventDetails.Unavailable, is EmbeddedEventDetails.Pending ->
+                ReplyPreview(eventId, null, null, null, ReplyPreview.State.Loading)
         }
     }
 

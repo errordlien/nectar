@@ -105,6 +105,10 @@ class ConversationTimeline internal constructor(
     )
     val info: StateFlow<ConversationInfo> = _info.asStateFlow()
 
+    /** Quoted messages fetched by [loadReplyDetails], by event id. */
+    private val replies = java.util.concurrent.ConcurrentHashMap<String, ReplyPreview>()
+    private val loadingReplies = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     // Rust calls listeners on its own threads; funnel diffs through a channel
     // so they're applied in order on one coroutine.
     private val diffs = Channel<List<TimelineDiff>>(Channel.UNLIMITED)
@@ -114,7 +118,7 @@ class ConversationTimeline internal constructor(
             val items = mutableListOf<TimelineEntry>()
             for (batch in diffs) {
                 batch.forEach { items.apply(TimelineMapper.diff(it, ownUserId)) }
-                _entries.value = items.toList()
+                _entries.value = items.withLoadedReplies(replies)
             }
         }
         handles += timeline.addListener(object : TimelineListener {
@@ -288,13 +292,31 @@ class ConversationTimeline internal constructor(
         timeline.edit(target.toFfi(), EditedContent.RoomMessage(messageEventContentFromMarkdown(trimmed)))
     }
 
-    /** Fetches the quoted message of a reply whose details aren't loaded yet. */
-    suspend fun loadReplyDetails(eventId: String) {
-        try {
-            timeline.fetchDetailsForEvent(eventId)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
+    /**
+     * Fetches the quoted message [quotedEventId] when it's older than the
+     * loaded history, and fills it in on every reply to it. Safe to call
+     * repeatedly; calling again after a failure retries.
+     *
+     * Not the SDK's fetchDetailsForEvent: that wants the id of the reply, and
+     * never finishes for replies that aren't plain messages, such as stickers.
+     */
+    fun loadReplyDetails(quotedEventId: String) {
+        if (replies[quotedEventId]?.state == ReplyPreview.State.Ready) return
+        if (!loadingReplies.add(quotedEventId)) return
+        scope.launch {
+            try {
+                replies[quotedEventId] = try {
+                    timeline.loadReplyDetails(quotedEventId).use { TimelineMapper.replyPreview(it) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    ReplyPreview.unavailable(quotedEventId)
+                }
+                // An empty batch republishes the entries with the quote filled in.
+                diffs.trySend(emptyList())
+            } finally {
+                loadingReplies.remove(quotedEventId)
+            }
         }
     }
 

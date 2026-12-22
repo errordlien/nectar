@@ -426,18 +426,12 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         return fallback ?: MemberInfo(userId, null, null)
     }
 
-    fun loadReplyDetails(eventId: String) {
-        focus.value?.let { f ->
-            viewModelScope.launch { f.timeline.loadReplyDetails(eventId) }
-            return
-        }
-        val ps = parts.value
-        if (ps.isEmpty()) return
-        // The reply lives in the same room as the message quoting it.
-        val roomId = entries.value.firstOrNull { it is TimelineEntry.Message && it.inReplyTo?.eventId == eventId }
-            ?.let { (it as TimelineEntry.Message).roomId }
-        val targets = ps.filter { it.roomId == roomId }.ifEmpty { ps.take(1) }
-        viewModelScope.launch { targets.forEach { it.timeline.loadReplyDetails(eventId) } }
+    /** Fetches the message [message] quotes, from the room they're both in. */
+    fun loadReplyDetails(message: TimelineEntry.Message) {
+        val quoted = message.inReplyTo?.eventId ?: return
+        val timeline = focus.value?.timeline
+            ?: parts.value.let { ps -> ps.firstOrNull { it.roomId == message.roomId } ?: ps.firstOrNull() }?.timeline
+        timeline?.loadReplyDetails(quoted)
     }
 
     /** Link preview for [url] from the homeserver, cached for this screen. Null if none or turned off. */

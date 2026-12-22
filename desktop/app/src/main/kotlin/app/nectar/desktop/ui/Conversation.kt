@@ -119,6 +119,7 @@ import app.nectar.core.matrix.timeline.EventRef
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.core.matrix.timeline.SendState
 import app.nectar.core.matrix.timeline.TextStyle
+import app.nectar.core.matrix.timeline.ReplyPreview
 import app.nectar.core.matrix.timeline.TimelineEntry
 import app.nectar.core.matrix.util.Emoticons
 import app.nectar.desktop.DesktopPrefs
@@ -661,6 +662,11 @@ private fun MessageBubble(
             ) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     message.inReplyTo?.let { reply ->
+                        // Not keyed on the exact state, so a failure is retried when you scroll back, not in a loop.
+                        val ready = reply.state == ReplyPreview.State.Ready
+                        LaunchedEffect(conversation, reply.eventId, ready) {
+                            if (!ready) conversation.loadReplyDetails(message)
+                        }
                         Row(
                             Modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(6.dp))
                                 .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
@@ -670,13 +676,13 @@ private fun MessageBubble(
                             Spacer(Modifier.width(6.dp))
                             Column {
                                 Text(
-                                    reply.senderName ?: reply.senderId ?: "",
+                                    reply.senderName ?: reply.senderId ?: if (reply.state == ReplyPreview.State.Loading) "Loading…" else "Reply",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
                                 )
                                 Text(
-                                    reply.text ?: "…",
+                                    reply.text ?: if (reply.state == ReplyPreview.State.Unavailable) "Original message unavailable" else "…",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 2,
