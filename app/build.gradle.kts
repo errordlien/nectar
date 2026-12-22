@@ -49,7 +49,7 @@ android {
         // CI passes -Pnectar.versionCode / -Pnectar.versionName so every
         // published APK installs over the previous one.
         versionCode = providers.gradleProperty("nectar.versionCode").orNull?.toInt() ?: 1
-        versionName = providers.gradleProperty("nectar.versionName").orNull ?: "0.1.0"
+        versionName = providers.gradleProperty("nectar.versionName").orNull ?: libs.versions.nectar.get()
 
         val firebase = firebaseConfig("app.nectar")
         buildConfigField("String", "FCM_PROJECT_ID", (firebase?.projectId ?: "").quoted())

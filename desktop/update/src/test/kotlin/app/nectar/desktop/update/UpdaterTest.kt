@@ -9,6 +9,7 @@ import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -57,19 +58,19 @@ class UpdaterTest {
     }
 
     @Test fun downloadsVerifiesAndInstallsANewerBuild() = runBlocking {
-        publish("1.0.10")
-        val updater = updater("1.0.9")
+        publish(10)
+        val updater = updater(9)
         updater.check()
         val update = (updater.state.value as UpdateState.Ready).update
-        assertEquals("1.0.10", update.version)
+        assertEquals("0.0.1-nightly.10", update.version)
         assertEquals(MSI, update.msi.readText())
         assertTrue(updater.install())
-        assertEquals(listOf("1.0.10"), installs)
+        assertEquals(listOf("0.0.1-nightly.10"), installs)
     }
 
     @Test fun sameOrOlderBuildIsNotOffered() = runBlocking {
-        publish("1.0.9")
-        for (current in listOf("1.0.9", "1.0.10")) {
+        publish(9)
+        for (current in listOf(9, 10)) {
             val updater = updater(current)
             updater.check()
             assertEquals(UpdateState.UpToDate, updater.state.value)
@@ -77,7 +78,7 @@ class UpdaterTest {
     }
 
     @Test fun releaseStillBeingBuiltIsNotAnError() = runBlocking {
-        val updater = updater("1.0.9")
+        val updater = updater(9)
         assets["nectar.apk"] = ByteArray(1)
         updater.check()
         assertEquals(UpdateState.UpToDate, updater.state.value)
@@ -87,14 +88,14 @@ class UpdaterTest {
     }
 
     @Test fun tamperedFilesAreRefused() = runBlocking {
-        publish("1.0.10")
+        publish(10)
         val good = assets.toMap()
 
         assets["nectar-windows.msi"] = MSI.replace('a', 'b').toByteArray()
         assertRefused()
 
         assets.putAll(good)
-        assets[UpdateManifest.ASSET] = good.getValue(UpdateManifest.ASSET).decodeToString().replace("1.0.10", "1.0.11").toByteArray()
+        assets[UpdateManifest.ASSET] = good.getValue(UpdateManifest.ASSET).decodeToString().replace("nightly.10", "nightly.11").toByteArray()
         assertRefused()
 
         // Properly signed, but not by our key.
@@ -103,13 +104,13 @@ class UpdaterTest {
     }
 
     @Test fun buildForAnotherChannelIsRefused() = runBlocking {
-        publish("1.0.10", channel = "stable")
+        publish(10, channel = "stable")
         assertRefused()
     }
 
     @Test fun updateChangedOnDiskAfterDownloadIsNotInstalled() = runBlocking {
-        publish("1.0.10")
-        val updater = updater("1.0.9")
+        publish(10)
+        val updater = updater(9)
         updater.check()
         (updater.state.value as UpdateState.Ready).update.msi.writeText("something else")
         assertFalse(updater.install())
@@ -120,17 +121,17 @@ class UpdaterTest {
     }
 
     @Test fun readyUpdateSurvivesAFailedCheckAndIsReplacedByANewerOne() = runBlocking {
-        publish("1.0.10")
-        val updater = updater("1.0.9")
+        publish(10)
+        val updater = updater(9)
         updater.check()
         val good = assets.toMap()
         assets[UpdateManifest.ASSET] = "{}".toByteArray()
         updater.check()
-        assertEquals("1.0.10", (updater.state.value as UpdateState.Ready).update.version)
+        assertEquals("0.0.1-nightly.10", (updater.state.value as UpdateState.Ready).update.version)
         assets.putAll(good)
-        publish("1.0.11")
+        publish(11)
         updater.check()
-        assertEquals("1.0.11", (updater.state.value as UpdateState.Ready).update.version)
+        assertEquals("0.0.1-nightly.11", (updater.state.value as UpdateState.Ready).update.version)
         assertEquals(1, dir().listFiles()!!.count { it.name.endsWith(".msi") })
     }
 
@@ -142,15 +143,14 @@ class UpdaterTest {
         assertNull(installer.takeResult())
     }
 
-    @Test fun versionsCompareAsNumbers() {
-        assertTrue(isNewer("1.0.100", "1.0.99"))
-        assertTrue(isNewer("1.1.0", "1.0.999"))
-        assertFalse(isNewer("1.0.9", "1.0.9"))
-        assertFalse(isNewer("nonsense", "1.0.9"))
+    /** The manifest has to keep looking newer to versions from before the restart at 0.0.1. */
+    @Test fun olderNectarsStillSeeANewerVersion() {
+        publish(140, "0.0.1")
+        assertEquals("1.0.140", JSONObject(assets.getValue(UpdateManifest.ASSET).decodeToString()).getString("version"))
     }
 
     private suspend fun assertRefused(signer: String = signerSha256) {
-        val updater = updater("1.0.9", signer)
+        val updater = updater(9, signer)
         updater.check()
         assertTrue("was ${updater.state.value}", updater.state.value is UpdateState.Failed)
         assertFalse(updater.install())
@@ -159,8 +159,9 @@ class UpdaterTest {
 
     private fun dir() = File(temp.root, "updates")
 
-    private fun updater(current: String, signer: String = signerSha256) = Updater(
-        currentVersion = current,
+    private fun updater(current: Int, signer: String = signerSha256) = Updater(
+        currentVersion = "0.0.1-nightly.$current",
+        currentBuild = current,
         channel = "nightly",
         releases = GitHubReleases("me/app", "http://127.0.0.1:${github.address.port}"),
         installer = object : Installer {
@@ -171,12 +172,12 @@ class UpdaterTest {
         dir = dir(),
     )
 
-    private fun publish(version: String, channel: String = "nightly") {
+    private fun publish(build: Int, version: String = "0.0.1-nightly.$build", channel: String = "nightly") {
         val folder = temp.newFolder()
         val msi = File(folder, "nectar-windows.msi").apply { writeText(MSI) }
         val process = ProcessBuilder(
             File(System.getProperty("java.home"), "bin/java").path,
-            System.getProperty("nectar.test.signer"), msi.path, version, channel,
+            System.getProperty("nectar.test.signer"), msi.path, version, build.toString(), channel,
         ).redirectErrorStream(true).redirectOutput(File(folder, "out.log")).apply {
             environment()["NECTAR_KEYSTORE_BASE64"] = Base64.getEncoder().encodeToString(keystore.readBytes())
             environment()["NECTAR_KEYSTORE_PASSWORD"] = PASSWORD

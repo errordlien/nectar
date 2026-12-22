@@ -25,7 +25,7 @@ The debug APK lands in `app/build/outputs/apk/debug/`. CI builds it on every PR.
 
 Every push to `main` publishes a signed test build to the rolling
 [**nightly** release](https://github.com/errordlien/nectar/releases/tag/nightly).
-Tags like `v0.2.0` publish a normal release. Every build is signed with the
+Tags like `v0.0.1` publish a normal release (see [Versions](#versions)). Every build is signed with the
 same key, so each one installs over the last without losing your login.
 
 - Latest nightly: https://github.com/errordlien/nectar/releases/download/nightly/nectar.apk
@@ -46,9 +46,7 @@ to GitHub with access to it.
 and install them.
 
 1. **Add app** → source URL `https://github.com/errordlien/nectar`.
-2. While the repo is private, set **GitHub access token** to a fine-grained
-   token with read-only *Contents* access to this repo.
-3. For nightlies: turn on **Include prereleases** and set **Version
+2. For nightlies: turn on **Include prereleases** and set **Version
    detection** to **Use release date as version string** (the `nightly` tag
    never changes name, but its date does).
    For tagged releases only, leave both off.
@@ -83,6 +81,19 @@ base64 -w0 nectar.p12   # paste into NECTAR_KEYSTORE_BASE64
 Keep a backup of the keystore somewhere safe. If it's lost, phones must
 uninstall Nectar (and log in again) to take builds signed with a new key.
 Never commit it.
+
+## Versions
+
+Android and Windows share one version, `nectar` at the top of
+[gradle/libs.versions.toml](gradle/libs.versions.toml). Its major number is kept
+the same as [Honeycomb](https://github.com/errordlien/Honeycomb)'s. Nightlies add
+their build number, like `0.0.1-nightly.133`.
+
+To release: tag the commit `v` plus that version (the build fails if they
+differ), then raise the version for the nightlies that follow.
+
+Windows builds used to be numbered 1.0.x and restarted at 0.0.1. Phones and
+updates go by the build number, which never restarted.
 
 ## Installing on Windows
 

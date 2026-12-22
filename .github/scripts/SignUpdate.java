@@ -15,15 +15,16 @@ import java.util.HexFormat;
  * APK's key: writes nectar-windows.json and nectar-windows.json.sig next to it.
  * The app accepts only this key (desktop/update, UpdateManifest.verify).
  *
- * Usage: java SignUpdate.java <installer.msi> <version> <channel>
+ * Usage: java SignUpdate.java <installer.msi> <version> <build> <channel>
  * The key comes from the same NECTAR_KEYSTORE_* variables as the APK's.
  */
 public class SignUpdate {
     public static void main(String[] args) throws Exception {
         Path msi = Path.of(args[0]).toAbsolutePath();
         String version = args[1];
-        String channel = args[2];
-        if (!version.matches("\\d+\\.\\d+\\.\\d+") || !channel.matches("nightly|stable")) {
+        int build = Integer.parseInt(args[2]);
+        String channel = args[3];
+        if (!version.matches("\\d+\\.\\d+\\.\\d+(-nightly\\.\\d+)?") || !channel.matches("nightly|stable")) {
             throw new IllegalArgumentException("Bad version or channel: " + version + " " + channel);
         }
 
@@ -32,9 +33,11 @@ public class SignUpdate {
             byte[] buffer = new byte[1 << 16];
             for (int n; (n = in.read(buffer)) > 0; ) digest.update(buffer, 0, n);
         }
+        // "version" is only for Nectar 1.0.129 to 1.0.13x, from before versions
+        // restarted at 0.0.1: they compare it with their own to find updates.
         byte[] manifest = """
-            {"version": "%s", "channel": "%s", "file": "%s", "sha256": "%s", "size": %d}
-            """.formatted(version, channel, msi.getFileName(), HexFormat.of().formatHex(digest.digest()), Files.size(msi))
+            {"version": "1.0.%d", "name": "%s", "build": %d, "channel": "%s", "file": "%s", "sha256": "%s", "size": %d}
+            """.formatted(build, version, build, channel, msi.getFileName(), HexFormat.of().formatHex(digest.digest()), Files.size(msi))
             .getBytes(StandardCharsets.UTF_8);
 
         KeyStore keys = KeyStore.getInstance("PKCS12");
