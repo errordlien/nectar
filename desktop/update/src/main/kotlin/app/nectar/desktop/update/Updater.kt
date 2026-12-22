@@ -55,6 +55,7 @@ class Updater(
     private var ready: ReadyUpdate? = null
 
     init {
+        log("Nectar $currentVersion started, updating from $channel")
         lastInstall?.let {
             log(if (it.succeeded) "Updated to ${it.version}, running $currentVersion" else "Installing ${it.version} failed with code ${it.exitCode}")
         }
