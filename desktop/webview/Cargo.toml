@@ -1,0 +1,29 @@
+# The web view the Windows app shows Matrix calls in: a thin C interface over
+# Microsoft Edge WebView2, called from Kotlin through JNA (see CallWebView.kt).
+[package]
+name = "nectar-webview"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+name = "nectar_webview"
+crate-type = ["cdylib"]
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+
+[workspace]

@@ -98,6 +98,11 @@ class DesktopNotifier(
         pendingRoom = null
     }
 
+    /** Opens a chat in the window, as if its notification was clicked. */
+    fun openRoom(roomId: String) {
+        _openRequests.value = roomId
+    }
+
     fun consumeOpenRequest() {
         _openRequests.value = null
     }

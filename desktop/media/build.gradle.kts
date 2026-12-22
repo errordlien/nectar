@@ -19,6 +19,7 @@ dependencies {
     elementCall(variantOf(libs.element.call) { artifactType("aar") })
     api(libs.concentus)
     implementation(libs.org.json)
+    implementation(libs.jna)
     testImplementation(libs.junit)
 }
 
