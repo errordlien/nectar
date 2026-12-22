@@ -12,6 +12,7 @@ import app.nectar.core.matrix.scheduling.DeviceScheduler
 import app.nectar.core.matrix.scheduling.MessageScheduler
 import app.nectar.core.matrix.search.MessageSearch
 import app.nectar.core.matrix.search.SearchIndexFiles
+import app.nectar.core.matrix.honeycomb.Honeycomb
 import app.nectar.core.matrix.security.SecurityManager
 import app.nectar.core.matrix.timeline.ConversationTimeline
 import java.io.File
@@ -75,6 +76,9 @@ class MatrixSession private constructor(
 
     /** Device verification, recovery key and key storage: what makes encrypted messages decrypt. */
     val security = SecurityManager(client)
+
+    /** Honeycomb's API, on servers that run it: bridge logins from inside Nectar. */
+    val honeycomb = Honeycomb(client, userId)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var sendQueueHandle: TaskHandle? = null

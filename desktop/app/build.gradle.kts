@@ -19,6 +19,7 @@ dependencies {
     implementation(libs.cmp.material3)
     implementation(libs.cmp.material.icons.extended)
     implementation(libs.kotlinx.coroutines.swing)
+    implementation(libs.zxing.core)
     // DPAPI (Crypt32) for the session store on Windows.
     implementation(libs.jna.platform)
     testImplementation(libs.junit)

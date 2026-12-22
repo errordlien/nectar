@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.Gavel
@@ -59,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.compose.runtime.produceState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.core.matrix.AppState
 import app.nectar.core.matrix.MatrixSession
@@ -84,6 +86,8 @@ fun SettingsScreen(
     onOpenNotifications: () -> Unit,
     /** Null until the encryption settings screen is available. */
     onOpenSecurity: (() -> Unit)?,
+    /** Bridge logins, shown when the server runs Honeycomb. */
+    onOpenBridges: () -> Unit,
     onLogout: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -92,6 +96,8 @@ fun SettingsScreen(
     val profile by session.account.profile.collectAsStateWithLifecycle()
     val ignored by session.account.ignoredUsers.collectAsStateWithLifecycle()
     val runner = rememberActionRunner()
+    // Only servers that run Honeycomb get the Bridges row.
+    val honeycomb by produceState<String?>(null, session) { value = session.honeycomb.discover() }
 
     var editingName by remember { mutableStateOf(false) }
     var pickingTheme by remember { mutableStateOf(false) }
@@ -236,6 +242,14 @@ fun SettingsScreen(
                 "Verify this device, recovery key, key backup",
                 onClick = onOpenSecurity,
             )
+            if (honeycomb != null) {
+                SettingsRow(
+                    Icons.Outlined.Hub,
+                    "Bridges",
+                    "Connect WhatsApp, Signal, Messenger, Instagram and more",
+                    onClick = onOpenBridges,
+                )
+            }
             SettingsRow(
                 Icons.Outlined.Sync,
                 "Sync",
