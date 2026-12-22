@@ -1,7 +1,9 @@
 name: Release APK
 
 # Every push to main refreshes the rolling "nightly" pre-release.
-# Pushing a tag like v0.2.0 publishes a normal (stable) release.
+# Raising the version in gradle/libs.versions.toml publishes a normal (stable)
+# release: once main has built with it, the last job tags it and runs this
+# workflow again for the tag. Pushing a tag like v0.2.0 by hand does the same.
 # Both attach a signed nectar.apk, signed with the same key, so each one
 # installs over the last without uninstalling, and then the Windows
 # installers (nectar-windows.msi and nectar-windows-setup.exe).
@@ -230,3 +232,29 @@ jobs:
           gh release upload "$tag" dist/nectar-windows.msi dist/nectar-windows-setup.exe --clobber
           # Last: installed apps offer the update as soon as nectar-windows.json is there.
           gh release upload "$tag" dist/nectar-windows.json.sig dist/nectar-windows.json --clobber
+
+  # A version without a tag hasn't been released yet.
+  stable:
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write  # create the tag
+      actions: write  # start the release build
+    steps:
+      - uses: actions/checkout@v7
+      - name: Release this version if it's new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(sed -nE 's/^nectar = "([^"]+)"$/\1/p' gradle/libs.versions.toml)"
+          if [ "$tag" = v ]; then echo "::error::No version in gradle/libs.versions.toml"; exit 1; fi
+          if [ -n "$(git ls-remote origin "refs/tags/$tag")" ]; then
+            echo "$tag is already released."
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
+          # A tag made with this token doesn't start workflows by itself.
+          gh workflow run release.yml --ref "$tag"
+          echo "Releasing $tag"
