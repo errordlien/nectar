@@ -57,7 +57,7 @@ class WebSignInActivity : ComponentActivity() {
     private var webView: WebView? = null
     private val handler = Handler(Looper.getMainLooper())
     private var finishing = false
-    private var progress by mutableStateOf(0)
+    private var pageProgress by mutableStateOf(0)
     private var status by mutableStateOf("")
 
     @OptIn(ExperimentalMaterial3Api::class)
@@ -89,7 +89,7 @@ class WebSignInActivity : ComponentActivity() {
                     },
                 ) { padding ->
                     Column(Modifier.padding(padding).fillMaxSize()) {
-                        if (progress in 1..99) LinearProgressIndicator({ progress / 100f }, Modifier.fillMaxWidth())
+                        if (pageProgress in 1..99) LinearProgressIndicator({ pageProgress / 100f }, Modifier.fillMaxWidth())
                         AndroidView(factory = ::createWebView, modifier = Modifier.fillMaxSize())
                     }
                 }
@@ -115,7 +115,7 @@ class WebSignInActivity : ComponentActivity() {
         }
         webChromeClient = object : android.webkit.WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
-                this@WebSignInActivity.progress = newProgress
+                pageProgress = newProgress
             }
         }
         loadUrl(stepUrl)
