@@ -1,8 +1,7 @@
 # Versions checked 2026-12-13. See docs/ARCHITECTURE.md for sources.
 [versions]
-# Nectar's own version, for Android and Windows. A release tag must match it
-# (v0.0.1); raise it here after each release. The major version is kept the
-# same as Honeycomb's.
+# Nectar's own version, for Android and Windows. Raising it on main publishes a
+# release. The major version is kept the same as Honeycomb's.
 nectar = "0.0.1"
 agp = "9.5.3"
 kotlin = "2.5.0"

@@ -89,10 +89,9 @@ Android and Windows share one version, `nectar` at the top of
 the same as [Honeycomb](https://github.com/errordlien/Honeycomb)'s. Nightlies add
 their build number, like `0.0.1-nightly.133`.
 
-To release: [publish a new release](https://github.com/errordlien/nectar/releases/new)
-with the tag `v` plus that version (the build fails if they differ), or push
-that tag. The build adds the notes and downloads. Then raise the version for the
-nightlies that follow.
+To release, raise that version and merge it. Once `main` has built, the release
+workflow tags it, builds it and publishes it with notes and downloads. Nightlies
+keep the last released version's number until the next raise.
 
 Windows builds used to be numbered 1.0.x and restarted at 0.0.1. Phones and
 updates go by the build number, which never restarted.
