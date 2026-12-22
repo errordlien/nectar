@@ -1333,8 +1333,8 @@ private fun Composer(
     var attachMenu by remember { mutableStateOf(false) }
     var scheduling by rememberSaveable { mutableStateOf(false) }
     var lastTypingNotice by remember { mutableLongStateOf(0L) }
-    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { onAttach(it, null, null) } }
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { onAttach(it, null, null) } }
+    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris -> uris.forEach { onAttach(it, null, null) } }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> uris.forEach { onAttach(it, null, null) } }
 
     LaunchedEffect(prefill) {
         if (prefill == null) return@LaunchedEffect
@@ -1429,7 +1429,7 @@ private fun Composer(
                 IconButton(onClick = { attachMenu = true }, enabled = enabled && editing == null) { Icon(Icons.Filled.Add, "Attach") }
                 DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
                     DropdownMenuItem(
-                        text = { Text("Photo or video") },
+                        text = { Text("Photos and videos") },
                         leadingIcon = { Icon(Icons.Outlined.Image, null) },
                         onClick = {
                             attachMenu = false
@@ -1437,7 +1437,7 @@ private fun Composer(
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("File") },
+                        text = { Text("Files") },
                         leadingIcon = { Icon(Icons.Outlined.AttachFile, null) },
                         onClick = {
                             attachMenu = false

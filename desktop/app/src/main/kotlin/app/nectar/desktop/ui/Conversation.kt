@@ -976,12 +976,11 @@ private fun Composer(
                 IconButton(onClick = { addMenu = true }, enabled = mode !is ComposerMode.Edit) { Icon(Icons.Default.AddCircle, contentDescription = "Send a file, GIF, poll or location") }
                 DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
                     DropdownMenuItem(
-                        text = { Text("Upload a file") },
+                        text = { Text("Upload files") },
                         leadingIcon = { Icon(Icons.Default.AttachFile, null) },
                         onClick = {
                             addMenu = false
-                            val file = chooseOpenFile() ?: return@DropdownMenuItem
-                            staged.add(file) { error = it }
+                            chooseOpenFiles().forEach { file -> staged.add(file) { error = it } }
                             runCatching { focus.requestFocus() }
                         },
                     )
@@ -1178,11 +1177,11 @@ private fun ModeBar(title: String, detail: String?, onCancel: () -> Unit) {
     }
 }
 
-private fun chooseOpenFile(): File? {
-    val dialog = FileDialog(null as Frame?, "Add a file", FileDialog.LOAD)
+private fun chooseOpenFiles(): List<File> {
+    val dialog = FileDialog(null as Frame?, "Add files", FileDialog.LOAD)
+    dialog.isMultipleMode = true
     dialog.isVisible = true
-    val name = dialog.file ?: return null
-    return File(dialog.directory, name)
+    return dialog.files.toList()
 }
 
 private fun chooseSaveFile(suggested: String): File? {
