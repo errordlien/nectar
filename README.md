@@ -163,6 +163,10 @@ set up. To do it by hand, follow Element Call's
 - **Older groups** may only let admins join calls. Nectar offers admins to open
   them to everyone; groups made in Nectar from now on already are.
 
+## Connecting WhatsApp, Signal, Messenger and more
+
+If your server runs [Honeycomb](https://github.com/errordlien/Honeycomb), open **Settings > Bridges** (on Windows, **Bridges** in the menu) to connect your other chat apps. WhatsApp and Signal show a QR code or a pairing code. Messenger, Instagram and LinkedIn open their own sign-in page inside Nectar on Android, and Nectar hands the login to your server once you're in. On Windows, sign in in your browser and paste a "Copy as cURL" of one of the site's requests.
+
 ## Licence
 
 AGPL-3.0. See [LICENSE](LICENSE). The apps include
