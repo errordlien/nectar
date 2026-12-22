@@ -128,5 +128,6 @@ runs:
     # The daemon keeps lock files in ~/.gradle open, and Windows then refuses to
     # let the Gradle cache be saved at the end of the job.
     - name: Stop Gradle so its cache can be saved
+      if: always()
       shell: bash
       run: ./gradlew --stop
