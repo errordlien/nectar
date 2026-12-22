@@ -41,6 +41,7 @@ import org.matrix.rustcomponents.sdk.RoomVisibility
 import org.matrix.rustcomponents.sdk.SendQueueRoomErrorListener
 import org.matrix.rustcomponents.sdk.SyncService
 import org.matrix.rustcomponents.sdk.TaskHandle
+import uniffi.matrix_sdk_base.EncryptionState
 
 /**
  * Everything the signed-in UI needs from one account: the chat list, opening
@@ -191,6 +192,15 @@ class MatrixSession private constructor(
     suspend fun joinRoom(idOrAlias: String): String {
         val room = client.joinRoomByIdOrAlias(idOrAlias.trim(), emptyList())
         return room.id().also { room.destroy() }
+    }
+
+    /** Whether [roomId] is end-to-end encrypted. True as well when that can't be told. */
+    suspend fun isEncrypted(roomId: String): Boolean = try {
+        rooms.room(roomId).use { it.latestEncryptionState() } != EncryptionState.NOT_ENCRYPTED
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        true
     }
 
     /**

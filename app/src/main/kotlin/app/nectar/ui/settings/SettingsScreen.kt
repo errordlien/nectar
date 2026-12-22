@@ -275,6 +275,14 @@ fun SettingsScreen(
                 "Ask your homeserver for previews of links. The server fetches the page, not your phone.",
                 prefs.showLinkPreviews,
             ) { v -> prefsStore.update { it.copy(showLinkPreviews = v) } }
+            if (prefs.showLinkPreviews) {
+                SwitchRow(
+                    Icons.Outlined.Link,
+                    "Link previews in encrypted chats",
+                    "Your homeserver then sees the links in those chats, which it otherwise can't",
+                    prefs.previewsInEncryptedChats,
+                ) { v -> prefsStore.update { it.copy(previewsInEncryptedChats = v) } }
+            }
             SwitchRow(
                 Icons.Outlined.Screenshot,
                 "Screen security",

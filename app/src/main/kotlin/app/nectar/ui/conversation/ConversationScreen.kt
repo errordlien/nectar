@@ -908,7 +908,7 @@ private fun MessageRow(
                                 MessageContent(entry.body, textColor)
                             }
                             (entry.body as? MessageBody.Text)?.let { text ->
-                                LinkPreviewCard(text.body, viewModel)
+                                LinkPreviewCard(entry, text.body, viewModel)
                             }
                             MetaLine(entry, isRead, textColor.copy(alpha = 0.7f), Modifier.align(Alignment.End))
                         }
@@ -1104,9 +1104,9 @@ private fun MessageContent(body: MessageBody, textColor: Color) {
 }
 
 @Composable
-private fun LinkPreviewCard(text: String, viewModel: ConversationViewModel) {
+private fun LinkPreviewCard(message: TimelineEntry.Message, text: String, viewModel: ConversationViewModel) {
     val url = remember(text) { LinkPreview.findUrls(text).firstOrNull()?.value } ?: return
-    val preview by produceState<LinkPreview?>(null, url) { value = viewModel.linkPreview(url) }
+    val preview by produceState<LinkPreview?>(null, url) { value = viewModel.linkPreview(message, url) }
     val p = preview ?: return
     val uriHandler = LocalUriHandler.current
     Column(

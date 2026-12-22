@@ -18,6 +18,8 @@ data class Prefs(
     val sendReadReceipts: Boolean = true,
     val sendTypingNotifications: Boolean = true,
     val showLinkPreviews: Boolean = true,
+    /** Previews tell the homeserver which link a message holds, so encrypted chats need their own yes. */
+    val previewsInEncryptedChats: Boolean = false,
     /** Turn typed emoticons like :P or :) into emoji in the composer. */
     val autoEmoji: Boolean = true,
     /** Show one row per person across bridges in the chat list. */
@@ -38,6 +40,7 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
             .putBoolean(READ_RECEIPTS, next.sendReadReceipts)
             .putBoolean(TYPING, next.sendTypingNotifications)
             .putBoolean(LINK_PREVIEWS, next.showLinkPreviews)
+            .putBoolean(ENCRYPTED_PREVIEWS, next.previewsInEncryptedChats)
             .putBoolean(AUTO_EMOJI, next.autoEmoji)
             .putBoolean(MERGE, next.mergeContactsInChatList)
             .putString(CHAT_SORT, next.chatListSort.name)
@@ -51,6 +54,7 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
         sendReadReceipts = sp.getBoolean(READ_RECEIPTS, true),
         sendTypingNotifications = sp.getBoolean(TYPING, true),
         showLinkPreviews = sp.getBoolean(LINK_PREVIEWS, true),
+        previewsInEncryptedChats = sp.getBoolean(ENCRYPTED_PREVIEWS, false),
         autoEmoji = sp.getBoolean(AUTO_EMOJI, true),
         mergeContactsInChatList = sp.getBoolean(MERGE, true),
         chatListSort = runCatching { ChatListSort.valueOf(sp.getString(CHAT_SORT, null) ?: "") }
@@ -63,6 +67,7 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
         private const val READ_RECEIPTS = "send_read_receipts"
         private const val TYPING = "send_typing"
         private const val LINK_PREVIEWS = "link_previews"
+        private const val ENCRYPTED_PREVIEWS = "link_previews_encrypted"
         private const val AUTO_EMOJI = "auto_emoji"
         private const val MERGE = "merge_contacts_in_list"
         private const val CHAT_SORT = "chat_list_sort"
