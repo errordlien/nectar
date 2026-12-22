@@ -46,6 +46,7 @@ import app.nectar.core.matrix.AppState
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.SessionController
 import app.nectar.core.matrix.contacts.ChatListItem
+import app.nectar.core.matrix.search.MessageTarget
 import app.nectar.core.matrix.timeline.TimelineEntry
 import java.io.File
 import kotlinx.coroutines.delay
@@ -117,6 +118,8 @@ private fun SignedIn(
     onTestNotification: () -> Boolean,
 ) {
     var selected by remember(session) { mutableStateOf<ChatListItem?>(null) }
+    /** A found message [selected] is open at, instead of at its latest messages. */
+    var target by remember(session) { mutableStateOf<MessageTarget?>(null) }
     var showScheduled by remember { mutableStateOf(false) }
     var showRecovery by remember { mutableStateOf(false) }
     var showConfirm by remember { mutableStateOf(false) }
@@ -139,14 +142,21 @@ private fun SignedIn(
     val rooms by session.rooms.state.collectAsState()
     val contacts by session.contacts.state.collectAsState()
     LaunchedEffect(model.filter, model.query) { session.rooms.setFilter(model.filter, model.query) }
+    LaunchedEffect(session, model.query) { session.search.setQuery(model.query) }
+    LaunchedEffect(session) { session.search.startIndexing() }
     // Load the whole chat list, not a page at a time: linked contacts are built
     // from the DMs that have loaded, so an older chat on another network would
     // otherwise be missing from a person (Android fills in as you scroll). The
     // network rail filters need every room too. Cheap on a PC.
     LaunchedEffect(session) { session.rooms.setLoadAll(true) }
     val grouped = remember(rooms, contacts) { ChatListGrouping.group(rooms.rooms, contacts) }
-    val networks = remember(grouped) { ChatListOrdering.availableNetworks(grouped, session.userId) }
-    // A network that has no chats left (e.g. after a search) falls back to All.
+    val networks = remember(grouped, model.network, model.query.isBlank()) {
+        val found = ChatListOrdering.availableNetworks(grouped, session.userId)
+        // A search may match only messages there, so the picked network stays while you search.
+        val picked = model.network
+        if (model.query.isNotBlank() && picked != null && picked !in found) found + picked else found
+    }
+    // A network that has no chats left falls back to All.
     LaunchedEffect(networks) { if (model.network != null && model.network !in networks) model.network = null }
     val items = remember(grouped, model.network, model.sort) {
         ChatListOrdering.sort(ChatListOrdering.filter(grouped, model.network, session.userId), model.sort)
@@ -157,8 +167,23 @@ private fun SignedIn(
 
     fun open(item: ChatListItem) {
         selected = item
+        target = null
         val i = items.indexOfFirst { it.key == item.key }
         if (i >= 0) scope.launch { listState.animateScrollToItem((i - 3).coerceAtLeast(0)) }
+    }
+
+    /**
+     * Opens the chat holding [roomId], which the filtered list may not have
+     * loaded, at [message] if given.
+     */
+    fun openFound(roomId: String, message: MessageTarget? = null) {
+        scope.launch {
+            val found = session.rooms.summaries(contacts.personForRoom(roomId)?.roomIds ?: listOf(roomId))
+                .sortedByDescending { it.lastMessageTimestampMillis ?: 0 }
+            val item = ChatListGrouping.group(found, contacts).firstOrNull { i -> i.rooms.any { it.roomId == roomId } } ?: return@launch
+            selected = item
+            target = message
+        }
     }
 
     fun pickNetwork(n: Network?) {
@@ -233,7 +258,15 @@ private fun SignedIn(
                 session = session,
                 selectedKey = selected?.key,
                 listState = listState,
-                onSelect = { selected = it },
+                onSelect = {
+                    selected = it
+                    target = null
+                },
+                contacts = contacts,
+                chatRoomIds = remember(rooms.rooms) { rooms.rooms.mapTo(HashSet()) { it.roomId } },
+                openMessage = target,
+                onOpenPerson = { openFound(it.roomIds.first()) },
+                onOpenMessage = { openFound(it.roomId, it) },
                 modifier = Modifier.width(320.dp).fillMaxHeight(),
             )
             VerticalDivider()
@@ -257,7 +290,13 @@ private fun SignedIn(
                     }
                 } else {
                     CompositionLocalProvider(LocalForwardMessage provides { forwarding = it }) {
-                        ConversationPane(session, item, onRoomsChanged = onVisibleRoomsChanged)
+                        ConversationPane(
+                            session,
+                            item,
+                            target = target,
+                            onLeaveTarget = { target = null },
+                            onRoomsChanged = onVisibleRoomsChanged,
+                        )
                     }
                 }
             }

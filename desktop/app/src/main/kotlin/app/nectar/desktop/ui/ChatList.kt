@@ -55,8 +55,11 @@ import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.contacts.ChatListItem
 import app.nectar.core.matrix.contacts.ChatListOrdering
 import app.nectar.core.matrix.contacts.ChatListSort
+import app.nectar.core.matrix.contacts.ContactsState
 import app.nectar.core.matrix.contacts.Network
+import app.nectar.core.matrix.contacts.Person
 import app.nectar.core.matrix.rooms.RoomFilter
+import app.nectar.core.matrix.search.MessageTarget
 import org.matrix.rustcomponents.sdk.SyncServiceState
 
 /** What the chat list shows: SDK-side filter and search, plus our network and sort. */
@@ -97,6 +100,13 @@ fun ChatListPane(
     selectedKey: String?,
     listState: LazyListState,
     onSelect: (ChatListItem) -> Unit,
+    contacts: ContactsState,
+    /** Every chat whose name the search matched, before the network rail narrows them. */
+    chatRoomIds: Set<String>,
+    /** The found message that's open, to mark it in the results. */
+    openMessage: MessageTarget?,
+    onOpenPerson: (Person) -> Unit,
+    onOpenMessage: (MessageTarget) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)) {
@@ -121,7 +131,7 @@ fun ChatListPane(
         OutlinedTextField(
             value = model.query,
             onValueChange = { model.query = it },
-            placeholder = { Text("Search  (Ctrl+F)", maxLines = 1) },
+            placeholder = { Text("Search chats and messages", maxLines = 1) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             trailingIcon = {
                 if (model.query.isNotEmpty()) {
@@ -134,6 +144,23 @@ fun ChatListPane(
         )
         ActiveFilterLine(model)
 
+        if (model.query.isNotBlank()) {
+            SearchResults(
+                model = model,
+                chats = items,
+                chatRoomIds = chatRoomIds,
+                contacts = contacts,
+                session = session,
+                selectedKey = selectedKey,
+                openMessage = openMessage,
+                onSelect = onSelect,
+                onOpenPerson = onOpenPerson,
+                onOpenMessage = onOpenMessage,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+            return@Column
+        }
+
         // The SDK pages the room list; ask for more near the bottom.
         LaunchedEffect(listState, items.size) {
             snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
@@ -141,7 +168,6 @@ fun ChatListPane(
         }
         when {
             !loaded -> Hint("Loading chats…")
-            items.isEmpty() && model.query.isNotBlank() -> Hint("No chats match \"${model.query}\".")
             items.isEmpty() -> Hint("Nothing here.")
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -159,7 +185,7 @@ fun ChatListPane(
 }
 
 @Composable
-private fun Hint(text: String) {
+internal fun Hint(text: String) {
     Text(
         text,
         modifier = Modifier.padding(16.dp),
@@ -253,7 +279,7 @@ private fun syncLabel(sync: SyncServiceState?, userId: String): String = when (s
 }
 
 @Composable
-private fun ChatRow(item: ChatListItem, session: MatrixSession, selected: Boolean, showNetworks: Boolean, onClick: () -> Unit) {
+internal fun ChatRow(item: ChatListItem, session: MatrixSession, selected: Boolean, showNetworks: Boolean, onClick: () -> Unit) {
     val room = item.primary
     val bg = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
     Row(

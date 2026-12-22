@@ -417,7 +417,7 @@ class SessionController(
                 }
             })
             service.start()
-            _session.value = MatrixSession.start(client, service, scheduledDir, deviceScheduler)
+            _session.value = MatrixSession.start(client, service, scheduledDir, deviceScheduler, sessionManager.searchIndexFiles())
         } catch (e: Exception) {
             _state.update { s -> if (s is AppState.LoggedIn) s.copy(syncState = SyncServiceState.ERROR) else s }
         }

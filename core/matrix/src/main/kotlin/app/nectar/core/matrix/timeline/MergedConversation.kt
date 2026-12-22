@@ -2,6 +2,7 @@ package app.nectar.core.matrix.timeline
 
 import app.nectar.core.matrix.contacts.Network
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +63,13 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
     val entries: StateFlow<List<TimelineEntry>> =
         sources.map(::entriesOf).stateIn(scope, SharingStarted.Eagerly, entriesOf(sources.value))
 
+    /** True unless this shows older history around one message. */
+    val isLive: Boolean get() = parts.all { it.timeline.isLive }
+
+    /** Whether the latest messages are loaded; always true when [isLive]. */
+    val reachedEnd: StateFlow<Boolean> = combine(parts.map { it.timeline.reachedEnd }) { ends -> ends.all { it } }
+        .stateIn(scope, SharingStarted.Eagerly, isLive)
+
     val reachedStart: StateFlow<Boolean> =
         sources.map { s -> s.isNotEmpty() && s.all { it.reachedStart } }
             .stateIn(scope, SharingStarted.Eagerly, sources.value.all { it.reachedStart })
@@ -104,6 +112,15 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
     fun roomOf(ref: EventRef): String? {
         if (!isMerged) return parts.first().roomId
         return entries.value.firstNotNullOfOrNull { e -> (e as? TimelineEntry.Message)?.takeIf { it.id == ref }?.roomId }
+            ?: olderMessages[ref]
+    }
+
+    /** Rooms of messages from further back than [entries], noted by [noteRoom]. */
+    private val olderMessages = ConcurrentHashMap<EventRef, String>()
+
+    /** Says that [ref], picked from a view of older history, is in [roomId], so a reply or edit goes there. */
+    fun noteRoom(ref: EventRef, roomId: String) {
+        olderMessages[ref] = roomId
     }
 
     private fun partOf(ref: EventRef): ConversationTimeline {
@@ -126,6 +143,9 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
         val rooms = MergedTimeline.roomsToPaginate(sources.value)
         parts.filter { it.roomId in rooms }.forEach { it.timeline.paginateBackwards() }
     }
+
+    /** Loads newer messages when this shows older history. */
+    fun paginateForwards() = parts.forEach { it.timeline.paginateForwards() }
 
     suspend fun markAsRead(public: Boolean = true) = parts.forEach { it.timeline.markAsRead(public) }
 

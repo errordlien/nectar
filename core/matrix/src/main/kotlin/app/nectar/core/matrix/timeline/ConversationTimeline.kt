@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,6 +68,8 @@ class ConversationTimeline internal constructor(
     private val room: Room,
     private val timeline: Timeline,
     private val ownUserId: String,
+    /** False for a view of older history around one message; see [paginateForwards]. */
+    val isLive: Boolean,
     private val onClosed: (ConversationTimeline) -> Unit,
 ) : AutoCloseable {
 
@@ -83,6 +86,11 @@ class ConversationTimeline internal constructor(
 
     private val _reachedStart = MutableStateFlow(false)
     val reachedStart: StateFlow<Boolean> = _reachedStart.asStateFlow()
+
+    private val _reachedEnd = MutableStateFlow(isLive)
+
+    /** Always true for a live timeline; otherwise whether the latest message is loaded. */
+    val reachedEnd: StateFlow<Boolean> = _reachedEnd.asStateFlow()
 
     private val members = java.util.concurrent.ConcurrentHashMap<String, MemberInfo>()
 
@@ -113,7 +121,8 @@ class ConversationTimeline internal constructor(
                 diffs.trySend(diff)
             }
         })
-        handles += timeline.subscribeToBackPaginationStatus(object : PaginationStatusListener {
+        // Only live timelines report this; paginate() keeps track for the others.
+        if (isLive) handles += timeline.subscribeToBackPaginationStatus(object : PaginationStatusListener {
             override fun onUpdate(status: PaginationStatus) {
                 when (status) {
                     is PaginationStatus.Idle -> {
@@ -148,11 +157,34 @@ class ConversationTimeline internal constructor(
     /** Loads older history. Safe to call repeatedly; the SDK de-duplicates. */
     fun paginateBackwards(count: Int = 30) {
         if (_reachedStart.value) return
+        if (!isLive) return paginate(_reachedStart) { timeline.paginateBackwards(count.toUShort()) }
         scope.launch {
             try {
                 timeline.paginateBackwards(count.toUShort())
             } catch (_: Exception) {
                 // Status listener goes back to idle; the user can scroll to try again.
+            }
+        }
+    }
+
+    /** Loads newer messages after an older part of the history. Nothing to do for a live timeline. */
+    fun paginateForwards(count: Int = 30) {
+        if (!_reachedEnd.value) paginate(_reachedEnd) { timeline.paginateForwards(count.toUShort()) }
+    }
+
+    /** One request at a time in either direction; [load] returns whether it hit the end, kept in [ended]. */
+    private fun paginate(ended: MutableStateFlow<Boolean>, load: suspend () -> Boolean) {
+        if (!_paginating.compareAndSet(expect = false, update = true)) return
+        scope.launch {
+            try {
+                ended.value = load()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The screen asks again while it's scrolled there; don't spin while offline.
+                delay(RETRY_PAUSE_MS)
+            } finally {
+                _paginating.value = false
             }
         }
     }
@@ -476,4 +508,8 @@ class ConversationTimeline internal constructor(
         isDirect = isDirect,
         memberCount = joinedMembersCount.toLong(),
     )
+
+    private companion object {
+        const val RETRY_PAUSE_MS = 3_000L
+    }
 }

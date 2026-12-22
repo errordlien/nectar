@@ -244,6 +244,22 @@ internal object TimelineMapper {
         else -> null
     }
 
+    /** What a found message says: its text, or the file name and caption the search matched. */
+    fun searchText(content: TimelineItemContent): String? {
+        val kind = (content as? TimelineItemContent.MsgLike)?.content?.kind
+        val type = (kind as? MsgLikeKind.Message)?.content?.msgType
+        fun file(icon: String, name: String, caption: String?) = "$icon ${if (caption.isNullOrBlank()) name else "$caption ($name)"}"
+        return when {
+            type is MessageType.Image -> file("📷", type.content.filename, type.content.caption)
+            type is MessageType.Video -> file("🎬", type.content.filename, type.content.caption)
+            type is MessageType.Audio && type.content.voice == null -> file("🎵", type.content.filename, type.content.caption)
+            type is MessageType.File -> file("📎", type.content.filename, type.content.caption)
+            kind is MsgLikeKind.Sticker -> kind.body
+            kind is MsgLikeKind.Redacted || kind is MsgLikeKind.UnableToDecrypt -> null
+            else -> previewText(content)
+        }
+    }
+
     private fun noticeText(content: TimelineItemContent, sender: String): String = when (content) {
         is TimelineItemContent.RoomMembership -> {
             val who = content.userDisplayName ?: content.userId

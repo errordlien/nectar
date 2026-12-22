@@ -10,6 +10,8 @@ import app.nectar.core.matrix.rooms.RoomController
 import app.nectar.core.matrix.rooms.RoomListRepository
 import app.nectar.core.matrix.scheduling.DeviceScheduler
 import app.nectar.core.matrix.scheduling.MessageScheduler
+import app.nectar.core.matrix.search.MessageSearch
+import app.nectar.core.matrix.search.SearchIndexFiles
 import app.nectar.core.matrix.security.SecurityManager
 import app.nectar.core.matrix.timeline.ConversationTimeline
 import java.io.File
@@ -31,6 +33,7 @@ import org.matrix.rustcomponents.sdk.PowerLevels
 import org.matrix.rustcomponents.sdk.TimelineConfiguration
 import org.matrix.rustcomponents.sdk.TimelineFilter
 import org.matrix.rustcomponents.sdk.TimelineFocus
+import uniffi.matrix_sdk_ui.TimelineEventFocusThreadMode
 import uniffi.matrix_sdk_ui.TimelineReadReceiptTracking
 import org.matrix.rustcomponents.sdk.RoomPreset
 import org.matrix.rustcomponents.sdk.RoomVisibility
@@ -49,6 +52,7 @@ class MatrixSession private constructor(
     val rooms: RoomListRepository,
     /** Send-later queue for this account. */
     val scheduler: MessageScheduler,
+    searchIndexFiles: SearchIndexFiles?,
 ) : AutoCloseable {
 
     val userId: String = client.userId()
@@ -63,6 +67,9 @@ class MatrixSession private constructor(
     /** Places and joins calls in Matrix chats. */
     val matrixCalls = MatrixCalls(client, rooms, userId)
 
+    /** Finds messages by what they say, in every chat. */
+    val search = MessageSearch(client, userId, searchIndexFiles)
+
     /** Your own profile, blocked users, and the user directory. */
     val account = Account(client)
 
@@ -76,14 +83,25 @@ class MatrixSession private constructor(
     // Closed with the session so no timeline outlives a logout.
     private val conversations = Collections.newSetFromMap(ConcurrentHashMap<ConversationTimeline, Boolean>())
 
-    /** Opens the live timeline for [roomId]. The caller must close it. */
-    suspend fun openConversation(roomId: String): ConversationTimeline {
+    /**
+     * Opens the live timeline for [roomId], or with [aroundEventId] the part of
+     * its history around that message (needs the server). The caller must close it.
+     */
+    suspend fun openConversation(roomId: String, aroundEventId: String? = null): ConversationTimeline {
         rooms.subscribe(listOf(roomId))
         val room = rooms.room(roomId)
         // Track receipts on messages so bubbles can show who has read them.
         val timeline = room.timelineWithConfiguration(
             TimelineConfiguration(
-                focus = TimelineFocus.Live(hideThreadedEvents = false),
+                focus = if (aroundEventId == null) {
+                    TimelineFocus.Live(hideThreadedEvents = false)
+                } else {
+                    TimelineFocus.Event(
+                        eventId = aroundEventId,
+                        numContextEvents = CONTEXT_EVENTS,
+                        threadMode = TimelineEventFocusThreadMode.Automatic(hideThreadedEvents = false),
+                    )
+                },
                 filter = TimelineFilter.All,
                 internalIdPrefix = null,
                 dateDividerMode = DateDividerMode.DAILY,
@@ -94,7 +112,7 @@ class MatrixSession private constructor(
                 reportUtds = false,
             ),
         )
-        val conversation = ConversationTimeline(room, timeline, userId) { conversations.remove(it) }
+        val conversation = ConversationTimeline(room, timeline, userId, isLive = aroundEventId == null) { conversations.remove(it) }
         conversations += conversation
         try {
             conversation.start()
@@ -199,6 +217,7 @@ class MatrixSession private constructor(
     }
 
     override fun close() {
+        search.close()
         account.close()
         security.close()
         calls.close()
@@ -212,17 +231,20 @@ class MatrixSession private constructor(
     }
 
     companion object {
+        private val CONTEXT_EVENTS: UShort = 40u
         private const val SEND_QUEUE_RETRY_DELAY_MS = 10_000L
 
         /**
          * @param scheduledDir where send-later keeps its queue (one file per account)
          * @param deviceScheduler wakes the app for messages the server can't hold
+         * @param searchIndexFiles where message search remembers what it has indexed
          */
         suspend fun start(
             client: Client,
             syncService: SyncService,
             scheduledDir: File,
             deviceScheduler: DeviceScheduler,
+            searchIndexFiles: SearchIndexFiles?,
         ): MatrixSession {
             val rooms = RoomListRepository(syncService.roomListService())
             try {
@@ -232,7 +254,7 @@ class MatrixSession private constructor(
                 throw t
             }
             val scheduler = MessageScheduler(client, scheduledDir, deviceScheduler)
-            val session = MatrixSession(client, rooms, scheduler)
+            val session = MatrixSession(client, rooms, scheduler, searchIndexFiles)
             session.watchSendQueues()
             try {
                 session.security.start()
