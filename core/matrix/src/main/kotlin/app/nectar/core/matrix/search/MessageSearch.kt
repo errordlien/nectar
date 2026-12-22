@@ -71,7 +71,18 @@ class MessageSearch internal constructor(
     val state: StateFlow<MessageSearchState> = _state.asStateFlow()
 
     init {
-        scope.launch { query.collectLatest(::run) }
+        scope.launch {
+            query.collectLatest { text ->
+                try {
+                    run(text)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Search breaking mustn't take the app down, or stop the next search.
+                    _state.update { MessageSearchState(query = text, endReached = true, failed = true, indexing = it.indexing) }
+                }
+            }
+        }
     }
 
     /** Searches for [text] as it's typed; blank or a single letter clears the results. */

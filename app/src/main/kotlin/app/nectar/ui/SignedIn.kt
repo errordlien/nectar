@@ -106,7 +106,8 @@ private enum class Tab(val label: String, val icon: ImageVector, val selectedIco
 /**
  * Screens pushed over the tabs, as strings so the stack survives process
  * death in saved state: `room:<id>` (or `room:<id>|<event id>|<time>` to open
- * at a found message), `details:<id>`, `scheduled:<id>`, `start`, `share` (picking a chat for something shared from another app).
+ * at a found message), `details:<id>`, `scheduled:<id>`, `start`, `share`
+ * (picking a chat for something shared from another app).
  */
 private object Route {
     fun room(id: String) = "room:$id"
