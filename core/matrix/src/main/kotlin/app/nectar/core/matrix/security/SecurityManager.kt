@@ -126,6 +126,8 @@ class SecurityManager(private val client: Client) : AutoCloseable {
         handles += encryption.verificationStateListener(object : VerificationStateListener {
             override fun onUpdate(status: VerificationState) {
                 _state.update { it.copy(device = status.toTrust()) }
+                // The account's identity may only have arrived now.
+                scope.launch { verification.attach() }
             }
         })
         handles += encryption.recoveryStateListener(object : RecoveryStateListener {

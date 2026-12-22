@@ -12,7 +12,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -24,6 +28,7 @@ import app.nectar.core.matrix.security.VerificationStep
 import app.nectar.core.matrix.security.VerificationTarget
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.delay
 
 /** Emoji (SAS) verification, for this device or for a contact, in either direction. */
 @Composable
@@ -47,11 +52,12 @@ internal fun VerificationScreen(flow: VerificationFlow, onClose: () -> Unit) {
                     Waiting(
                         when (val t = s.target) {
                             VerificationTarget.ThisDevice ->
-                                "Open Element (or another Matrix app) on a device where you're signed in, and " +
-                                    "accept the verification request there."
+                                "Open Nectar or Element on a device where you're signed in, and accept the " +
+                                    "verification request there."
                             is VerificationTarget.User -> "Waiting for ${t.userId} to accept on their device."
                         },
                     )
+                    AskAgain(flow)
                     OutlinedButton(onClick = close) { Text("Cancel") }
                 }
                 is VerificationStep.Incoming -> {
@@ -118,6 +124,23 @@ internal fun VerificationScreen(flow: VerificationFlow, onClose: () -> Unit) {
 private fun Waiting(text: String) {
     CircularProgressIndicator()
     Text(text, textAlign = TextAlign.Center)
+}
+
+/** Shown when a request goes unanswered: a device that was closed can miss the first one. */
+@Composable
+private fun AskAgain(flow: VerificationFlow) {
+    var waited by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(10_000)
+        waited = true
+    }
+    if (!waited) return
+    Text(
+        "Nothing there? Keep the app open on the other device and ask again.",
+        style = MaterialTheme.typography.bodySmall,
+        textAlign = TextAlign.Center,
+    )
+    Button(onClick = flow::askAgain) { Text("Ask again") }
 }
 
 @Composable

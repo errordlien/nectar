@@ -5,6 +5,8 @@ import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.core.matrix.SessionStore
 import app.nectar.core.matrix.StoredSession
 import app.nectar.core.matrix.scheduling.DeviceScheduler
+import app.nectar.core.matrix.security.DeviceTrust
+import app.nectar.core.matrix.security.VerificationStep
 import app.nectar.core.matrix.timeline.ConversationTimeline
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.core.matrix.timeline.SendState
@@ -25,12 +27,14 @@ import org.matrix.rustcomponents.sdk.initPlatform
 
 /**
  * Two people talk over a real Synapse, end-to-end encrypted, through the same
- * core code the apps use. Run by desktop/scripts/live-test.sh, in two steps:
+ * core code the apps use. Run by desktop/scripts/live-test.sh, in steps:
  *
  * - "first" signs both in and leaves their data on disk;
  * - "upgrade" opens that data again. CI runs "first" with the Matrix SDK from
  *   main and "upgrade" with the pull request's, because the SDK converts its
  *   databases when it opens them and people can't go back afterwards.
+ *
+ * "verify" is on its own: someone's PC asks their phone to verify it.
  *
  * Skipped unless NECTAR_LIVE_STEP is set.
  */
@@ -72,6 +76,71 @@ class LiveServerTest {
         bob.close()
     }
 
+    /** A new sign-in asks the phone to verify it while Nectar is open there. */
+    @Test
+    fun verifyWithOpenPhone() = step("verify") {
+        val phone = Person("carol", "phone").signIn()
+        val pc = Person("carol", "pc").signIn()
+        pc.askToVerify()
+        phone.waitForRequest()
+        phone.close()
+        pc.close()
+    }
+
+    /** Nectar isn't running on the phone when the request is sent. */
+    @Test
+    fun verifyWithClosedPhone() = step("verify") {
+        val phone = Person("dave", "phone").signIn()
+        // As people have it. With a recovery key, start-up takes longer to settle.
+        phone.session.security.enableRecovery()
+        val pc = Person("dave", "pc").signIn()
+        delay(3_000)
+        phone.close()
+        pc.askToVerify()
+        phone.reopen().waitForRequest()
+        phone.close()
+        pc.close()
+    }
+
+    /**
+     * Android has paused Nectar on the phone since before the PC signed in.
+     * The phone then hears of the PC and of its request at the same moment,
+     * and drops the request; asking again gets through.
+     */
+    @Test
+    fun verifyWithPausedPhone() = step("verify") {
+        val phone = Person("erin", "phone").signIn()
+        delay(3_000)
+        phone.pause()
+        val pc = Person("erin", "pc").signIn()
+        pc.askToVerify()
+        phone.resume()
+        delay(5_000)
+        if (phone.session.security.verification.step.value !is VerificationStep.Incoming) {
+            pc.session.security.verification.askAgain()
+        }
+        phone.waitForRequest()
+        phone.close()
+        pc.close()
+    }
+
+    private suspend fun Person.askToVerify() {
+        waitFor("$name's PC to know it isn't verified") {
+            session.security.state.first { it.device == DeviceTrust.Unverified && it.hasOtherDevices == true }
+        }
+        session.security.verification.verifyThisDevice()
+        // Long enough for the request to have left.
+        delay(3_000)
+        check(session.security.verification.step.value is VerificationStep.Requesting) {
+            "The PC shows ${session.security.verification.step.value}"
+        }
+    }
+
+    private suspend fun Person.waitForRequest() {
+        withTimeoutOrNull(20_000) { session.security.verification.step.first { it is VerificationStep.Incoming } }
+            ?: throw AssertionError("$name's phone never showed the request; it shows ${session.security.verification.step.value}")
+    }
+
     private suspend fun talk(alice: Person, bob: Person, roomId: String, question: String, answer: String) {
         val aliceChat = alice.session.openConversation(roomId)
         val bobChat = bob.session.openConversation(roomId)
@@ -96,8 +165,7 @@ class LiveServerTest {
 
     private fun step(name: String, block: suspend () -> Unit) {
         assumeTrue("NECTAR_LIVE_STEP isn't $name", System.getenv("NECTAR_LIVE_STEP") == name)
-        System.setProperty("jna.library.path", System.getenv("NECTAR_SDK_LIB_DIR"))
-        initPlatform(TracingConfiguration(LogLevel.WARN, emptyList(), emptyList(), true, null, null), false)
+        sdkReady
         runBlocking { block() }
     }
 
@@ -113,8 +181,8 @@ class LiveServerTest {
         }
     }
 
-    private inner class Person(val name: String) {
-        private val home = dir.resolve(name)
+    private inner class Person(val name: String, device: String = "") {
+        private val home = dir.resolve(name + device)
         private val manager = MatrixSessionManager(
             filesDir = home.resolve("files"),
             cacheDir = home.resolve("cache"),
@@ -148,9 +216,12 @@ class LiveServerTest {
         private suspend fun start(client: Client) {
             this.client = client
             sync = client.syncService().withOfflineMode().finish()
-            sync.start()
             session = MatrixSession.start(client, sync, home.resolve("scheduled"), NoScheduler, manager.searchIndexFiles(), manager.storageEncrypted())
         }
+
+        suspend fun pause() = sync.stop()
+
+        suspend fun resume() = sync.start()
 
         suspend fun close() {
             session.close()
@@ -168,6 +239,14 @@ class LiveServerTest {
         }
         override fun clear() {
             file.delete()
+        }
+    }
+
+    private companion object {
+        /** The SDK can only be set up once per process. */
+        val sdkReady by lazy {
+            System.setProperty("jna.library.path", System.getenv("NECTAR_SDK_LIB_DIR"))
+            initPlatform(TracingConfiguration(LogLevel.WARN, emptyList(), emptyList(), true, null, null), false)
         }
     }
 
