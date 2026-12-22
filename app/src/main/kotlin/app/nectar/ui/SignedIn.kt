@@ -64,6 +64,8 @@ import app.nectar.NectarApplication
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.prefs.AppPrefs
 import app.nectar.calls.ChatCalls
+import app.nectar.calls.matrix.MatrixCallController
+import app.nectar.ui.conversation.CallBanner
 import app.nectar.ui.contacts.ContactsScreen
 import app.nectar.ui.conversation.ConversationScreen
 import app.nectar.ui.conversation.ConversationViewModel
@@ -245,7 +247,15 @@ fun SignedInRoot(
         if (top != null) {
             BackHandler { pop() }
             when {
-                top.startsWith("room:") -> ConversationScreen(
+                top.startsWith("room:") -> {
+                    val calls = (app as NectarApplication).matrixCalls
+                    val rooms by session.rooms.state.collectAsStateWithLifecycle()
+                    val contacts by session.contacts.state.collectAsStateWithLifecycle()
+                    val entries by conversations.entries.collectAsStateWithLifecycle()
+                    val matrixRoom = remember(openRoomId, rooms, contacts, entries) {
+                        openRoomId?.let { ChatCalls.matrixRoom(session, it, entries) }
+                }
+                ConversationScreen(
                     conversations,
                     onBack = ::pop,
                     onOpenScheduled = { openRoomId?.let { push(Route.scheduled(it)) } },
@@ -254,6 +264,10 @@ fun SignedInRoot(
                     callOptions = {
                         openRoomId?.let { ChatCalls.options(app, session, it, conversations.entries.value) } ?: emptyList()
                     },
+                    onVideoCall = matrixRoom?.let { room ->
+                        { context.startActivity(MatrixCallController.intent(context, room, video = true)) }
+                    },
+                    callBanner = { matrixRoom?.let { CallBanner(session.matrixCalls, calls, it) } },
                     onForward = { entry ->
                         // Same picker as "Share via"; back returns to this chat.
                         sharing?.discard()
@@ -262,6 +276,7 @@ fun SignedInRoot(
                         push(Route.SHARE)
                     },
                 )
+                }
                 top.startsWith("details:") -> {
                     val roomId = top.removePrefix("details:")
                     RoomDetailsScreen(

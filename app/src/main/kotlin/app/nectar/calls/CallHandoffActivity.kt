@@ -11,8 +11,9 @@ import app.nectar.core.matrix.calls.CallSignal
 
 /**
  * What a tap on a call notification opens. Draws nothing: it hands straight
- * off to the network's own app (WhatsApp, Signal, Messenger...) to answer a
- * ringing call, or to call back after a missed one, and stops the ring.
+ * off to the network's own app (WhatsApp, Signal, Messenger...), or to
+ * Nectar's own call screen for Matrix, to answer a ringing call or to call
+ * back after a missed one, and stops the ring.
  *
  * It's an activity rather than a direct PendingIntent to the other app so it
  * can stop the ringing, clear the missed call, unlock the phone first, and
@@ -36,20 +37,31 @@ class CallHandoffActivity : ComponentActivity() {
         ) {
             call = call.copy(phase = CallPhase.Missed)
         }
-        val target = app.callRedirector.targetsFor(this, call).firstOrNull() as? RedirectTarget.External
-            ?: return showOptions(call)
+        val target = when (val first = app.callRedirector.targetsFor(this, call).firstOrNull()) {
+            is RedirectTarget.MatrixCall -> {
+                // Our own screen shows over the lock screen; no need to unlock.
+                startActivity(first.intent(this))
+                return done(call)
+            }
+            is RedirectTarget.External -> first.intent
+            else -> return showOptions(call)
+        }
         afterUnlock(onCancelled = ::finish) {
             try {
-                startActivity(target.intent)
+                startActivity(target)
             } catch (_: ActivityNotFoundException) {
                 return@afterUnlock showOptions(call)
             } catch (_: SecurityException) {
                 return@afterUnlock showOptions(call)
             }
-            app.callNotifier.handled(call.roomId)
-            app.callNotifier.clearMissed(call.roomId)
-            finish()
+            done(call)
         }
+    }
+
+    private fun done(call: CallSignal) {
+        app.callNotifier.handled(call.roomId)
+        app.callNotifier.clearMissed(call.roomId)
+        finish()
     }
 
     /** No app to hand off to: show the call screen with the other options. */

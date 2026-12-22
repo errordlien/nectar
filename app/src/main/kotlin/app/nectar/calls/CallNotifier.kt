@@ -38,6 +38,8 @@ enum class CallOutcome { Ringing, Missed, Handled }
 class CallNotifier(
     private val context: Context,
     private val scope: CoroutineScope,
+    /** Already in this room's call, in Nectar: a ring for it is just noise. */
+    private val isInCall: (roomId: String) -> Boolean = { false },
 ) {
     private val manager = NotificationManagerCompat.from(context)
 
@@ -65,6 +67,7 @@ class CallNotifier(
             CallPhase.Ringing -> {
                 // Push and sync can both report the same ring; and a late push
                 // must not re-ring a call that was already answered or missed.
+                if (call.network == CallNetwork.Matrix && isInCall(call.roomId)) return
                 if (call.eventId in _outcomes.value || ringing[call.roomId]?.first?.eventId == call.eventId) return
                 settled.remove(call.roomId)
                 ring(call)
@@ -75,6 +78,7 @@ class CallNotifier(
                 manager.cancel(ringId(call.roomId))
                 postMissed(rang)
             }
+            CallPhase.HandledElsewhere -> if (call.roomId in ringing) handled(call.roomId)
             CallPhase.Missed -> {
                 val rang = ringing.remove(call.roomId)
                 if (rang != null) {
@@ -145,7 +149,8 @@ class CallNotifier(
         val caller = person(call)
         // Full screen (phone locked or idle): our call screen with every option.
         val screen = activityIntent(call, IncomingCallActivity.ACTION_SHOW, id)
-        // Tapping the notification or Answer goes straight to the network's own app.
+        // Tapping the notification or Answer goes straight to the network's own app,
+        // or into the call for Matrix.
         val answer = handoffIntent(call, id + 1)
         val decline = PendingIntent.getBroadcast(
             context,
@@ -180,7 +185,7 @@ class CallNotifier(
                 )
         } else {
             // Android 14+ lets users revoke full-screen intents; fall back to a heads-up.
-            builder.addAction(0, "Dismiss", decline)
+            builder.addAction(0, if (call.canDecline) "Decline" else "Dismiss", decline)
                 .addAction(0, answerLabel(call), answer)
         }
         val notification = builder.build().apply { flags = flags or Notification.FLAG_INSISTENT }
@@ -259,18 +264,21 @@ class CallNotifier(
         val kind = if (call.isVideo) "video call" else "call"
         val where = if (call.isDirect) "" else " in ${call.roomName}"
         return when (call.network) {
-            CallNetwork.Unknown -> "Incoming $kind$where"
+            CallNetwork.Unknown, CallNetwork.Matrix -> "Incoming $kind$where"
             else -> "Incoming ${call.network.displayName} $kind$where. Tap to answer in ${call.network.displayName}."
         }
     }
 
     private fun missedText(call: CallSignal) = when (call.network) {
-        CallNetwork.Unknown -> "Tap to call back."
+        CallNetwork.Unknown, CallNetwork.Matrix -> "Tap to call back."
         else -> "On ${call.network.displayName}. Tap to call back in ${call.network.displayName}."
     }
 
-    private fun answerLabel(call: CallSignal) =
-        if (call.network == CallNetwork.Unknown) "Open" else "Answer in ${call.network.displayName}"
+    private fun answerLabel(call: CallSignal) = when (call.network) {
+        CallNetwork.Unknown -> "Open"
+        CallNetwork.Matrix -> "Answer"
+        else -> "Answer in ${call.network.displayName}"
+    }
 
     private fun createChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
