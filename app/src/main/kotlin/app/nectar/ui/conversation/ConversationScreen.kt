@@ -175,6 +175,7 @@ import app.nectar.core.matrix.timeline.AttachmentKind
 import app.nectar.core.matrix.timeline.EventRef
 import app.nectar.core.matrix.timeline.MemberInfo
 import app.nectar.core.matrix.timeline.MessageBody
+import app.nectar.core.matrix.timeline.PhotoAlbums
 import app.nectar.core.matrix.timeline.ReplyPreview
 import app.nectar.core.matrix.timeline.SendState
 import app.nectar.core.matrix.timeline.TextStyle
@@ -226,6 +227,8 @@ fun ConversationScreen(
     onForward: (TimelineEntry.Message) -> Unit = {},
 ) {
     val entries by viewModel.entries.collectAsStateWithLifecycle()
+    /** What the chat draws: [entries] with photos sent together as one row. */
+    val rows = remember(entries) { PhotoAlbums.group(entries) }
     val info by viewModel.info.collectAsStateWithLifecycle()
     val paginating by viewModel.paginating.collectAsStateWithLifecycle()
     val reachedStart by viewModel.reachedStart.collectAsStateWithLifecycle()
@@ -298,7 +301,7 @@ fun ConversationScreen(
         }
     }
     fun scrollTo(eventId: String) {
-        val reversedIndex = entries.asReversed().indexOfFirst { it is TimelineEntry.Message && it.id == EventRef.Remote(eventId) }
+        val reversedIndex = rows.asReversed().indexOfFirst { it is TimelineEntry.Message && it.shows(EventRef.Remote(eventId)) }
         if (reversedIndex >= 0) scope.launch { listState.animateScrollToItem(reversedIndex) } else toast("That message is further back")
     }
 
@@ -439,7 +442,7 @@ fun ConversationScreen(
             callBanner()
             Box(Modifier.weight(1f)) {
                 Timeline(
-                    entries = entries,
+                    entries = rows,
                     listState = listState,
                     isDirect = info?.isDirect == true,
                     paginating = paginating,
@@ -617,7 +620,7 @@ private fun Timeline(
             last >= listState.layoutInfo.totalItemsCount - 5
         }.distinctUntilChanged().collect { nearTop -> if (nearTop && !reachedStart) onLoadOlder() }
     }
-    LaunchedEffect(listState, entries.lastOrNull()?.key) {
+    LaunchedEffect(listState, entries.lastOrNull()?.let { (it as? TimelineEntry.Message)?.latestKey ?: it.key }) {
         if (target != null) return@LaunchedEffect
         if (listState.firstVisibleItemIndex <= 1) {
             if (entries.isNotEmpty()) listState.animateScrollToItem(0)
@@ -650,12 +653,13 @@ private fun Timeline(
                         isDirect = isDirect,
                         joinsOlder = joinsOlder,
                         joinsNewer = joinsNewer,
-                        isRead = entry.isOwn && index >= newestReadIndex,
+                        // An album is read once its last photo is.
+                        isRead = entry.isOwn && (index > newestReadIndex || index == newestReadIndex && (entry.album.lastOrNull() ?: entry).readBy.isNotEmpty()),
                         highlighted = index == targetIndex,
                         viewModel = viewModel,
                         onReact = { onReact(entry, it) },
-                        onLongPress = { onLongPress(entry) },
-                        onSwipeReply = { onSwipeReply(entry) },
+                        onLongPress = { photo -> onLongPress(photo ?: entry.album.firstOrNull() ?: entry) },
+                        onSwipeReply = { onSwipeReply(entry.album.firstOrNull() ?: entry) },
                         onOpenAttachment = onOpenAttachment,
                         onOpenUser = onOpenUser,
                         onJumpToReply = onJumpToReply,
@@ -732,7 +736,8 @@ private fun MessageRow(
     highlighted: Boolean,
     viewModel: ConversationViewModel,
     onReact: (String) -> Unit,
-    onLongPress: () -> Unit,
+    /** With the photo that was pressed, in an album. */
+    onLongPress: (TimelineEntry.Message?) -> Unit,
     onSwipeReply: () -> Unit,
     onOpenAttachment: (MessageBody.Attachment) -> Unit,
     onOpenUser: (String) -> Unit,
@@ -816,7 +821,7 @@ private fun MessageRow(
                 if (bigEmoji) {
                     Column(
                         horizontalAlignment = if (own) Alignment.End else Alignment.Start,
-                        modifier = Modifier.combinedClickable(onClick = {}, onLongClick = onLongPress),
+                        modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { onLongPress(null) }),
                     ) {
                         if (!own && !isDirect && !joinsOlder) SenderName(entry)
                         Text((entry.body as MessageBody.Text).body, fontSize = 40.sp, lineHeight = 48.sp)
@@ -833,12 +838,12 @@ private fun MessageRow(
                             .combinedClickable(
                                 onClick = {
                                     when (val b = entry.body) {
-                                        is MessageBody.Attachment -> onOpenAttachment(b)
+                                        is MessageBody.Attachment -> if (entry.album.isEmpty()) onOpenAttachment(b)
                                         is MessageBody.Location -> b.point?.let { openLocation(context, it, b.description) }
                                         else -> Unit
                                     }
                                 },
-                                onLongClick = onLongPress,
+                                onLongClick = { onLongPress(null) },
                                 onLongClickLabel = "Message options",
                             ),
                     ) {
@@ -881,6 +886,13 @@ private fun MessageRow(
                                         dismissButton = { TextButton(onClick = { confirmEndPoll = false }) { Text("Cancel") } },
                                     )
                                 }
+                            } else if (entry.album.isNotEmpty()) {
+                                PhotoAlbum(
+                                    entry.album,
+                                    showAll = highlighted,
+                                    onOpen = onOpenAttachment,
+                                    onLongPress = { onLongPress(it) },
+                                )
                             } else {
                                 MessageContent(entry.body, textColor)
                             }

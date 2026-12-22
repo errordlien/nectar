@@ -446,6 +446,11 @@ preview until Send, and the text typed with them becomes the caption
   so it's held until the copy is done.
 - **Windows:** `ui/StagedFiles` does the same for uploads, drops, the GIF
   search and Ctrl+V of a picture or files.
+- **Albums:** each file is its own message, because bridges don't carry Matrix
+  galleries (MSC4274). Core's `PhotoAlbums` folds photos and videos one person
+  sent within a minute of each other into one timeline row, which
+  `ui/.../PhotoAlbum` draws as a grid on both platforms. Tap, reply, react,
+  forward and delete still act on a single photo.
 - Keyboard stickers go out as images (`m.image`), not `m.sticker`. Scheduled
   messages are still text only.
 - Android plays GIF and animated WebP through `ui/media/AnimatedImage`

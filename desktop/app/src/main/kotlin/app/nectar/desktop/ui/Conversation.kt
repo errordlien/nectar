@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Schedule
@@ -116,6 +117,7 @@ import app.nectar.core.matrix.timeline.MergedConversation
 import app.nectar.core.matrix.timeline.SendRoute
 import app.nectar.core.matrix.timeline.EventRef
 import app.nectar.core.matrix.timeline.MessageBody
+import app.nectar.core.matrix.timeline.PhotoAlbums
 import app.nectar.core.matrix.timeline.SendState
 import app.nectar.core.matrix.timeline.TextStyle
 import app.nectar.core.matrix.timeline.ReplyPreview
@@ -417,7 +419,7 @@ private fun Timeline(
     val reachedStart by conversation.reachedStart.collectAsState()
     val typing by conversation.typing.collectAsState()
     // Newest at the bottom: a reversed list in a reverse layout sticks to the end.
-    val reversed = remember(entries) { entries.asReversed() }
+    val reversed = remember(entries) { PhotoAlbums.group(entries).asReversed() }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var deleting by remember(conversation) { mutableStateOf<TimelineEntry.Message?>(null) }
@@ -432,7 +434,8 @@ private fun Timeline(
         listState.scrollToItem(targetIndex, -listState.layoutInfo.viewportSize.height / 3)
         placed = true
     }
-    LaunchedEffect(conversation, reversed.size, placed) {
+    // The number of messages, not rows: photos can load without adding a row.
+    LaunchedEffect(conversation, entries.size, placed) {
         if (!placed) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .collect { last -> if (!reachedStart && last >= reversed.size - 5) conversation.paginateBackwards() }
@@ -440,7 +443,7 @@ private fun Timeline(
     if (target == null) {
         LaunchedEffect(conversation, entries.lastOrNull()?.key) { conversation.markAsRead() }
     } else {
-        LaunchedEffect(conversation, reversed.size, placed, reachedEnd) {
+        LaunchedEffect(conversation, entries.size, placed, reachedEnd) {
             if (!placed) return@LaunchedEffect
             snapshotFlow { listState.firstVisibleItemIndex to (listState.isScrollInProgress && !listState.canScrollBackward) }
                 .collect { (first, atEnd) ->
@@ -606,8 +609,12 @@ private fun MessageBubble(
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     var picker by remember { mutableStateOf(false) }
-    fun react(key: String) = scope.launch { runCatching { conversation.toggleReaction(message.id, key) } }
-    val forward = LocalForwardMessage.current?.takeIf { Forwarding.canForward(message) }
+    // In an album the toolbar acts on the photo last pointed at.
+    var pointedAt by remember(message.key) { mutableStateOf<String?>(null) }
+    val target = message.album.firstOrNull { it.key == pointedAt } ?: message.album.firstOrNull() ?: message
+    fun react(key: String) = scope.launch { runCatching { conversation.toggleReaction(target.id, key) } }
+    val forward = LocalForwardMessage.current?.takeIf { Forwarding.canForward(target) }
+    var saveStatus by remember(message.key) { mutableStateOf<String?>(null) }
 
     Row(
         Modifier
@@ -624,14 +631,28 @@ private fun MessageBubble(
             Box(Modifier.padding(horizontal = 6.dp)) {
                 if (hovered || picker) {
                     HoverToolbar(
-                        message = message,
+                        message = target,
                         onQuickReact = { react(it) },
                         onMoreReactions = { picker = true },
-                        onReply = { onReply(message) },
-                        onEdit = { onEdit(message) },
-                        onCopy = { plainText(message.body)?.let(::copyToClipboard) },
-                        onDelete = { onDelete(message) },
-                        onForward = forward?.let { f -> { f(message) } },
+                        onReply = { onReply(target) },
+                        onEdit = { onEdit(target) },
+                        onCopy = { plainText(target.body)?.let(::copyToClipboard) },
+                        onDelete = { onDelete(target) },
+                        onForward = forward?.let { f -> { f(target) } },
+                        // Other files have a Save button under them.
+                        onSave = (target.body as? MessageBody.Attachment)?.takeIf { message.album.isNotEmpty() }?.let { photo ->
+                            {
+                                chooseSaveFile(photo.filename)?.let { file ->
+                                    saveStatus = "Saving…"
+                                    scope.launch {
+                                        saveStatus = runCatching {
+                                            val bytes = session.media.content(photo.media)
+                                            withContext(Dispatchers.IO) { file.writeBytes(bytes) }
+                                        }.fold({ "Saved to ${file.name}" }, { "Couldn't save: ${it.message}" })
+                                    }
+                                }
+                            }
+                        },
                     )
                 }
                 DropdownMenu(expanded = picker, onDismissRequest = { picker = false }) {
@@ -697,7 +718,18 @@ private fun MessageBubble(
                             }
                         }
                     }
-                    MessageContent(session, conversation, message)
+                    if (message.album.isNotEmpty()) {
+                        PhotoAlbum(
+                            session.media,
+                            message.album,
+                            pointedAt = target.key.takeIf { hovered },
+                            onPointAt = { pointedAt = it.key },
+                            onOpen = { photo -> scope.launch { openWithSystem(session, photo.media, photo.filename) } },
+                        )
+                        saveStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+                    } else {
+                        MessageContent(session, conversation, message)
+                    }
                     val meta = buildString {
                         if (own || grouped) append(formatTime(message.timestampMillis))
                         if (message.isEdited) append(if (isEmpty()) "edited" else " · edited")
@@ -762,6 +794,7 @@ private fun HoverToolbar(
     onCopy: () -> Unit,
     onDelete: () -> Unit,
     onForward: (() -> Unit)?,
+    onSave: (() -> Unit)?,
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
@@ -782,6 +815,7 @@ private fun HoverToolbar(
             if (message.id is EventRef.Remote) ToolbarIcon(Icons.AutoMirrored.Filled.Reply, "Reply", onReply)
             if (message.isEditable) ToolbarIcon(Icons.Default.Edit, "Edit", onEdit)
             if (onForward != null) ToolbarIcon(Icons.AutoMirrored.Filled.Forward, "Forward", onForward)
+            if (onSave != null) ToolbarIcon(Icons.Default.Download, "Save", onSave)
             if (plainText(message.body) != null) ToolbarIcon(Icons.Default.ContentCopy, "Copy text", onCopy)
             if (message.isOwn && message.body != MessageBody.Redacted) ToolbarIcon(Icons.Default.Delete, "Delete", onDelete)
         }
