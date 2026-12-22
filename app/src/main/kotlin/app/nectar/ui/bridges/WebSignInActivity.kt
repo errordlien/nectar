@@ -4,12 +4,15 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
@@ -46,7 +49,9 @@ import org.json.JSONObject
  * the cookies it asked for, so nobody has to copy cookies from a desktop
  * browser. The page is the real site (Messenger, Instagram, LinkedIn); Nectar
  * only reads the cookies, the localStorage keys and request headers the
- * bridge's cookie step names, and only for its domains.
+ * bridge's cookie step names, and only for its domains. The address of the
+ * page is always shown, and the site's session is wiped from Nectar at the
+ * end, as only the bridge needs it.
  *
  * Returns the step's field values once every required one is filled.
  */
@@ -59,18 +64,21 @@ class WebSignInActivity : ComponentActivity() {
     private var finishing = false
     private var pageProgress by mutableStateOf(0)
     private var status by mutableStateOf("")
+    private var host by mutableStateOf("")
+    private val origins = mutableSetOf<String>()
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        stepUrl = intent.getStringExtra(EXTRA_URL) ?: return finish()
+        stepUrl = intent.getStringExtra(EXTRA_URL)?.takeIf { it.startsWith("https://") } ?: return finish()
+        host = shownHost(stepUrl)
         val fields = parseFields(intent.getStringExtra(EXTRA_FIELDS) ?: "[]")
         collector = CookieCollector(fields)
         val title = intent.getStringExtra(EXTRA_TITLE) ?: "Sign in"
         if (savedInstanceState == null) {
             // A fresh sign-in: old sessions in Nectar's web views would log
             // the bridge in as whoever used them last.
-            CookieManager.getInstance().removeAllCookies(null)
+            forgetSites()
         }
         setContent {
             NectarTheme {
@@ -80,7 +88,7 @@ class WebSignInActivity : ComponentActivity() {
                             title = {
                                 Column {
                                     Text(title)
-                                    if (status.isNotEmpty()) Text(status, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+                                    Text(status.ifEmpty { "🔒 $host" }, maxLines = 1, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
                                 }
                             },
                             navigationIcon = { IconButton(onClick = { finish() }) { Icon(Icons.Filled.Close, "Cancel") } },
@@ -109,6 +117,16 @@ class WebSignInActivity : ComponentActivity() {
                 // Only reads the headers the bridge asked for; the request goes on unchanged.
                 synchronized(collector) { collector.addRequest(request.url.toString(), request.requestHeaders) }
                 return null
+            }
+
+            // The site's own app links (intent:, fb-messenger:) would leave the sign-in.
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                request.url.scheme != "https"
+
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                host = shownHost(url)
+                val uri = Uri.parse(url)
+                if (uri.scheme == "https") origins += "https://${uri.authority}"
             }
 
             override fun onPageFinished(view: WebView, url: String) = check()
@@ -172,9 +190,23 @@ class WebSignInActivity : ComponentActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        webView?.destroy()
+        webView?.apply {
+            if (isFinishing) clearCache(true)
+            destroy()
+        }
         webView = null
+        if (isFinishing) forgetSites()
         super.onDestroy()
+    }
+
+    /** Clears what the sites left behind; the calls page keeps its settings in the same storage. */
+    private fun forgetSites() {
+        CookieManager.getInstance().run {
+            removeAllCookies(null)
+            flush()
+        }
+        origins.forEach(WebStorage.getInstance()::deleteOrigin)
+        origins.clear()
     }
 
     /** Launches the sign-in for a cookie step; the result is the field values, or null when cancelled. */
@@ -201,8 +233,15 @@ class WebSignInActivity : ComponentActivity() {
         private const val EXTRA_USER_AGENT = "userAgent"
         private const val EXTRA_FIELDS = "fields"
         private const val EXTRA_RESULT = "values"
+        private const val MAX_HOST = 32
         private const val POLL_MS = 1_000L
         private const val SETTLE_MS = 1_500L
+
+        /** The end of a long name is the part that says whose site it is. */
+        internal fun shownHost(url: String): String {
+            val host = Uri.parse(url).host ?: return "?"
+            return if (host.length <= MAX_HOST) host else "…" + host.takeLast(MAX_HOST)
+        }
 
         internal fun fieldsJson(fields: List<CookieField>): String = JSONArray(
             fields.map { f ->

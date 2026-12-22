@@ -434,9 +434,14 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         timeline?.loadReplyDetails(quoted)
     }
 
-    /** Link preview for [url] from the homeserver, cached for this screen. Null if none or turned off. */
-    suspend fun linkPreview(url: String): LinkPreview? {
-        if (!prefs.state.value.showLinkPreviews) return null
+    /**
+     * Link preview for [url] in [message] from the homeserver, cached for this
+     * screen. Null if there's none, or it's turned off for this kind of chat.
+     */
+    suspend fun linkPreview(message: TimelineEntry.Message, url: String): LinkPreview? {
+        val choice = prefs.state.value
+        if (!choice.showLinkPreviews) return null
+        if (!choice.previewsInEncryptedChats && inEncryptedChat(message)) return null
         previews[url]?.let { return it.takeIf { p -> !p.isEmpty } }
         val s = session ?: return null
         val preview = try {
@@ -448,6 +453,12 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         }
         previews[url] = preview
         return preview.takeIf { !it.isEmpty }
+    }
+
+    /** True unless the chat is known not to be encrypted. */
+    private suspend fun inEncryptedChat(message: TimelineEntry.Message): Boolean {
+        val roomId = message.roomId ?: partOf(message.id)?.roomId ?: return true
+        return session?.isEncrypted(roomId) ?: true
     }
 
     /** Edits your own message. */

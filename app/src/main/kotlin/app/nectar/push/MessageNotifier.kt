@@ -281,6 +281,8 @@ class MessageNotifier(private val context: Context) {
             .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
             .setShowsUserInterface(false)
             .setAllowGeneratedReplies(true)
+            // From the lock screen, only after unlocking (Android 12 and later).
+            .setAuthenticationRequired(true)
             .build()
     }
 
