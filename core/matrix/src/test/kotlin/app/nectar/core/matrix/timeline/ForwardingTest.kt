@@ -24,4 +24,18 @@ class ForwardingTest {
         assertEquals(120, long.length)
         assertTrue(long.endsWith(".pdf"))
     }
+
+    @Test
+    fun replyQuotesAreDroppedButFormattingKept() {
+        val reply = MessageBody.Text(
+            "> <@ana:example.org> lunch?\n\nyes **please**",
+            html = "<mx-reply><blockquote>lunch?</blockquote></mx-reply>yes <strong>please</strong>",
+        )
+        val forwarded = Forwarding.withoutReplyFallback(reply)
+        assertEquals("yes **please**", forwarded.body)
+        assertEquals("yes <strong>please</strong>", forwarded.html)
+
+        val plain = MessageBody.Text("> quoting is fine", html = "<blockquote>quoting is fine</blockquote>")
+        assertEquals(plain, Forwarding.withoutReplyFallback(plain))
+    }
 }

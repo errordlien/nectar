@@ -22,5 +22,24 @@ object Forwarding {
         return if (ext == null) clean.take(MAX_NAME) else clean.take(MAX_NAME - ext.length - 1) + "." + ext
     }
 
+    /**
+     * [text] without the quote of the message it replied to. Replies from
+     * some clients carry that quote inline (an `<mx-reply>` block in the HTML,
+     * "> " lines at the start of the body); a forward isn't a reply, so it goes.
+     */
+    fun withoutReplyFallback(text: MessageBody.Text): MessageBody.Text {
+        val html = text.html ?: return text
+        if (!MX_REPLY.containsMatchIn(html)) return text
+        val lines = text.body.lines()
+        val body = if (lines.firstOrNull()?.startsWith("> ") == true) {
+            lines.dropWhile { it.startsWith(">") }.dropWhile { it.isBlank() }.joinToString("\n")
+        } else {
+            text.body
+        }
+        return text.copy(body = body, html = html.replace(MX_REPLY, "").trim().ifBlank { null })
+    }
+
+    private val MX_REPLY = Regex("<mx-reply>.*?</mx-reply>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+
     private const val MAX_NAME = 120
 }
