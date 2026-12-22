@@ -116,6 +116,11 @@ class DesktopNotifier(
         return true
     }
 
+    /** A pop-up about Nectar itself; clicking it opens the window. */
+    fun showAppNotice(title: String, body: String) {
+        tray?.sendNotification(Notification(title, body, Notification.Type.None))
+    }
+
     private fun show(notification: PushNotification, lowPriority: Boolean) {
         val tray = tray ?: return
         // The chat is on screen: the message is already visible.

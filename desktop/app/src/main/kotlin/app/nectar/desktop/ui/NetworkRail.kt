@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -76,6 +77,7 @@ fun NetworkRail(
     onVerify: () -> Unit,
     onShowNotifications: () -> Unit,
     onShowSettings: () -> Unit,
+    onShowUpdates: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -122,16 +124,18 @@ fun NetworkRail(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            UpdateRailButton(onShowUpdates)
             ToolButton(Icons.Default.Search, "Jump to a chat  (Ctrl+K)", onQuickSwitch)
             ToolButton(Icons.Default.Schedule, "Scheduled messages", onShowScheduled)
             ToolButton(Icons.Default.Keyboard, "Keyboard shortcuts  (Ctrl+/)", onShowShortcuts)
             var menu by remember { mutableStateOf(false) }
             Box {
-                ToolButton(Icons.Default.Settings, "Settings") { menu = true }
+                ToolButton(Icons.Default.Settings, "Settings", onClick = { menu = true })
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Verify this PC") }, onClick = { menu = false; onVerify() })
                     DropdownMenuItem(text = { Text("Notifications") }, onClick = { menu = false; onShowNotifications() })
                     DropdownMenuItem(text = { Text("Sending, emoji and GIFs") }, onClick = { menu = false; onShowSettings() })
+                    DropdownMenuItem(text = { Text("Updates") }, onClick = { menu = false; onShowUpdates() })
                     DropdownMenuItem(
                         text = { Text(if (signingOut) "Signing out…" else "Sign out") },
                         enabled = !signingOut,
@@ -200,7 +204,12 @@ private fun RailButton(
 }
 
 @Composable
-private fun ToolButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+internal fun ToolButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
     RailTooltip(label) {
         Box(
             Modifier
@@ -210,7 +219,7 @@ private fun ToolButton(icon: ImageVector, label: String, onClick: () -> Unit) {
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(icon, contentDescription = label, tint = tint)
         }
     }
 }
