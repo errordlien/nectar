@@ -23,13 +23,17 @@ runs:
       run: echo "commit=$(desktop/scripts/build-sdk.sh --print-commit)" >> "$GITHUB_OUTPUT"
     - name: Restore the SDK DLL
       id: cache
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: desktop/app/resources/windows-x64/matrix_sdk_ffi.dll
         key: matrix-sdk-ffi-windows-x64-${{ steps.commit.outputs.commit }}-${{ hashFiles('desktop/scripts/build-sdk.sh') }}
     - name: Install NASM (aws-lc)
       if: steps.cache.outputs.cache-hit != 'true'
-      uses: ilammy/setup-nasm@v1
+      shell: pwsh
+      run: |
+        choco install nasm --yes --no-progress
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
     - name: Install Rust
       if: steps.cache.outputs.cache-hit != 'true'
       uses: dtolnay/rust-toolchain@stable
@@ -47,15 +51,17 @@ runs:
     # A DLL built on a PR is cached for that PR only; main builds its own once.
     - name: Cache the SDK DLL
       if: steps.cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: desktop/app/resources/windows-x64/matrix_sdk_ffi.dll
         key: ${{ steps.cache.outputs.cache-primary-key }}
-    - uses: actions/setup-java@v4
+    - uses: actions/setup-java@v6
       with:
         distribution: temurin
         java-version: 21
-    - uses: gradle/actions/setup-gradle@v4
+    - uses: gradle/actions/setup-gradle@v6
+      with:
+        cache-provider: basic  # the open-source one; the default is proprietary
     - name: Smoke-test the DLL with the bindings
       shell: bash
       run: |
