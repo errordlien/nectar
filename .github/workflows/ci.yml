@@ -1,13 +1,124 @@
 name: CI
-on: workflow_dispatch
+
+# Pull request checks for Android, the desktop app and its Windows build.
+# main and v* tags are built (and published) by release.yml, so nothing here
+# runs on push. No build artifacts are uploaded: debug APKs can't install
+# over the signed nightly, and the repo's 500 MB Actions storage is tiny.
+#
+# Jobs only run for what a PR touches:
+# - android: anything outside desktop/ and docs
+# - desktop + windows: desktop/, the shared core, the Gradle setup, or CI itself
+on:
+  pull_request:
+  workflow_dispatch:  # runs every job
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
+  pull-requests: read  # list the PR's changed files
+
 jobs:
-  windows:
-    runs-on: windows-latest
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.filter.outputs.android }}
+      desktop: ${{ steps.filter.outputs.desktop }}
+      updater: ${{ steps.filter.outputs.updater }}
+    steps:
+      - id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -z "$PR" ]; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+            echo "updater=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The files endpoint caps at 3000 files; plenty for this repo.
+          for page in $(seq 1 30); do
+            batch=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100&page=$page" --jq '.[].filename')
+            [ -z "$batch" ] && break
+            printf '%s\n' "$batch"
+          done > files.txt
+          echo "Changed files:"; cat files.txt
+          ci='^\.github/(workflows/ci\.yml|actions/)'
+          gradle='^(gradle/|gradlew|gradle\.properties)'
+          android=false; desktop=false; updater=false
+          grep -Evq '^(desktop/|docs/|[^/]*\.md$|LICENSE$|\.github/workflows/(release|cleanup)\.yml$)' files.txt && android=true
+          grep -Eq "^(desktop/|core/|LICENSE$)|$gradle|$ci" files.txt && desktop=true
+          # What the update test covers: the updater, how the app is packaged and
+          # started, and the signing script.
+          grep -Eq '^(desktop/(update/|scripts/(test-update|fake_github)|app/build\.gradle\.kts|app/src/main/kotlin/app/nectar/desktop/(Main|DesktopUpdates)\.kt)|\.github/scripts/SignUpdate\.java)' files.txt && updater=true
+          echo "updater=$updater" | tee -a "$GITHUB_OUTPUT"
+          echo "android=$android" | tee -a "$GITHUB_OUTPUT"
+          echo "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
     timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic  # the open-source one; the default is proprietary
+      - name: Accept Android SDK licences
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      # assembleRelease (unsigned here) catches R8/minify breakage before it
+      # reaches the published nightly; the unit tests cover the debug variant.
+      - name: Build release APK and run unit tests
+        env:
+          NECTAR_GOOGLE_SERVICES_JSON: ${{ secrets.NECTAR_GOOGLE_SERVICES_JSON }}
+          NECTAR_FCM_GATEWAY: ${{ vars.NECTAR_FCM_GATEWAY }}
+        run: ./gradlew assembleRelease testDebugUnitTest --stacktrace
+
+  # Fast feedback on Linux: shared core tests and the desktop UI compile.
+  desktop:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic  # the open-source one; the default is proprietary
+      - name: Core tests and desktop compile
+        run: ./gradlew -p desktop :core:test :media:test :update:test :app:compileKotlin --stacktrace
+
+  # The real Windows build: SDK DLL smoke test, media tests, both installers.
+  # Waits for the Linux check so a compile error doesn't burn Windows minutes.
+  windows:
+    needs: [changes, desktop]
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/windows-build
         with:
-          version: 1.0.1
+          version: 1.0.${{ github.run_number }}
+      # Installs this build, then lets it update itself to a newer one.
+      - name: In-app update, old version to new
+        if: needs.changes.outputs.updater == 'true'
+        shell: pwsh
+        run: |
+          $new = "1.0.$(${{ github.run_number }} + 1)"
+          ./gradlew -p desktop :app:packageMsi "-Pnectar.desktopVersion=$new" "-Pnectar.updateChannel=nightly" --stacktrace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          desktop/scripts/test-update.ps1 -OldMsi dist/nectar-windows.msi -NewMsi "desktop/app/build/compose/binaries/main/msi/Nectar-$new.msi" -NewVersion $new
