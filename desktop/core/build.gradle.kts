@@ -44,4 +44,8 @@ tasks.test {
     // Lets PostQuantumTlsTest check the real SDK library too (set in the Windows build).
     System.getenv("NECTAR_SDK_LIB_DIR")?.let { environment("NECTAR_SDK_LIB_DIR", it) }
     inputs.property("sdkLibDir", providers.environmentVariable("NECTAR_SDK_LIB_DIR").orElse(""))
+    // For LiveServerTest, which desktop/scripts/live-test.sh sets up.
+    for (name in listOf("NECTAR_LIVE_STEP", "NECTAR_LIVE_DIR")) {
+        System.getenv(name)?.let { environment(name, it) }
+    }
 }

@@ -1,0 +1,18 @@
+# A throwaway server for tests: made-up secrets, SQLite, no rate limits.
+server_name: live.test
+public_baseurl: http://localhost:18450/
+report_stats: false
+signing_key_path: /tmp/signing.key
+log_config: /live-test/log.yaml
+media_store_path: /tmp/media
+trusted_key_servers: []
+macaroon_secret_key: live-test
+form_secret: live-test
+registration_shared_secret: live-test
+database: {name: sqlite3, args: {database: /tmp/homeserver.db}}
+listeners:
+  - {port: 8008, type: http, bind_addresses: ['0.0.0.0'], resources: [{names: [client]}]}
+rc_message: {per_second: 1000, burst_count: 1000}
+rc_login:
+  address: {per_second: 1000, burst_count: 1000}
+  account: {per_second: 1000, burst_count: 1000}

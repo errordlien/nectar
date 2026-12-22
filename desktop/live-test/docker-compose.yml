@@ -1,0 +1,16 @@
+# The Matrix server desktop/scripts/live-test.sh runs Nectar against. Dependabot
+# raises the version, so each new Synapse is tried with Nectar too.
+services:
+  synapse:
+    image: matrixdotorg/synapse:v1.167.1
+    container_name: nectar-live-test
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        python -m synapse.app.homeserver -c /live-test/homeserver.yaml --generate-keys &&
+        exec python -m synapse.app.homeserver -c /live-test/homeserver.yaml
+    volumes:
+      - .:/live-test:ro
+    ports:
+      - 127.0.0.1:18450:8008

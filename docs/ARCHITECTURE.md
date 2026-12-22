@@ -15,7 +15,7 @@ call redirect and contact merging. Each feature section says what's built.
 | Android Gradle Plugin | 9.5.3 | Latest stable (9.6 is preview). Uses AGP 9's built-in Kotlin, so no `kotlin-android` plugin. |
 | Gradle | 9.9.4 | Current release; AGP 9.5 needs ≥ 9.6.0. |
 | Jetpack Compose BOM | 2026.12.00 | Compose 1.13 line, Material 3. |
-| matrix-rust-sdk (`org.matrix.rustcomponents:sdk-android`) | 26.12.02 | Same Rust core as Element X. Handles E2EE, sliding sync, timelines, OAuth, delayed events. |
+| matrix-rust-sdk (`org.matrix.rustcomponents:sdk-android`) | see `gradle/libs.versions.toml` | Same Rust core as Element X. Handles E2EE, sliding sync, timelines, OAuth, delayed events. |
 | compileSdk / targetSdk | 37 | Max API AGP 9.5 supports. |
 | minSdk | 26 (Android 8.0) | Covers effectively all devices still in use; lets us use Keystore AES-GCM and java.time without desugaring. |
 
@@ -73,7 +73,8 @@ churn (it does, weekly) without rippling through the UI.
   showed up as "error sending request for url". It records the last refusal in
   `TlsDiagnostics` so the login error can say why. Re-check the JNI signature
   (`verifyCertificateChain(Context, String, String, String[], byte[], long,
-  byte[][])`, `VerificationResult.code`/`message`) when bumping `sdk-android`.
+  byte[][])`, `VerificationResult.code`/`message`) when `check-sdk.sh` says it may have
+  changed.
 - `SessionController` (app-scoped, not a ViewModel) owns the one `Client` and
   its `SyncService` per process, serialising restore/login/logout behind a
   mutex. Sync runs in offline mode so it recovers by itself after outages.
@@ -564,6 +565,7 @@ tag, with the same features (`sentry,experimental-x509-identity-verification`).
 UniFFI checksums every function when the library loads, so a mismatch fails
 the smoke test (`desktop/sdk` NativeSdkSmokeTest) rather than at runtime.
 Bumping `matrixRustSdk` in the version catalog updates both halves.
+New versions arrive and get tested by themselves: see [UPDATES.md](UPDATES.md).
 
 **Shared code.** `desktop/core` compiles `core/matrix/src/main/kotlin` and its
 unit tests directly. Only `KeystoreSessionStore`, `MatrixPlatform` and the two

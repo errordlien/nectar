@@ -1,0 +1,3 @@
+version: 1
+handlers: {console: {class: logging.StreamHandler}}
+root: {level: WARNING, handlers: [console]}
