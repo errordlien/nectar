@@ -7,9 +7,9 @@
 2. **CI** builds and tests both apps, as for any pull request.
 3. **`merge-updates.yml`** merges the pull request if CI passed. It then runs CI
    on `main`, because two updates can each be fine and still not work together,
-   and builds the nightly if that passes too. If CI failed on the pull request twice,
-   it leaves a comment and the old version stays. If it fails on `main`, it opens
-   an issue and publishes nothing.
+   and builds the nightly if that passes too. If CI failed on the pull request
+   twice, it leaves a comment and the old version stays. If it fails on `main`,
+   it opens an issue and publishes nothing.
 
 It doesn't merge, and comments to say so:
 
@@ -44,3 +44,6 @@ bridged chats.
 
 JNA is left out of Dependabot, because it has to match the SDK; `check-sdk.sh`
 says when to change it.
+
+The `windows` crate is left out too: it has to be the version `webview2-com` is
+built on. When an update to `webview2-com` fails to build, raise both.
