@@ -125,3 +125,8 @@ runs:
         cp desktop/app/build/compose/binaries/main/msi/*.msi dist/nectar-windows.msi
         cp desktop/app/build/compose/binaries/main/exe/*.exe dist/nectar-windows-setup.exe
         ls -l dist
+    # The daemon keeps lock files in ~/.gradle open, and Windows then refuses to
+    # let the Gradle cache be saved at the end of the job.
+    - name: Stop Gradle so its cache can be saved
+      shell: bash
+      run: ./gradlew --stop
