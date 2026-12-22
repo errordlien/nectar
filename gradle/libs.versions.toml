@@ -30,6 +30,10 @@ junit = "4.13.2"
 # Pure-Java Opus (BSD-3) for Windows voice messages.
 concentus = "1.0.2"
 orgJson = "20260814"
+# Element Call, the call screen bundled in both apps (AGPL-3.0). Checked 2026-12-22.
+elementCall = "0.30.2"
+# Talks to the call page (binary messages for screen sharing).
+webkit = "1.18.0"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -51,6 +55,8 @@ firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "fir
 firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
 androidx-fragment = { module = "androidx.fragment:fragment-ktx", version.ref = "fragment" }
 matrix-rust-sdk = { module = "org.matrix.rustcomponents:sdk-android", version.ref = "matrixRustSdk" }
+element-call = { module = "io.element.android:element-call-embedded", version.ref = "elementCall" }
+androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
 junit = { module = "junit:junit", version.ref = "junit" }
 concentus = { module = "io.github.jaredmdobson:concentus", version.ref = "concentus" }
 # Desktop only. The SDK's Kotlin sources (classifier "sources") are compiled for the JVM in desktop/sdk.

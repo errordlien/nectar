@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,7 +46,8 @@ import app.nectar.ui.components.NetworkBadge
  * sees why instead of landing on the app's home screen unexplained.
  */
 fun placeCallDirectly(context: Context, options: List<ChatCallOption>): Boolean {
-    val apps = options.filter { !it.isPhone }
+    // The top bar has its own button for a Matrix video call, so this one means voice.
+    val apps = options.filter { !it.isPhone && !(it.inApp && it.isVideo) }
     val only = apps.singleOrNull()?.takeIf { it.available && it.reach != HandoffReach.AppHome } ?: return false
     return launch(context, only)
 }
@@ -105,7 +107,7 @@ fun CallPickerSheet(
                         }
                     }
                     if (option.available) {
-                        Icon(Icons.Outlined.Call, null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(if (option.isVideo) Icons.Outlined.Videocam else Icons.Outlined.Call, null, tint = MaterialTheme.colorScheme.primary)
                     } else {
                         option.installIntent?.let { install ->
                             TextButton(onClick = {
@@ -120,12 +122,14 @@ fun CallPickerSheet(
                 }
             }
             Spacer(Modifier.width(0.dp))
-            Text(
-                "Bridges can't carry call audio, so calls open in the network's own app.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-            )
+            if (options.any { !it.isPhone && !it.inApp }) {
+                Text(
+                    "Bridges can't carry call audio, so calls on other networks open in that network's own app.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                )
+            }
         }
     }
 }

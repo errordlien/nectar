@@ -12,8 +12,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import org.matrix.rustcomponents.sdk.CallDeclineListener
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.NotificationItem
+import org.matrix.rustcomponents.sdk.RoomInfo
+import org.matrix.rustcomponents.sdk.RoomInfoListener
 import org.matrix.rustcomponents.sdk.RoomMessageLikeEvent
 import org.matrix.rustcomponents.sdk.RoomMessageLikeEventsListener
 import org.matrix.rustcomponents.sdk.SyncNotificationListener
@@ -49,7 +52,7 @@ class CallWatcher internal constructor(private val ownUserId: String) {
     @Volatile private var closed = false
 
     /** Rooms being watched for the end of a ringing call. */
-    private val endWatches = mutableMapOf<String, Pair<TaskHandle, Job>>()
+    private val endWatches = mutableMapOf<String, Pair<List<TaskHandle>, Job>>()
 
     /** Event ids already reported, so one event never produces two signals. */
     private val seen = object : LinkedHashMap<String, Unit>() {
@@ -75,8 +78,8 @@ class CallWatcher internal constructor(private val ownUserId: String) {
     internal fun close() {
         closed = true
         synchronized(endWatches) {
-            endWatches.values.forEach { (handle, job) ->
-                handle.cancel()
+            endWatches.values.forEach { (handles, job) ->
+                handles.forEach { it.cancel() }
                 job.cancel()
             }
             endWatches.clear()
@@ -92,8 +95,8 @@ class CallWatcher internal constructor(private val ownUserId: String) {
         }
         channel.trySend(signal)
         when (signal.phase) {
-            CallPhase.Ringing -> if (signal.network != CallNetwork.Matrix) watchForEnd(signal)
-            CallPhase.Ended, CallPhase.Missed -> stopWatching(signal.roomId)
+            CallPhase.Ringing -> if (signal.network == CallNetwork.Matrix) watchMatrixCall(signal) else watchForEnd(signal)
+            CallPhase.Ended, CallPhase.HandledElsewhere, CallPhase.Missed -> stopWatching(signal.roomId)
         }
     }
 
@@ -125,17 +128,53 @@ class CallWatcher internal constructor(private val ownUserId: String) {
         } catch (_: Exception) {
             return
         }
-        // Bridges stop ringing well within this; don't hold the subscription forever.
+        keepWatching(ring.roomId, listOf(handle))
+    }
+
+    /** Follows a Matrix call that's ringing: the caller may give up, or another of your devices may take it. */
+    private fun watchMatrixCall(ring: CallSignal) {
+        val room = runCatching { client?.getRoom(ring.roomId) }.getOrNull() ?: return
+        stopWatching(ring.roomId)
+        fun finish(phase: CallPhase) {
+            if (!closed) emit(ring.copy(eventId = "${ring.eventId}/$phase", phase = phase, timestampMillis = System.currentTimeMillis()))
+        }
+        val handles = mutableListOf<TaskHandle>()
+        try {
+            handles += room.subscribeToRoomInfoUpdates(object : RoomInfoListener {
+                // The ring can arrive before the caller's own "I'm in the call", or after.
+                @Volatile private var started = runCatching { room.hasActiveRoomCall() }.getOrDefault(false)
+                override fun call(roomInfo: RoomInfo) {
+                    val call = roomInfo.roomCall()
+                    when {
+                        ownUserId in call.participants -> finish(CallPhase.HandledElsewhere)
+                        call.active -> started = true
+                        started -> finish(CallPhase.Ended)
+                    }
+                }
+            })
+            handles += room.subscribeToCallDeclineEvents(ring.eventId, object : CallDeclineListener {
+                override fun call(declinerUserId: String) {
+                    if (declinerUserId == ownUserId) finish(CallPhase.HandledElsewhere)
+                }
+            })
+        } catch (_: Exception) {
+            // Then it rings until it times out.
+        }
+        keepWatching(ring.roomId, handles)
+    }
+
+    private fun keepWatching(roomId: String, handles: List<TaskHandle>) {
+        // Nothing rings longer than this; don't hold the subscriptions forever.
         val timeout = scope.launch {
             delay(END_WATCH_MS)
-            stopWatching(ring.roomId)
+            stopWatching(roomId)
         }
-        synchronized(endWatches) { endWatches[ring.roomId] = handle to timeout }
+        synchronized(endWatches) { endWatches[roomId] = handles to timeout }
     }
 
     private fun stopWatching(roomId: String) {
-        synchronized(endWatches) { endWatches.remove(roomId) }?.let { (handle, job) ->
-            handle.cancel()
+        synchronized(endWatches) { endWatches.remove(roomId) }?.let { (handles, job) ->
+            handles.forEach { it.cancel() }
             job.cancel()
         }
     }

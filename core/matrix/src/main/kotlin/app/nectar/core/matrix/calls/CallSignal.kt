@@ -25,6 +25,9 @@ enum class CallPhase {
     /** The network says the call is over (only some bridges report this). */
     Ended,
 
+    /** You answered or declined it on another device. */
+    HandledElsewhere,
+
     /** A call log entry saying the call was missed. */
     Missed,
 }

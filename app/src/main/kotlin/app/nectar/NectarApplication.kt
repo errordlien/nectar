@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import app.nectar.calls.CallNotifier
 import app.nectar.calls.CallRedirector
 import app.nectar.calls.ContactsCallBack
+import app.nectar.calls.matrix.MatrixCallController
 import app.nectar.core.matrix.AppState
 import app.nectar.core.matrix.KeystoreSessionStore
 import app.nectar.core.matrix.MatrixPlatform
@@ -26,6 +27,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
@@ -42,7 +46,11 @@ class NectarApplication : Application() {
     lateinit var deviceScheduler: WorkDeviceScheduler
         private set
 
-    /** Call redirect: rings for bridged and Matrix calls, and hands them off. */
+    /** The in-app Matrix call, if there's one. */
+    lateinit var matrixCalls: MatrixCallController
+        private set
+
+    /** Rings for Matrix calls, and for bridged ones, which it hands off (call redirect). */
     lateinit var callNotifier: CallNotifier
         private set
     private fun contactsState() =
@@ -115,7 +123,8 @@ class NectarApplication : Application() {
             scheduledDir = File(filesDir, "scheduled"),
             deviceScheduler = deviceScheduler,
         )
-        callNotifier = CallNotifier(this, appScope)
+        matrixCalls = MatrixCallController(appScope, sessionController)
+        callNotifier = CallNotifier(this, appScope, isInCall = { matrixCalls.current.value?.roomId == it })
         messageNotifier = MessageNotifier(this)
         pushManager = PushManager(
             context = this,
@@ -133,6 +142,13 @@ class NectarApplication : Application() {
                 if (signedInAs != null && signedInAs != session?.userId) callNotifier.reset()
                 signedInAs = session?.userId
                 session?.calls?.signals?.collect { callNotifier.onSignal(it) }
+            }
+        }
+        appScope.launch {
+            // Joined from the chat rather than the notification: stop ringing all the same.
+            matrixCalls.current.map { it?.roomId }.distinctUntilChanged().filterNotNull().collect {
+                callNotifier.handled(it)
+                callNotifier.clearMissed(it)
             }
         }
         appScope.launch {

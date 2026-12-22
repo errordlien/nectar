@@ -70,6 +70,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.outlined.AddReaction
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Poll
 import androidx.compose.material.icons.outlined.Audiotrack
@@ -208,6 +209,10 @@ fun ConversationScreen(
     onOpenUser: (String) -> Unit,
     /** Ways to call this chat's person; computed on tap so contact links are current. */
     callOptions: () -> List<ChatCallOption> = { emptyList() },
+    /** Starts a Matrix video call; null when this chat has no Matrix side. */
+    onVideoCall: (() -> Unit)? = null,
+    /** Shown above the messages while a call is on in this chat. */
+    callBanner: @Composable () -> Unit = {},
     /** Forward: pick another chat to send this message to. */
     onForward: (TimelineEntry.Message) -> Unit = {},
 ) {
@@ -408,6 +413,7 @@ fun ConversationScreen(
                             startCall()
                         }
                     }) { Icon(Icons.Outlined.Call, "Call") }
+                    onVideoCall?.let { IconButton(onClick = it) { Icon(Icons.Outlined.Videocam, "Video call") } }
                     IconButton(onClick = onOpenScheduled) { Icon(Icons.Outlined.Schedule, "Scheduled messages") }
                     IconButton(onClick = onOpenDetails) { Icon(Icons.Outlined.Info, "Chat info") }
                 },
@@ -417,6 +423,7 @@ fun ConversationScreen(
         modifier = Modifier.imePadding(),
     ) { padding ->
         Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize().readableWidth(ConversationWidth)) {
+            callBanner()
             Box(Modifier.weight(1f)) {
                 Timeline(
                     entries = entries,

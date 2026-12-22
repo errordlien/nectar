@@ -9,7 +9,20 @@
     <!-- Recording voice messages. Asked the first time you tap the mic. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
-    <!-- Call redirect: ring for incoming calls, full screen over the lock screen. -->
+    <!-- Matrix calls: camera, sound routing (speaker, earpiece, Bluetooth), turning the
+         screen off at your ear, and carrying on behind other apps. The camera is asked
+         for the first time you turn it on; screen sharing asks every time. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- Ring for incoming calls, full screen over the lock screen. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- Calling someone in WhatsApp/Signal/Telegram: find their "Voice call" row in
@@ -37,8 +50,6 @@
         <package android:name="org.telegram.messenger" />
         <package android:name="org.telegram.messenger.web" />
         <package android:name="org.thunderdog.challegram" />
-        <package android:name="io.element.android.x" />
-        <package android:name="im.vector.app" />
         <!-- The chat call button also hands off to these. Keep in sync with ChatCalls. -->
         <package android:name="com.google.android.apps.googlevoice" />
         <package android:name="com.discord" />
@@ -113,6 +124,25 @@
             android:showWhenLocked="true"
             android:taskAffinity=""
             android:theme="@style/Theme.Nectar.Handoff" />
+        <!-- The Matrix call itself. Its own task, so it can shrink to a small window
+             while you go on using Nectar or anything else. -->
+        <activity
+            android:name=".calls.matrix.MatrixCallActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="Call"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:showWhenLocked="true"
+            android:supportsPictureInPicture="true"
+            android:taskAffinity="app.nectar.call"
+            android:turnScreenOn="true"
+            android:windowSoftInputMode="adjustResize" />
+        <service
+            android:name=".calls.matrix.MatrixCallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|camera|mediaProjection" />
         <receiver
             android:name=".calls.CallActionReceiver"
             android:exported="false" />

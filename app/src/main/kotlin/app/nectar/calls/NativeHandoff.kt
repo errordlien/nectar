@@ -102,7 +102,6 @@ object NativeHandoff {
         Network.Telegram -> CallRedirector.TELEGRAM_PACKAGES
         Network.Messenger -> CallRedirector.MESSENGER_PACKAGES
         Network.Instagram -> CallRedirector.INSTAGRAM_PACKAGES
-        Network.Matrix -> CallRedirector.ELEMENT_PACKAGES
         else -> null
     }
 

@@ -2,18 +2,19 @@ package app.nectar.calls
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import androidx.core.net.toUri
 import app.nectar.core.matrix.calls.CallNetwork
 import app.nectar.core.matrix.calls.CallPhase
 import app.nectar.core.matrix.calls.CallSignal
+import app.nectar.calls.matrix.MatrixCallController
 import app.nectar.core.matrix.calls.NativeLinks
 import app.nectar.core.matrix.contacts.ContactsState
 import app.nectar.core.matrix.contacts.Network
 
 /**
- * One way to deal with an incoming call. Bridges can't carry call audio, so
- * "answering" a bridged call means handing off to somewhere that can.
+ * One way to deal with an incoming call. Matrix calls are taken in Nectar;
+ * bridges can't carry call audio, so "answering" a bridged call means handing
+ * off to somewhere that can.
  *
  * Targets are plain data plus an [Intent], so new ones (a different call-back
  * method, a per-person preference from contact merging) slot in without
@@ -22,8 +23,13 @@ import app.nectar.core.matrix.contacts.Network
 sealed interface RedirectTarget {
     val label: String
 
-    /** Opens another app: the network's own app, the dialer, Element X. */
+    /** Opens another app: the network's own app or the dialer. */
     data class External(override val label: String, val intent: Intent) : RedirectTarget
+
+    /** Joins (or starts) the Matrix call in this room, in Nectar. Works over the lock screen. */
+    data class MatrixCall(override val label: String, val roomId: String, val video: Boolean) : RedirectTarget {
+        fun intent(context: Context): Intent = MatrixCallController.intent(context, roomId, video)
+    }
 
     /** Opens the conversation in Nectar. */
     data class OpenChat(override val label: String, val roomId: String) : RedirectTarget
@@ -33,10 +39,8 @@ sealed interface RedirectTarget {
 }
 
 /**
- * Hook for calling someone back over Matrix (MatrixRTC / Element Call).
- * Nectar has no call stack of its own yet, so the default returns nothing and
- * the option is simply not offered. Contact merging can later map a bridged
- * caller to their Matrix account and supply a real target here.
+ * Hook for calling a bridged caller back over Matrix instead, when contact
+ * merging knows their Matrix account; see [ContactsCallBack].
  */
 fun interface MatrixCallBack {
     fun targetFor(context: Context, call: CallSignal): RedirectTarget?
@@ -55,6 +59,13 @@ class CallRedirector(
 
     /** Best option first: that's what the notification's answer button does. */
     fun targetsFor(context: Context, call: CallSignal): List<RedirectTarget> = buildList {
+        if (call.network == CallNetwork.Matrix) {
+            val ringing = call.phase == CallPhase.Ringing
+            add(RedirectTarget.MatrixCall(if (ringing) "Answer" else "Call back", call.roomId, call.isVideo))
+            if (call.isVideo) {
+                add(RedirectTarget.MatrixCall(if (ringing) "Answer without video" else "Voice call", call.roomId, video = false))
+            }
+        }
         nativeAppTarget(context, call)?.let(::add)
         matrixCallBack.targetFor(context, call)?.let(::add)
         phoneNumber(call)?.let { number ->
@@ -67,18 +78,7 @@ class CallRedirector(
     }
 
     private fun nativeAppTarget(context: Context, call: CallSignal): RedirectTarget? {
-        val pm = context.packageManager
-        val network = call.network.toNetwork()
-        if (network == null) return null
-        if (network == Network.Matrix) {
-            return firstInstalled(pm, ELEMENT_PACKAGES)?.let { pkg ->
-                // Element X joins the ongoing call from the room link.
-                external(
-                    "Answer in Element",
-                    Intent(Intent.ACTION_VIEW, "https://matrix.to/#/${call.roomId}".toUri()).setPackage(pkg),
-                )
-            }
-        }
+        val network = call.network.toNetwork() ?: return null
         // The bridge only knows the ghost; contact merging may know their number.
         val person = contacts()?.personForUser(call.callerId)
         val identity = person?.identities?.firstOrNull { it.userId == call.callerId }
@@ -119,8 +119,7 @@ class CallRedirector(
         CallNetwork.Messenger -> Network.Messenger
         CallNetwork.Instagram -> Network.Instagram
         CallNetwork.Telegram -> Network.Telegram
-        CallNetwork.Matrix -> Network.Matrix
-        CallNetwork.Unknown -> null
+        CallNetwork.Matrix, CallNetwork.Unknown -> null
     }
 
     private fun phoneNumber(call: CallSignal): String? {
@@ -132,9 +131,6 @@ class CallRedirector(
     private fun external(label: String, intent: Intent?): RedirectTarget? =
         intent?.let { RedirectTarget.External(label, it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 
-    private fun firstInstalled(pm: PackageManager, packages: List<String>): String? =
-        packages.firstOrNull { pm.getLaunchIntentForPackage(it) != null }
-
     companion object {
         // Every package here must also be listed under <queries> in the manifest,
         // or Android 11+ hides it from us.
@@ -143,6 +139,5 @@ class CallRedirector(
         val MESSENGER_PACKAGES = listOf("com.facebook.orca", "com.facebook.mlite")
         val INSTAGRAM_PACKAGES = listOf("com.instagram.android")
         val TELEGRAM_PACKAGES = listOf("org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram")
-        val ELEMENT_PACKAGES = listOf("io.element.android.x", "im.vector.app")
     }
 }

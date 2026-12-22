@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.net.toUri
+import app.nectar.calls.matrix.MatrixCallController
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.calls.CallPlanner
 import app.nectar.core.matrix.calls.CallRoute
@@ -26,19 +27,48 @@ data class ChatCallOption(
     val reach: HandoffReach? = null,
     /** What the hand-off tried, shown when it can only open the app's home screen. */
     val trace: List<String> = emptyList(),
+    /** A Matrix call, placed in Nectar itself; [isVideo] says which kind. */
+    val inApp: Boolean = false,
+    val isVideo: Boolean = false,
 ) {
     val available: Boolean get() = intent != null
 }
 
 /**
- * The chat top bar's call button. Nectar has no call stack of its own, and
- * bridges can't carry call audio, so a call is placed in the network's own
- * app (WhatsApp, Signal, Messenger…) or, for plain Matrix chats, Element X.
- * A linked contact gets one option per network plus any known phone number.
+ * The chat top bar's call button. Matrix calls happen in Nectar. Bridges can't
+ * carry call audio, so any other call is placed in the network's own app
+ * (WhatsApp, Signal, Messenger…). A linked contact gets every network they're
+ * on plus any known phone number.
  */
 object ChatCalls {
 
-    fun options(context: Context, session: MatrixSession, roomId: String, entries: List<TimelineEntry>): List<ChatCallOption> {
+    fun options(context: Context, session: MatrixSession, roomId: String, entries: List<TimelineEntry>): List<ChatCallOption> =
+        routes(session, roomId, entries).flatMap { route ->
+            if (route.network == Network.Matrix) matrix(context, route) else listOfNotNull(option(context, route))
+        }
+
+    /** The room to hold a Matrix call in from this chat; null when it's only on other networks. */
+    fun matrixRoom(session: MatrixSession, roomId: String, entries: List<TimelineEntry>): String? =
+        routes(session, roomId, entries).firstOrNull { it.network == Network.Matrix }?.roomId
+
+    private fun matrix(context: Context, route: CallRoute): List<ChatCallOption> {
+        // On Matrix, but no chat with them there yet: nowhere to call.
+        val roomId = route.roomId ?: return emptyList()
+        return listOf(false, true).map { video ->
+            ChatCallOption(
+                label = if (video) "Matrix video call" else "Matrix voice call",
+                detail = if (route.isCurrentChat) "This chat, in Nectar" else "In Nectar",
+                network = Network.Matrix,
+                isPhone = false,
+                intent = MatrixCallController.intent(context, roomId, video),
+                isCurrentChat = route.isCurrentChat,
+                inApp = true,
+                isVideo = video,
+            )
+        }
+    }
+
+    private fun routes(session: MatrixSession, roomId: String, entries: List<TimelineEntry>): List<CallRoute> {
         val ownServer = session.userId.substringAfter(':', "")
         val summary = session.rooms.state.value.rooms.firstOrNull { it.roomId == roomId }
         val contacts = session.contacts.state.value
@@ -52,8 +82,7 @@ object ChatCalls {
                 .filter { !it.isOwn }
                 .map { Network.fromUserId(it.senderId, ownServer) }
                 .firstOrNull { it != Network.Matrix }
-        val routes = CallPlanner.routes(roomId, person, partnerId, chatNetwork, partnerName = summary?.dmPartner?.displayName ?: summary?.name)
-        return routes.mapNotNull { option(context, it) }
+        return CallPlanner.routes(roomId, person, partnerId, chatNetwork, partnerName = summary?.dmPartner?.displayName ?: summary?.name)
     }
 
     private fun option(context: Context, route: CallRoute): ChatCallOption? {
@@ -122,12 +151,6 @@ object ChatCalls {
             Network.Line -> app("LINE", listOf(LINE), null, LINE)
             // SMS/RCS and iMessage contacts are phone numbers: the phone route covers them.
             Network.GoogleMessages, Network.IMessage -> null
-            Network.Matrix -> {
-                val roomLink = route.roomId?.let { "https://matrix.to/#/$it" }
-                    ?: route.userId?.let { "https://matrix.to/#/$it" }
-                app("Matrix call in Element X", CallRedirector.ELEMENT_PACKAGES, roomLink, "io.element.android.x")
-                    .copy(detail = if (route.isCurrentChat) "Opens this chat in Element X, then tap call" else route.userId)
-            }
             // Slack, LinkedIn, X, Bluesky, Google Chat, unknown bridges: no calls to hand off to.
             else -> null
         }

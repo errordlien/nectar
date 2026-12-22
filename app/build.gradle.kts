@@ -96,6 +96,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    androidResources {
+        // Element Call's source maps: megabytes nobody on a phone will read.
+        ignoreAssetsPatterns += "!*.map"
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -108,6 +113,9 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.browser)
+    // Matrix calls: Element Call's web app (in the APK's assets) and the bridge to it.
+    implementation(libs.androidx.webkit)
+    implementation(libs.element.call)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.kotlinx.coroutines.android)

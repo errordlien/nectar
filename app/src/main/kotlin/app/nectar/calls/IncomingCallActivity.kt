@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
 
 /**
  * The full-screen incoming (or missed) call screen. Every option here is a
- * [RedirectTarget]: take the call in the network's own app, call back by
+ * [RedirectTarget]: take a Matrix call here or a bridged one in the network's own app, call back by
  * phone, open the chat, or brush it off with a quick reply over the bridge.
  */
 class IncomingCallActivity : ComponentActivity() {
@@ -113,6 +113,10 @@ class IncomingCallActivity : ComponentActivity() {
     private fun perform(target: RedirectTarget) {
         val c = call ?: return
         when (target) {
+            is RedirectTarget.MatrixCall -> {
+                startActivity(target.intent(this))
+                done(c)
+            }
             is RedirectTarget.External -> afterUnlock {
                 try {
                     startActivity(target.intent)
@@ -144,7 +148,10 @@ class IncomingCallActivity : ComponentActivity() {
     }
 
     private fun dismiss() {
-        call?.let { app.callNotifier.handled(it.roomId) }
+        call?.let {
+            app.callNotifier.handled(it.roomId)
+            if (it.canDecline) app.matrixCalls.decline(it)
+        }
         finish()
     }
 
@@ -230,7 +237,7 @@ private fun CallScreen(
                         }
                     }
                     TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (call.phase == CallPhase.Ringing) "Dismiss" else "Close")
+                        Text(if (call.canDecline) "Decline" else if (call.phase == CallPhase.Ringing) "Dismiss" else "Close")
                     }
                 }
             }
@@ -243,6 +250,6 @@ private fun headline(call: CallSignal): String {
     val network = if (call.network == CallNetwork.Unknown) "" else "${call.network.displayName} "
     return when (call.phase) {
         CallPhase.Ringing -> "Incoming $network$kind"
-        CallPhase.Ended, CallPhase.Missed -> "Missed $network$kind"
+        CallPhase.Ended, CallPhase.HandledElsewhere, CallPhase.Missed -> "Missed $network$kind"
     }
 }
