@@ -60,6 +60,9 @@ updates:
     groups:
       webview:
         patterns: ['*']
+    ignore:
+      # Has to be the version webview2-com is built on, so change it with that.
+      - dependency-name: windows
 
   # The Synapse that live-test.sh runs Nectar against.
   - package-ecosystem: docker-compose
