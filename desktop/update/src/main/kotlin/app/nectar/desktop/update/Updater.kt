@@ -28,9 +28,6 @@ sealed interface UpdateState {
     data class Downloading(val version: String, val percent: Int) : UpdateState
     data class Ready(val update: ReadyUpdate) : UpdateState
     data class Installing(val version: String) : UpdateState
-
-    /** The repo is private and no key is set, or GitHub refused the one that is. */
-    data class NeedsKey(val rejected: Boolean) : UpdateState
     data class Failed(val message: String) : UpdateState
 }
 
@@ -82,8 +79,6 @@ class Updater(
                 withContext(Dispatchers.IO) { findAndDownload() }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: KeyNeededException) {
-                ready?.let(UpdateState::Ready) ?: UpdateState.NeedsKey(e.rejected)
             } catch (e: Exception) {
                 log("Check failed: $e")
                 ready?.let(UpdateState::Ready) ?: UpdateState.Failed(describe(e))

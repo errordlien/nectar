@@ -26,26 +26,18 @@ class UpdaterTest {
     @get:Rule val temp = TemporaryFolder()
 
     private val assets = mutableMapOf<String, ByteArray>()
-    private var private = false
     private var released = true
-    private val storageAuthHeaders = mutableListOf<String?>()
     private lateinit var github: HttpServer
     private lateinit var storage: HttpServer
     private val installs = mutableListOf<String>()
-    private var token: String? = null
 
     @Before fun start() {
         storage = server { ex ->
-            storageAuthHeaders += ex.requestHeaders.getFirst("Authorization")
             ex.reply(200, assets.getValue(ex.requestURI.path.removePrefix("/")))
         }
         github = server { ex ->
-            val auth = ex.requestHeaders.getFirst("Authorization")
             val path = ex.requestURI.path
             when {
-                auth != null && auth != "Bearer good" -> ex.reply(401)
-                private && auth == null -> ex.reply(404)
-                path == "/repos/me/app" -> ex.reply(200, "{}".toByteArray())
                 path == "/repos/me/app/releases/tags/nightly" && released -> {
                     val list = assets.keys.joinToString { """{"name": "$it", "url": "http://127.0.0.1:${github.address.port}/asset/$it"}""" }
                     ex.reply(200, """{"html_url": "https://github.com/me/app/releases/nightly", "assets": [$list]}""".toByteArray())
@@ -73,22 +65,6 @@ class UpdaterTest {
         assertEquals(MSI, update.msi.readText())
         assertTrue(updater.install())
         assertEquals(listOf("1.0.10"), installs)
-    }
-
-    @Test fun privateRepoNeedsAWorkingKeyAndNeverSendsItToStorage() = runBlocking {
-        private = true
-        publish("1.0.10")
-        val updater = updater("1.0.9")
-        updater.check()
-        assertEquals(UpdateState.NeedsKey(rejected = false), updater.state.value)
-        token = "bad"
-        updater.check()
-        assertEquals(UpdateState.NeedsKey(rejected = true), updater.state.value)
-        token = "good"
-        updater.check()
-        assertTrue(updater.state.value is UpdateState.Ready)
-        assertEquals(3, storageAuthHeaders.size)
-        assertTrue(storageAuthHeaders.all { it == null })
     }
 
     @Test fun sameOrOlderBuildIsNotOffered() = runBlocking {
@@ -186,7 +162,7 @@ class UpdaterTest {
     private fun updater(current: String, signer: String = signerSha256) = Updater(
         currentVersion = current,
         channel = "nightly",
-        releases = GitHubReleases("me/app", { token }, "http://127.0.0.1:${github.address.port}"),
+        releases = GitHubReleases("me/app", "http://127.0.0.1:${github.address.port}"),
         installer = object : Installer {
             override fun start(msi: File, version: String) { installs += version }
             override fun takeResult(): InstallResult? = null

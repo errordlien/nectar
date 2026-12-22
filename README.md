@@ -107,13 +107,7 @@ Nectar for Windows updates itself. It checks the release every few hours,
 downloads a newer build in the background, pops up a notification and shows
 **Restart to update** at the top of the window. That closes Nectar, installs the
 new version and opens it again, with no installer to click through. **Settings →
-Updates** has the version, "Check now" and the key.
-
-While this repo is private, each PC needs a read-only GitHub key once:
-[create a fine-grained token](https://github.com/settings/personal-access-tokens/new)
-with **Only select repositories → nectar** and **Contents: Read-only**, and paste
-it into Settings → Updates. Windows encrypts it for your user account. Once the
-repo is public no key is needed.
+Updates** has the version and "Check now".
 
 Not on Windows (yet): ringing for calls on bridged networks, Android Auto, share sheet, voice
 recording, and notifications while Nectar is fully closed (desktop apps get
