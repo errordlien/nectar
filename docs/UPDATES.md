@@ -7,7 +7,7 @@
 2. **CI** builds and tests both apps, as for any pull request.
 3. **`merge-updates.yml`** merges the pull request if CI passed. It then runs CI
    on `main`, because two updates can each be fine and still not work together,
-   and builds the nightly if that passes too. If CI failed on the pull request,
+   and builds the nightly if that passes too. If CI failed on the pull request twice,
    it leaves a comment and the old version stays. If it fails on `main`, it opens
    an issue and publishes nothing.
 
