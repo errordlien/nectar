@@ -44,13 +44,17 @@ try {
         $exe = "$folder\Nectar.exe"
         $cfg = "$folder\app\Nectar.cfg"
         if (-not (Test-Path $exe)) { throw "Nectar wasn't installed in $folder" }
-        Add-Content $cfg @(
-            '', '[JavaOptions]'
+        # Into the section that's there: the launcher lets a second [JavaOptions] replace the first.
+        $options = @(
+            '[JavaOptions]'
             'java-options=-Dnectar.update.channel=nightly'
             'java-options=-Dnectar.update.api=http://127.0.0.1:8765'
             "java-options=-Dnectar.update.signer=$signer"
             'java-options=-Dnectar.update.autoInstall=true'
         )
+        $lines = Get-Content $cfg | Where-Object { $_ -notlike '*-Dnectar.update.channel=*' }
+        if ($lines -notcontains '[JavaOptions]') { throw "Unexpected Nectar.cfg:`n$($lines -join "`n")" }
+        Set-Content $cfg ($lines | ForEach-Object { if ($_ -eq '[JavaOptions]') { $options } else { $_ } })
         $started = Get-Date
         Start-Process $exe
 
@@ -64,6 +68,7 @@ try {
         Get-Content "$updates\*.log" -Exclude install.log -ErrorAction SilentlyContinue | Write-Host
         if (-not $ok) {
             Get-Process Nectar, msiexec, powershell -ErrorAction SilentlyContinue | Format-Table Id, Name, Path | Out-Host
+            Get-Content $cfg -ErrorAction SilentlyContinue | Write-Host
             Get-Content "$updates\install.log" -Tail 60 -ErrorAction SilentlyContinue | Write-Host
             throw 'Nectar did not update itself'
         }
