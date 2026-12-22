@@ -163,8 +163,11 @@ fun ConversationPane(session: MatrixSession, item: ChatListItem, onRoomsChanged:
                 Spacer(Modifier.width(2.dp))
                 Text(networks[0].label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
+            Spacer(Modifier.weight(1f))
+            CallButtons(session, item)
         }
         HorizontalDivider()
+        CallBanner(session, item)
         if (item.rooms.size == 1 && item.primary.isInvite) {
             InvitePane(session, item.primary)
         } else {

@@ -101,7 +101,7 @@ Both install for your user only (no admin needed). They aren't code-signed
 yet, so Windows SmartScreen says "Windows protected your PC": choose
 **More info → Run anyway**.
 
-Not on Windows (yet): call redirect, Android Auto, share sheet, voice
+Not on Windows (yet): ringing for calls on bridged networks, Android Auto, share sheet, voice
 recording, and notifications while Nectar is fully closed (desktop apps get
 no push; keep it in the tray).
 
@@ -119,6 +119,29 @@ desktop/scripts/build-sdk.sh desktop/app/resources/windows-x64   # Rust SDK, onc
 NASM. CI ([the windows-build action](.github/actions/windows-build/action.yml),
 used by PR checks and releases) builds the DLL once per SDK version and caches it. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#windows-desktop-app).
 
+## Voice, video and screen sharing
+
+Matrix chats, one-to-one or group, have call buttons in both apps, and Nectar
+rings when someone calls. Calls are end-to-end encrypted in encrypted rooms and
+work with Element X and Element Web. Bridges can't carry calls, so WhatsApp,
+Signal and the rest still open in their own apps.
+
+Your homeserver needs a LiveKit server for this and has to announce it to apps;
+Honeycomb is meant to set that up for you. Until then Nectar says calling isn't
+set up. To do it by hand, follow Element Call's
+[self-hosting guide](https://github.com/element-hq/element-call/blob/livekit/docs/self_hosting.md).
+
+- **Screen sharing:** in the call, press the share button. On Android 14+ you
+  can share one app instead of the whole screen. Android shares the picture
+  only, not the phone's sound.
+- **Leaving the call screen on Android** shrinks the call to a small window.
+  Closing that window hangs up.
+- **On Windows** the call opens in its own Microsoft Edge window (or Chrome, or
+  your default browser if you have neither).
+- **Older groups** may only let admins join calls. Nectar offers admins to open
+  them to everyone; groups made in Nectar from now on already are.
+
 ## Licence
 
-AGPL-3.0. See [LICENSE](LICENSE).
+AGPL-3.0. See [LICENSE](LICENSE). The apps include
+[Element Call](https://github.com/element-hq/element-call), also AGPL-3.0.

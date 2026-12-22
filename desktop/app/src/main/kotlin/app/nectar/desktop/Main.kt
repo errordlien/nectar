@@ -1,5 +1,6 @@
 package app.nectar.desktop
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,6 +19,9 @@ import androidx.compose.ui.window.rememberWindowState
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.core.matrix.SessionController
+import app.nectar.desktop.ui.CallProblemDialog
+import app.nectar.desktop.ui.IncomingCallWindow
+import app.nectar.desktop.ui.LocalDesktopCalls
 import app.nectar.desktop.ui.MissingSdkScreen
 import app.nectar.desktop.ui.NectarDesktopApp
 import app.nectar.desktop.ui.ShortcutRouter
@@ -77,6 +81,7 @@ fun main() {
         }
     }
     val notifier = DesktopNotifier(scope, controller, dirs.data)
+    val calls = DesktopCalls(scope, sessions, dirs.cache)
 
     application {
         var visible by remember { mutableStateOf(true) }
@@ -88,6 +93,7 @@ fun main() {
         LaunchedEffect(Unit) { notifier.attach(trayState) }
 
         fun quit() {
+            calls.hangUp()
             redirect.close()
             exitApplication()
         }
@@ -139,16 +145,21 @@ fun main() {
                 onDispose { window.removeWindowFocusListener(listener) }
             }
             NectarTheme {
-                NectarDesktopApp(
-                    controller = controller,
-                    shortcuts = shortcuts,
-                    onVisibleRoomsChanged = { notifier.visibleRoomIds = it },
-                    openRoomRequests = notifier.openRequests,
-                    onOpenRoomHandled = notifier::consumeOpenRequest,
-                    notificationsSupported = notifier.supported,
-                    onTestNotification = notifier::sendTest,
-                )
+                CompositionLocalProvider(LocalDesktopCalls provides calls) {
+                    NectarDesktopApp(
+                        controller = controller,
+                        shortcuts = shortcuts,
+                        onVisibleRoomsChanged = { notifier.visibleRoomIds = it },
+                        openRoomRequests = notifier.openRequests,
+                        onOpenRoomHandled = notifier::consumeOpenRequest,
+                        notificationsSupported = notifier.supported,
+                        onTestNotification = notifier::sendTest,
+                    )
+                    CallProblemDialog(calls)
+                }
             }
         }
+        // Its own window, so it shows while Nectar is in the tray.
+        IncomingCallWindow(calls, icon)
     }
 }

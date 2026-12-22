@@ -1,7 +1,9 @@
 package app.nectar.core.matrix
 
 import app.nectar.core.matrix.account.Account
+import app.nectar.core.matrix.calls.CallPowerLevels
 import app.nectar.core.matrix.calls.CallWatcher
+import app.nectar.core.matrix.calls.MatrixCalls
 import app.nectar.core.matrix.contacts.ContactDirectory
 import app.nectar.core.matrix.media.MediaLoader
 import app.nectar.core.matrix.rooms.RoomController
@@ -25,6 +27,7 @@ import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientException
 import org.matrix.rustcomponents.sdk.CreateRoomParameters
 import org.matrix.rustcomponents.sdk.DateDividerMode
+import org.matrix.rustcomponents.sdk.PowerLevels
 import org.matrix.rustcomponents.sdk.TimelineConfiguration
 import org.matrix.rustcomponents.sdk.TimelineFilter
 import org.matrix.rustcomponents.sdk.TimelineFocus
@@ -54,8 +57,11 @@ class MatrixSession private constructor(
     /** People merged across bridges, plus merge suggestions. */
     val contacts = ContactDirectory(client, rooms, userId)
 
-    /** Incoming calls (bridged call notices and MatrixRTC rings), for call redirect. */
+    /** Incoming calls: bridged call notices to redirect, and Matrix rings to answer. */
     val calls = CallWatcher(userId)
+
+    /** Places and joins calls in Matrix chats. */
+    val matrixCalls = MatrixCalls(client, rooms, userId)
 
     /** Your own profile, blocked users, and the user directory. */
     val account = Account(client)
@@ -138,6 +144,19 @@ class MatrixSession private constructor(
                 visibility = if (public) RoomVisibility.Public else RoomVisibility.Private,
                 preset = if (public) RoomPreset.PUBLIC_CHAT else RoomPreset.PRIVATE_CHAT,
                 invite = invite.ifEmpty { null },
+                // By default only moderators could join a call.
+                powerLevelContentOverride = PowerLevels(
+                    usersDefault = null,
+                    eventsDefault = null,
+                    stateDefault = null,
+                    ban = null,
+                    kick = null,
+                    redact = null,
+                    invite = null,
+                    notifications = null,
+                    users = emptyMap(),
+                    events = CallPowerLevels.NEW_ROOM_EVENTS,
+                ),
             ),
         )
         runCatching { client.awaitRoomRemoteEcho(roomId).destroy() }

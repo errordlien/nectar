@@ -43,7 +43,7 @@ Planned as features land:
 ```
 :core:bridges        Bridge detection + per-network metadata (portal/ghost parsing)
 :core:contacts       Contact graph: merged people, identifiers, local store (Room DB)
-:core:calls          Call routing / redirect, MatrixRTC
+:core:calls          Call routing / redirect
 :feature:inbox       Unified conversation list grouped by person
 :feature:conversation  Timeline + composer (merged view across networks)
 :feature:contacts    Contact list, merge/unmerge UI
@@ -290,10 +290,10 @@ pinned it down, so the pieces are kept separate enough to rework.
   `RedirectTarget`: answer in the network's own app (WhatsApp opens the
   contact's chat via `wa.me` when the number is known; other apps just open),
   call back by phone, open the chat in Nectar, or decline with a quick reply
-  sent over the bridge. Element X handles native Matrix calls.
-- **Matrix call-back** is a hook (`MatrixCallBack`) that offers nothing yet.
-  Contact merging can map a bridged caller to their Matrix account and plug in
-  an Element Call / MatrixRTC target there.
+  sent over the bridge. A Matrix call is answered in Nectar; see Matrix calls
+  below.
+- **Matrix call-back** (`ContactsCallBack`): a bridged caller merged with a
+  Matrix account you have a chat with can be called back there, in Nectar.
 
 **Limits:**
 
@@ -304,8 +304,41 @@ pinned it down, so the pieces are kept separate enough to rework.
   end-to-end encrypted in their own apps.
 
 **Not built yet:** choosing which of your devices rings for native Matrix
-calls, and outgoing "call this person" that picks the best channel for a merged
-contact.
+calls.
+
+### Matrix calls (voice, video, screen sharing)
+
+Matrix rooms only; bridges can't carry calls.
+
+- **The call itself is Element Call**, the same web app Element X embeds
+  (`element-call-embedded` from Maven Central, bundled, never loaded from a
+  website). MatrixRTC is still changing, so following their releases beats a
+  second implementation, and it keeps us compatible with Element's apps. The
+  LiveKit SDKs also have no JVM desktop version.
+- **`:core:matrix` `calls/MatrixCalls`** is shared by both apps. The SDK's
+  widget driver sits between the page and Matrix: the page never sees the
+  access token, and gets only the permissions Element Call needs.
+  `readiness()` says whether a room can have calls: the homeserver must
+  announce a LiveKit transport, the room mustn't be bridged, and you need the
+  power level to send `org.matrix.msc3401.call.member`. New groups allow that
+  for everyone; `allowCalls()` changes an older one.
+- **`CallPage`** holds the scripts put into the page. Apps give it a
+  `nectarHost` to talk to; everything else is common.
+- **Android** (`:app` `calls/matrix`). `MatrixCallActivity` owns the call and
+  shows the page in a WebView under `https://appassets.androidplatform.net`.
+  `MatrixCallService` is the foreground service that keeps the microphone,
+  camera and screen available behind other apps. WebView has no
+  `getDisplayMedia`, so `ScreenCapture` sends the page JPEG frames (at most 15
+  a second, the next only once the last is shown) and `CallPage.SCREEN_SHARE`
+  makes a video track of them.
+- **Windows** (`DesktopCalls`, `:media` `CallPageServer`). Compose Desktop has
+  no web view with WebRTC, so the page opens in an Edge app window with its own
+  profile, served from 127.0.0.1 under a random path. Edge brings its own
+  screen picker.
+- **Ringing** uses the same path as bridged calls. Declining tells the caller
+  and your other devices; answering elsewhere stops the ring.
+- **If an app dies mid-call**, the homeserver removes it from the call through
+  delayed events (MSC4140), so Synapse needs `max_event_delay_duration` set.
 
 ### 4. Push notifications (Google FCM, or UnifiedPush)
 
