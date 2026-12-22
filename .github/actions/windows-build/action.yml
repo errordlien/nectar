@@ -104,5 +104,6 @@ runs:
     # let the Gradle cache be saved at the end of the job.
     - name: Stop Gradle so its cache can be saved
       if: always()
+      continue-on-error: true  # only the cache is at stake
       shell: bash
       run: ./gradlew --stop
