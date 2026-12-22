@@ -48,10 +48,10 @@ class CallWebView private constructor(private val library: WebViewLibrary) : Aut
         init {
             background = Color.BLACK
             addComponentListener(object : ComponentAdapter() {
-                override fun componentResized(e: ComponentEvent) = layout()
+                override fun componentResized(e: ComponentEvent) = fitPage()
             })
             addHierarchyBoundsListener(object : HierarchyBoundsAdapter() {
-                override fun ancestorMoved(e: HierarchyEvent) = layout()
+                override fun ancestorMoved(e: HierarchyEvent) = fitPage()
             })
         }
 
@@ -71,7 +71,10 @@ class CallWebView private constructor(private val library: WebViewLibrary) : Aut
         }
     }
 
-    private fun layout() = synchronized(lock) { view?.let(library::nectar_webview_layout) }
+    /** Not called "layout": a canvas has one of those already, and its listeners would call that. */
+    private fun fitPage() {
+        synchronized(lock) { view?.let(library::nectar_webview_layout) }
+    }
 
     /** Not from inside an event: it waits for the page's thread. */
     override fun close() {
