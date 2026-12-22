@@ -15,19 +15,17 @@ import kotlinx.coroutines.launch
 /**
  * In-app updates for the installed Windows app: runs the [Updater] in the
  * background, says when a new version is ready, and restarts into it when
- * asked. The repo is private for now, so it needs a read-only GitHub key; once
- * it's public the same code works without one.
+ * asked. Releases are read from the public GitHub repo, so nothing needs
+ * setting up.
  */
 class DesktopUpdates private constructor(
     private val scope: CoroutineScope,
     private val updater: Updater,
-    private val key: SecretFile,
     private val notifier: DesktopNotifier,
     private val calls: DesktopCalls,
 ) {
     val currentVersion: String get() = updater.currentVersion
     val state: StateFlow<UpdateState> get() = updater.state
-    val hasKey: Boolean get() = key.read() != null
 
     /** The last install's failure, to explain why the old version came back. */
     val lastFailure: String? = updater.lastInstall?.takeIf { !it.succeeded }?.let {
@@ -60,11 +58,6 @@ class DesktopUpdates private constructor(
         scope.launch { updater.check() }
     }
 
-    fun setKey(value: String?) {
-        key.write(value?.trim())
-        check()
-    }
-
     /** Installs the ready update and restarts Nectar, unless a call is on. */
     fun install() {
         if (calls.current.value != null) return
@@ -87,16 +80,15 @@ class DesktopUpdates private constructor(
             val exe = System.getProperty("jpackage.app-path")?.let(::File)?.takeIf { it.isFile } ?: return null
             val version = System.getProperty("nectar.version") ?: return null
             val channel = System.getProperty("nectar.update.channel")?.takeIf { it.isNotBlank() } ?: return null
-            val key = SecretFile(File(dirs.data, "github-key.dpapi"))
             val updater = Updater(
                 currentVersion = version,
                 channel = channel,
-                releases = GitHubReleases(REPO, key::read, System.getProperty("nectar.update.api") ?: "https://api.github.com"),
+                releases = GitHubReleases(REPO, System.getProperty("nectar.update.api") ?: "https://api.github.com"),
                 installer = WindowsInstaller(exe, dirs.updates),
                 signerSha256 = System.getProperty("nectar.update.signer") ?: SIGNER,
                 dir = dirs.updates,
             )
-            return DesktopUpdates(scope, updater, key, notifier, calls).also { it.start() }
+            return DesktopUpdates(scope, updater, notifier, calls).also { it.start() }
         }
     }
 }

@@ -10,10 +10,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,9 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import app.nectar.desktop.DesktopPrefs
 import app.nectar.desktop.DesktopUpdates
 import app.nectar.desktop.update.UpdateState
 import java.awt.Desktop
@@ -37,9 +33,7 @@ import java.net.URI
 /** Null when this build doesn't update itself (run from source, or a PR build). */
 val LocalUpdates = staticCompositionLocalOf<DesktopUpdates?> { null }
 
-private const val NEW_KEY_URL = "https://github.com/settings/personal-access-tokens/new"
-
-/** Across the top of the window when there's an update to install, or updates need setting up. */
+/** Across the top of the window when there's an update to install, or the last install failed. */
 @Composable
 fun UpdateBanner() {
     val updates = LocalUpdates.current ?: return
@@ -48,7 +42,6 @@ fun UpdateBanner() {
     /** The version "Later" was chosen for; the button in the left rail stays. */
     var postponed by remember { mutableStateOf<String?>(null) }
     var failure by remember { mutableStateOf(updates.lastFailure) }
-    var setupDismissed by remember { mutableStateOf(DesktopPrefs.updateSetupDismissed) }
     var showDialog by remember { mutableStateOf(false) }
 
     val s = state
@@ -64,14 +57,6 @@ fun UpdateBanner() {
             TextButton(onClick = { browse(s.update.pageUrl) }) { Text("What's new") }
             TextButton(onClick = { postponed = s.update.version }) { Text("Later") }
             Button(onClick = updates::install, enabled = !inCall) { Text("Restart to update") }
-        }
-        s is UpdateState.NeedsKey && (s.rejected || !setupDismissed) -> Banner(
-            if (s.rejected) "GitHub no longer accepts your update key, so Nectar can't update." else "Nectar can update itself once you add a GitHub key.",
-        ) {
-            if (!s.rejected) {
-                TextButton(onClick = { DesktopPrefs.updateSetupDismissed = true; setupDismissed = true }) { Text("Not now") }
-            }
-            TextButton(onClick = { showDialog = true }) { Text(if (s.rejected) "Replace key" else "Set up") }
         }
     }
     if (showDialog) UpdatesDialog(onDismiss = { showDialog = false })
@@ -100,7 +85,7 @@ fun UpdateRailButton(onClick: () -> Unit) {
     ToolButton(Icons.Default.SystemUpdateAlt, "Update to ${ready.update.version}", tint = MaterialTheme.colorScheme.primary, onClick = onClick)
 }
 
-/** Settings → Updates: version, status, check now, and the GitHub key. */
+/** Settings → Updates: version, status and check now. */
 @Composable
 fun UpdatesDialog(onDismiss: () -> Unit) {
     val updates = LocalUpdates.current
@@ -115,8 +100,6 @@ fun UpdatesDialog(onDismiss: () -> Unit) {
     }
     val state by updates.state.collectAsState()
     val inCall = LocalDesktopCalls.current?.current?.collectAsState()?.value != null
-    var key by remember { mutableStateOf("") }
-    var hasKey by remember { mutableStateOf(updates.hasKey) }
     val s = state
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -132,8 +115,6 @@ fun UpdatesDialog(onDismiss: () -> Unit) {
                         is UpdateState.Downloading -> "Downloading ${s.version}… ${s.percent}%"
                         is UpdateState.Ready -> "Nectar ${s.update.version} is ready to install." + if (inCall) " You can update when your call ends." else ""
                         is UpdateState.Installing -> "Installing ${s.version}…"
-                        is UpdateState.NeedsKey ->
-                            if (s.rejected) "GitHub didn't accept the key. It may have expired, or it can't read the Nectar repo." else "Add a GitHub key below to get updates."
                         is UpdateState.Failed -> s.message
                     },
                     style = MaterialTheme.typography.bodyMedium,
@@ -145,28 +126,6 @@ fun UpdatesDialog(onDismiss: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
-                }
-                HorizontalDivider()
-                Text("GitHub key", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "Nectar's repo is private, so downloads need a key. Create a fine-grained token with access to only " +
-                        "the nectar repository and the Contents permission set to Read-only, then paste it here. " +
-                        "Windows encrypts it for your user account.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = key,
-                    onValueChange = { key = it.trim() },
-                    singleLine = true,
-                    label = { Text(if (hasKey) "Replace the saved key" else "Paste the key") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row {
-                    TextButton(onClick = { browse(NEW_KEY_URL) }) { Text("Create a key") }
-                    if (hasKey) TextButton(onClick = { updates.setKey(null); hasKey = false }) { Text("Remove key") }
-                    TextButton(onClick = { updates.setKey(key); key = ""; hasKey = true }, enabled = key.isNotEmpty()) { Text("Save key") }
                 }
             }
         },
