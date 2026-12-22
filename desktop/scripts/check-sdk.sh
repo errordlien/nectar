@@ -20,13 +20,13 @@ commit=$("$root/desktop/scripts/build-sdk.sh" --print-commit) \
     || fail "sdk-android $version has no sdk-v$version tag upstream, so Windows can't be built to match. Wait for the tag, or for the next release."
 
 # 2. JNA is the version the bindings were generated for.
-want=$(curl -fsSL --retry 3 "https://repo1.maven.org/maven2/org/matrix/rustcomponents/sdk-android/$version/sdk-android-$version.pom" \
+want=$(curl -fsSL --retry 8 --retry-max-time 300 "https://repo1.maven.org/maven2/org/matrix/rustcomponents/sdk-android/$version/sdk-android-$version.pom" \
     | tr -d ' \n' | sed -nE 's|.*<artifactId>jna</artifactId><version>([^<]+)</version>.*|\1|p')
 [ -n "$want" ] || fail "Couldn't read which JNA sdk-android $version needs."
 [ "$want" = "$jna" ] || fail "sdk-android $version needs JNA $want, but libs.versions.toml has $jna. Change jna to $want."
 
 # 3. Android's certificate check is still called the way we implement it.
-now=$(curl -fsSL --retry 3 "https://raw.githubusercontent.com/matrix-org/matrix-rust-sdk/$commit/Cargo.lock" \
+now=$(curl -fsSL --retry 8 --retry-max-time 300 "https://raw.githubusercontent.com/matrix-org/matrix-rust-sdk/$commit/Cargo.lock" \
     | grep -A1 '^name = "rustls-platform-verifier-android"$' | sed -nE 's/^version = "([^"]+)"$/\1/p')
 [ "$now" = "$verifier" ] || fail "sdk-android $version uses rustls-platform-verifier-android ${now:-(none)}, not $verifier. Compare its CertificateVerifier.kt with ours in core/matrix, then change the version in check-sdk.sh."
 

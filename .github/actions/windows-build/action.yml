@@ -32,7 +32,7 @@ runs:
       run: echo "commit=$(desktop/scripts/build-sdk.sh --print-commit)" >> "$GITHUB_OUTPUT"
     - name: Restore the SDK DLL
       id: cache
-      uses: actions/cache/restore@v6
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: desktop/app/resources/windows-x64/matrix_sdk_ffi.dll
         key: matrix-sdk-ffi-windows-x64-${{ steps.commit.outputs.commit }}-${{ hashFiles('desktop/scripts/build-sdk.sh') }}
@@ -45,7 +45,10 @@ runs:
         "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
     - name: Install Rust
       if: steps.cache.outputs.cache-hit != 'true'
-      uses: dtolnay/rust-toolchain@stable
+      shell: bash
+      run: |
+        rustup toolchain install stable --profile minimal --no-self-update
+        rustup default stable
     - name: Build matrix_sdk_ffi.dll (~50 min, once per SDK version)
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
@@ -60,7 +63,7 @@ runs:
     # A DLL built on a PR is cached for that PR only; main builds its own once.
     - name: Cache the SDK DLL
       if: steps.cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: desktop/app/resources/windows-x64/matrix_sdk_ffi.dll
         key: ${{ steps.cache.outputs.cache-primary-key }}
@@ -72,11 +75,11 @@ runs:
       run: |
         cargo build --release --locked --manifest-path desktop/webview/Cargo.toml
         cp desktop/webview/target/release/nectar_webview.dll desktop/app/resources/windows-x64/
-    - uses: actions/setup-java@v6
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         distribution: temurin
         java-version: 21
-    - uses: gradle/actions/setup-gradle@v6
+    - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       with:
         cache-provider: basic  # the open-source one; the default is proprietary
     - name: Smoke-test the DLL with the bindings

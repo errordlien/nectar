@@ -47,7 +47,7 @@ jobs:
     timeout-minutes: 15
     steps:
       # No checkout: this job can delete caches, so it never runs the PR's code.
-      - uses: actions/github-script@v9
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         with:
