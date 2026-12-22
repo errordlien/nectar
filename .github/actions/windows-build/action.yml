@@ -7,7 +7,10 @@ description: >
 
 inputs:
   version:
-    description: Desktop version, MAJOR.MINOR.BUILD (BUILD <= 65535, an MSI rule)
+    description: Version to show, like 0.0.1 or 0.0.1-nightly.133
+    required: true
+  build:
+    description: Build number, higher than every earlier build's (at most 65535, an MSI rule)
     required: true
   klipy-key:
     description: Optional GIF search key to build in
@@ -109,6 +112,7 @@ runs:
       run: |
         ./gradlew -p desktop :app:packageMsi :app:packageExe --stacktrace \
           -Pnectar.desktopVersion=${{ inputs.version }} \
+          -Pnectar.desktopBuild=${{ inputs.build }} \
           -Pnectar.updateChannel=${{ inputs.update-channel }}
     - name: Collect installers
       shell: bash

@@ -1,17 +1,17 @@
 # End-to-end test of in-app updates, run by ci.yml on a throwaway Windows
-# machine: installs an old build, points it at a stand-in for GitHub, and checks
+# machine: installs each old build, points it at a stand-in for GitHub, and checks
 # that it replaces itself with the new build and reopens.
 # Don't run it on a PC with Nectar installed; it uninstalls Nectar.
 param(
-    [Parameter(Mandatory)][string]$OldMsi,
+    [Parameter(Mandatory)][string[]]$OldMsi,
     [Parameter(Mandatory)][string]$NewMsi,
-    [Parameter(Mandatory)][string]$NewVersion
+    [Parameter(Mandatory)][string]$NewVersion,
+    [Parameter(Mandatory)][int]$NewBuild
 )
 $ErrorActionPreference = 'Stop'
 if ($env:CI -ne 'true') { throw 'Only for CI: this uninstalls Nectar.' }
 
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
-$OldMsi = (Resolve-Path $OldMsi).Path
 $work = Join-Path $env:RUNNER_TEMP 'update-test'
 $updates = Join-Path $env:LOCALAPPDATA 'NectarUpdates'
 New-Item -ItemType Directory -Force $work | Out-Null
@@ -29,7 +29,7 @@ $env:NECTAR_KEYSTORE_BASE64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes(
 $env:NECTAR_KEYSTORE_PASSWORD = 'testing'
 $env:NECTAR_KEY_PASSWORD = 'testing'
 $env:NECTAR_KEY_ALIAS = 'test'
-& java "$root/.github/scripts/SignUpdate.java" "$work/nectar-windows.msi" $NewVersion nightly
+& java "$root/.github/scripts/SignUpdate.java" "$work/nectar-windows.msi" $NewVersion $NewBuild nightly
 if ($LASTEXITCODE -ne 0) { throw 'Signing failed' }
 $certificate = [Convert]::FromBase64String((Get-Content "$work/nectar-windows.json.sig" | ConvertFrom-Json).certificate)
 $signer = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($certificate))
@@ -37,10 +37,13 @@ $signer = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($certi
 $server = Start-Process python -ArgumentList "`"$PSScriptRoot/fake_github.py`" `"$work`" 8765" -PassThru -NoNewWindow
 try {
     # The default folder, then a chosen one with a space in its name.
-    foreach ($folder in "$env:LOCALAPPDATA\Nectar", "$env:LOCALAPPDATA\Nectar Test Folder") {
-        Write-Host "== Updating in $folder"
+    $folders = "$env:LOCALAPPDATA\Nectar", "$env:LOCALAPPDATA\Nectar Test Folder"
+    for ($n = 0; $n -lt $OldMsi.Count; $n++) {
+        $folder = $folders[$n % 2]
+        $old = (Resolve-Path $OldMsi[$n]).Path
+        Write-Host "== Updating $old in $folder"
         Remove-Item -Recurse -Force $updates -ErrorAction SilentlyContinue
-        Invoke-Msi "/i `"$OldMsi`" /qn INSTALLDIR=`"$folder`""
+        Invoke-Msi "/i `"$old`" /qn INSTALLDIR=`"$folder`""
         $exe = "$folder\Nectar.exe"
         $cfg = "$folder\app\Nectar.cfg"
         if (-not (Test-Path $exe)) { throw "Nectar wasn't installed in $folder" }
@@ -59,10 +62,10 @@ try {
         Start-Process $exe
 
         $ok = $false
-        for ($i = 0; $i -lt 100 -and -not $ok; $i++) {
+        for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
             Start-Sleep -Seconds 3
             $log = Get-Content "$updates\update.log" -Raw -ErrorAction SilentlyContinue
-            $ok = $log -match "Updated to $([regex]::Escape($NewVersion)), running $([regex]::Escape($NewVersion))"
+            $ok = $log -match "Updated to \S+, running $([regex]::Escape($NewVersion))"
         }
         Write-Host "Took $([int]((Get-Date) - $started).TotalSeconds) s. update.log:"
         Get-Content "$updates\*.log" -Exclude install.log -ErrorAction SilentlyContinue | Write-Host

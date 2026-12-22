@@ -1,4 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -31,8 +32,10 @@ tasks.test {
     }
 }
 
-// MSI versions must be MAJOR.MINOR.BUILD with BUILD <= 65535; CI passes the run number.
-val desktopVersion = providers.gradleProperty("nectar.desktopVersion").getOrElse("0.1.0")
+// What people see, like "0.0.1" or "0.0.1-nightly.133". CI passes it, with a build
+// number (up to 65535) that rises with every build, whatever the version says.
+val desktopVersion = providers.gradleProperty("nectar.desktopVersion").getOrElse(libs.versions.nectar.get())
+val desktopBuild = providers.gradleProperty("nectar.desktopBuild").getOrElse("0")
 
 // "nightly" or "stable" turns on in-app updates from that release; only
 // release.yml sets it, so PR and local builds never replace themselves.
@@ -42,12 +45,12 @@ compose.desktop {
     application {
         mainClass = "app.nectar.desktop.MainKt"
         jvmArgs += listOf("-Dfile.encoding=UTF-8", "-Xss4m")
-        jvmArgs += listOf("-Dnectar.version=$desktopVersion", "-Dnectar.update.channel=$updateChannel")
+        jvmArgs += listOf("-Dnectar.version=$desktopVersion", "-Dnectar.build=$desktopBuild", "-Dnectar.update.channel=$updateChannel")
 
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "Nectar"
-            packageVersion = desktopVersion
+            packageVersion = desktopVersion.substringBefore('-')
             description = "Nectar: one inbox for Matrix and your bridged chats"
             vendor = "Nectar"
             copyright = "AGPL-3.0"
@@ -73,6 +76,17 @@ compose.desktop {
         buildTypes.release.proguard {
             // JNA and UniFFI find classes by reflection.
             isEnabled = false
+        }
+    }
+}
+
+// Windows Installer needs a different version for every build, or it refuses to
+// install one 0.0.1 build over another. It accepts a fourth number for that;
+// only the plugin's DSL doesn't, so it's set on the tasks.
+afterEvaluate {
+    listOf("packageMsi", "packageExe").forEach { name ->
+        tasks.named<AbstractJPackageTask>(name) {
+            packageVersion.set("${desktopVersion.substringBefore('-')}.$desktopBuild")
         }
     }
 }

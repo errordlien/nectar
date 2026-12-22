@@ -552,12 +552,12 @@ rustls/JNI shims are excluded; everything else must stay free of `android.*`
 
 **In-app updates** (`desktop/update`, `DesktopUpdates`, `ui/Updates.kt`):
 
-- release.yml adds `nectar-windows.json` (version, channel, SHA-256, size) and a
+- release.yml adds `nectar-windows.json` (version, build, channel, SHA-256, size) and a
   signature over it, made by `.github/scripts/SignUpdate.java` with the APK's
   signing key. They're uploaded after the MSI, so a half-built release is never
   offered.
 - The app is built with `-Pnectar.updateChannel`; without it (PR and local
-  builds) updates are off. It accepts only a higher version, on its own channel,
+  builds) updates are off. It accepts only a higher build number, on its own channel,
   signed by the certificate pinned in `DesktopUpdates`, and re-hashes the MSI
   just before installing. A new signing key therefore needs one manual install.
 - Files in use can't be replaced, so `install-update.ps1` outlives the app: it

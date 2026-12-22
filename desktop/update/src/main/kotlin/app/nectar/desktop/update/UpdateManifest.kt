@@ -16,7 +16,10 @@ class UntrustedUpdateException(message: String) : Exception(message)
  * written and signed by .github/scripts/SignUpdate.java.
  */
 data class UpdateManifest(
+    /** The version people see, like 0.0.1 or 0.0.1-nightly.133. */
     val version: String,
+    /** Rises with every build, so it decides what's newer; versions restarted at 0.0.1 once. */
+    val build: Int,
     val channel: String,
     val file: String,
     val sha256: String,
@@ -54,7 +57,8 @@ data class UpdateManifest(
             if (!ok) throw UntrustedUpdateException("The update's signature doesn't match.")
             val json = JSONObject(manifest.decodeToString())
             return UpdateManifest(
-                version = json.getString("version"),
+                version = json.getString("name"),
+                build = json.getInt("build"),
                 channel = json.getString("channel"),
                 file = json.getString("file"),
                 sha256 = json.getString("sha256"),
@@ -68,17 +72,3 @@ data class UpdateManifest(
 }
 
 internal fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
-
-/** Compares MAJOR.MINOR.BUILD numerically, so 1.0.100 is newer than 1.0.99. */
-fun isNewer(candidate: String, current: String): Boolean {
-    val a = parseVersion(candidate) ?: return false
-    val b = parseVersion(current) ?: return false
-    for (i in 0 until maxOf(a.size, b.size)) {
-        val diff = a.getOrElse(i) { 0 }.compareTo(b.getOrElse(i) { 0 })
-        if (diff != 0) return diff > 0
-    }
-    return false
-}
-
-private fun parseVersion(version: String): List<Int>? =
-    version.split('.').map { it.toIntOrNull() ?: return null }

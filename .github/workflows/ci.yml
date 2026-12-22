@@ -112,13 +112,19 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/windows-build
         with:
-          version: 1.0.${{ github.run_number }}
-      # Installs this build, then lets it update itself to a newer one.
+          version: 0.0.1-nightly.${{ github.run_number }}
+          build: ${{ github.run_number }}
+      # Updates from the published nightly and from this build, to a later one.
       - name: In-app update, old version to new
         if: needs.changes.outputs.updater == 'true'
         shell: pwsh
         run: |
-          $new = "1.0.$(${{ github.run_number }} + 1)"
-          ./gradlew -p desktop :app:packageMsi "-Pnectar.desktopVersion=$new" "-Pnectar.updateChannel=nightly" --stacktrace
+          $new = '0.0.1-nightly.65000'
+          ./gradlew -p desktop :app:packageMsi "-Pnectar.desktopVersion=$new" -Pnectar.desktopBuild=65000 "-Pnectar.updateChannel=nightly" --stacktrace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          desktop/scripts/test-update.ps1 -OldMsi dist/nectar-windows.msi -NewMsi "desktop/app/build/compose/binaries/main/msi/Nectar-$new.msi" -NewVersion $new
+          $old = @('dist/nectar-windows.msi')
+          $published = "$env:RUNNER_TEMP/published.msi"
+          curl.exe -sSfL --retry 3 -o $published "https://github.com/$env:GITHUB_REPOSITORY/releases/download/nightly/nectar-windows.msi"
+          if ($LASTEXITCODE -eq 0) { $old = @($published) + $old }
+          else { Write-Host '::warning::No published nightly to update from (it may be rebuilding); testing this build only.' }
+          desktop/scripts/test-update.ps1 -OldMsi $old -NewMsi desktop/app/build/compose/binaries/main/msi/Nectar-0.0.1.65000.msi -NewVersion $new -NewBuild 65000

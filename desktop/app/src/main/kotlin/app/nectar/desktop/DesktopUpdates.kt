@@ -79,9 +79,11 @@ class DesktopUpdates private constructor(
             if (!isWindows) return null
             val exe = System.getProperty("jpackage.app-path")?.let(::File)?.takeIf { it.isFile } ?: return null
             val version = System.getProperty("nectar.version") ?: return null
+            val build = System.getProperty("nectar.build")?.toIntOrNull() ?: return null
             val channel = System.getProperty("nectar.update.channel")?.takeIf { it.isNotBlank() } ?: return null
             val updater = Updater(
                 currentVersion = version,
+                currentBuild = build,
                 channel = channel,
                 releases = GitHubReleases(REPO, System.getProperty("nectar.update.api") ?: "https://api.github.com"),
                 installer = WindowsInstaller(exe, dirs.updates),

@@ -24,6 +24,10 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs:
+      code: ${{ steps.version.outputs.code }}
+      channel: ${{ steps.version.outputs.channel }}
+      windows: ${{ steps.version.outputs.windows }}
     env:
       # One workflow for nightly and tags, so run_number only ever grows.
       # +100 leaves room below for hand-built test versions.
@@ -39,17 +43,23 @@ jobs:
         run: |
           code=$((VERSION_CODE + 100))
           sha=$(git rev-parse --short HEAD)
+          base=$(sed -nE 's/^nectar = "([^"]+)"$/\1/p' gradle/libs.versions.toml)
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             name="${GITHUB_REF_NAME#v}"
+            if [ "$name" != "$base" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME doesn't match nectar = \"$base\" in gradle/libs.versions.toml"
+              exit 1
+            fi
             echo "channel=stable" >> "$GITHUB_OUTPUT"
           else
-            base=$(sed -nE 's/.*nectar\.versionName"\)\.orNull \?: "([^"]+)".*/\1/p' app/build.gradle.kts)
             name="${base}-nightly.${code}+${sha}"
             echo "channel=nightly" >> "$GITHUB_OUTPUT"
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          # The same version on Windows, without the commit.
+          echo "windows=${name%%+*}" >> "$GITHUB_OUTPUT"
           echo "Version $name ($code)"
 
       - name: Restore signing key
@@ -189,28 +199,12 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
-      - name: Work out version
-        id: version
-        shell: bash
-        run: |
-          # MSI versions must be MAJOR.MINOR.BUILD (BUILD <= 65535).
-          if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF_NAME#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            v="${GITHUB_REF_NAME#v}"
-          else
-            # Same number as the APK's versionCode. The +100 also keeps it above
-            # the 1.0.<n> builds the old windows.yml numbered (last was 1.0.22),
-            # so the MSI still upgrades in place.
-            v="1.0.$((${{ github.run_number }} + 100))"
-          fi
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then channel=stable; else channel=nightly; fi
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-          echo "Desktop version $v"
       - uses: ./.github/actions/windows-build
         with:
-          version: ${{ steps.version.outputs.version }}
+          version: ${{ needs.release.outputs.windows }}
+          build: ${{ needs.release.outputs.code }}
           klipy-key: ${{ secrets.NECTAR_KLIPY_KEY }}
-          update-channel: ${{ steps.version.outputs.channel }}
+          update-channel: ${{ needs.release.outputs.channel }}
       - name: Sign for the in-app updater
         shell: bash
         env:
@@ -220,7 +214,7 @@ jobs:
           NECTAR_KEY_PASSWORD: ${{ secrets.NECTAR_KEY_PASSWORD }}
         run: |
           java .github/scripts/SignUpdate.java dist/nectar-windows.msi \
-            "${{ steps.version.outputs.version }}" "${{ steps.version.outputs.channel }}"
+            "${{ needs.release.outputs.windows }}" ${{ needs.release.outputs.code }} ${{ needs.release.outputs.channel }}
       - name: Attach to the release
         shell: bash
         env:

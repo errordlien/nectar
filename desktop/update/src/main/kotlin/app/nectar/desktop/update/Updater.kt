@@ -18,7 +18,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** A downloaded, verified update. */
-data class ReadyUpdate(val version: String, val pageUrl: String, val msi: File, val sha256: String)
+data class ReadyUpdate(val version: String, val build: Int, val pageUrl: String, val msi: File, val sha256: String)
 
 sealed interface UpdateState {
     /** Not checked yet since Nectar started. */
@@ -34,11 +34,12 @@ sealed interface UpdateState {
 /**
  * Keeps the app up to date the way browsers do: checks in the background,
  * downloads without asking, then waits in [UpdateState.Ready] for the user to
- * restart. Only installs builds that are newer, on the same [channel] and
+ * restart. Only installs builds with a higher number, on the same [channel] and
  * signed by our build key ([signerSha256]).
  */
 class Updater(
     val currentVersion: String,
+    private val currentBuild: Int,
     private val channel: String,
     private val releases: GitHubReleases,
     private val installer: Installer,
@@ -125,7 +126,7 @@ class Updater(
         val signatureUrl = release.assets[UpdateManifest.SIGNATURE_ASSET] ?: return nothingNew
         val manifest = UpdateManifest.verify(releases.readSmall(manifestUrl), releases.readSmall(signatureUrl), signerSha256)
         if (manifest.channel != channel) throw UntrustedUpdateException("The update is for another release channel.")
-        if (!isNewer(manifest.version, ready?.version ?: currentVersion)) {
+        if (manifest.build <= (ready?.build ?: currentBuild)) {
             if (ready == null) removeDownloadsExcept(null)
             return nothingNew
         }
@@ -133,12 +134,12 @@ class Updater(
         val msi = download(manifest, installerUrl)
         removeDownloadsExcept(msi)
         log("Downloaded ${manifest.version}")
-        return UpdateState.Ready(ReadyUpdate(manifest.version, release.pageUrl, msi, manifest.sha256).also { ready = it })
+        return UpdateState.Ready(ReadyUpdate(manifest.version, manifest.build, release.pageUrl, msi, manifest.sha256).also { ready = it })
     }
 
     private suspend fun download(manifest: UpdateManifest, url: String): File {
         dir.mkdirs()
-        val target = File(dir, "nectar-${manifest.version}.msi")
+        val target = File(dir, "nectar-${manifest.build}.msi")
         // Downloaded before an earlier quit.
         if (target.isFile && sha256(target) == manifest.sha256) return target
         val part = File(dir, "${target.name}.part")
