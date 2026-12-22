@@ -74,6 +74,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -92,6 +93,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -124,7 +126,6 @@ import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import java.io.File
 import java.net.URI
-import java.net.URLConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -215,13 +216,6 @@ private sealed interface ComposerMode {
 /** Forward on a message's hover toolbar: the app picks a chat and sends it there. Null hides it. */
 val LocalForwardMessage = staticCompositionLocalOf<((TimelineEntry.Message) -> Unit)?> { null }
 
-/** Hands a file to the conversation the same way the paperclip does. */
-private suspend fun sendFile(conversation: MergedConversation, file: File) {
-    val mime = URLConnection.guessContentTypeFromName(file.name)
-    val size = if (mime?.startsWith("image/") == true) imageSize(file) else null
-    conversation.sendAttachment(file, mime, width = size?.first, height = size?.second)
-}
-
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun RoomTimeline(session: MatrixSession, item: ChatListItem, roomSet: Set<String>) {
@@ -241,27 +235,26 @@ private fun RoomTimeline(session: MatrixSession, item: ChatListItem, roomSet: Se
     var dropError by remember(roomSet) { mutableStateOf<String?>(null) }
     val composerFocus = remember(roomSet) { FocusRequester() }
     val scope = rememberCoroutineScope()
+    val staged = remember(session, roomSet) { StagedFiles.of(session, roomSet) }
     val c = conversation
     val voicePlayer = remember(roomSet) { VoicePlayer(scope) }
     DisposableEffect(voicePlayer) { onDispose { voicePlayer.stop() } }
 
-    // Drop files anywhere on the conversation to send them, like Discord.
-    val dropTarget = remember(c) {
+    // Drop files anywhere on the conversation to add them to the message box, like Discord.
+    val dropTarget = remember(c, staged) {
         object : DragAndDropTarget {
             override fun onEntered(event: DragAndDropEvent) { dragging = true }
             override fun onExited(event: DragAndDropEvent) { dragging = false }
             override fun onEnded(event: DragAndDropEvent) { dragging = false }
             override fun onDrop(event: DragAndDropEvent): Boolean {
                 dragging = false
-                val target = c ?: return false
+                if (c == null) return false
                 val data = runCatching { event.dragData() }.getOrNull() as? DragData.FilesList ?: return false
                 val files = data.readFiles().mapNotNull { runCatching { File(URI(it)) }.getOrNull() }.filter { it.isFile }
                 if (files.isEmpty()) return false
-                scope.launch {
-                    files.forEach { f ->
-                        runCatching { sendFile(target, f) }.onFailure { dropError = "Couldn't send ${f.name}: ${it.message}" }
-                    }
-                }
+                dropError = null
+                files.forEach { f -> staged.add(f) { dropError = it } }
+                runCatching { composerFocus.requestFocus() }
                 return true
             }
         }
@@ -288,6 +281,7 @@ private fun RoomTimeline(session: MatrixSession, item: ChatListItem, roomSet: Se
                         session,
                         c,
                         roomSet,
+                        staged = staged,
                         mode = mode,
                         onModeChange = { mode = it },
                         focus = composerFocus,
@@ -316,7 +310,7 @@ private fun DropOverlay(title: String) {
             Column(Modifier.padding(horizontal = 40.dp, vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.size(8.dp))
-                Text("Drop to send to $title", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("Drop to add to your message to $title", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -761,7 +755,7 @@ private fun MessageContent(session: MatrixSession, conversation: MergedConversat
 val LocalVoicePlayer = staticCompositionLocalOf<VoicePlayer> { error("No VoicePlayer") }
 
 /** Animated GIFs up to this size play inline; bigger ones show their thumbnail. */
-private const val MAX_INLINE_GIF_BYTES = 12L * 1024 * 1024
+internal const val MAX_INLINE_GIF_BYTES = 12L * 1024 * 1024
 
 /** Saves [ref] to a temp file and opens it with Windows' default app. */
 private suspend fun openWithSystem(session: MatrixSession, ref: app.nectar.core.matrix.media.MediaRef, filename: String) {
@@ -831,6 +825,7 @@ private fun Composer(
     session: MatrixSession,
     conversation: MergedConversation,
     chatKey: Any,
+    staged: StagedFiles,
     mode: ComposerMode,
     onModeChange: (ComposerMode) -> Unit,
     focus: FocusRequester,
@@ -887,6 +882,16 @@ private fun Composer(
         onModeChange(ComposerMode.New)
     }
 
+    val latestMode by rememberUpdatedState(mode)
+    // Text that failed to send with its files comes back, once no edit has the box.
+    LaunchedEffect(staged.unsentText, mode is ComposerMode.Edit) {
+        val unsent = staged.unsentText
+        if (unsent == null || mode is ComposerMode.Edit) return@LaunchedEffect
+        val restored = listOf(unsent, draft.text).filter { it.isNotEmpty() }.joinToString("\n")
+        draft = TextFieldValue(restored, selection = TextRange(restored.length))
+        staged.unsentText = null
+    }
+
     // The timeline's Edit button lands here too.
     LaunchedEffect(mode) {
         val m = mode
@@ -896,12 +901,23 @@ private fun Composer(
     fun send() {
         // An emoticon at the very end never got the space that converts it.
         val text = (if (DesktopPrefs.autoEmoji) Emoticons.finish(draft.text) else draft.text).trim()
-        if (text.isEmpty()) return
         val current = mode
+        // An edit changes text only, so files wait for the next message.
+        val withFiles = current !is ComposerMode.Edit && !staged.isEmpty
+        val canSend = if (withFiles) staged.isReady else text.isNotEmpty()
+        if (!canSend) return
         val restore = draft
         draft = TextFieldValue(savedDraft?.text.takeIf { current is ComposerMode.Edit } ?: "")
         savedDraft = null
         onModeChange(ComposerMode.New)
+        if (withFiles) {
+            val replyTo = ((current as? ComposerMode.Reply)?.message?.id as? EventRef.Remote)?.eventId
+            staged.send(conversation, text, replyTo) { reason, withReply ->
+                error = reason
+                if (withReply && current is ComposerMode.Reply && latestMode == ComposerMode.New) onModeChange(current)
+            }
+            return
+        }
         scope.launch {
             runCatching {
                 when (current) {
@@ -943,20 +959,19 @@ private fun Composer(
             RecordingBar(recorder, onCancel = { recording = false; recorder.cancel() }, onSend = ::finishRecording)
             return@Column
         }
+        val showFiles = mode !is ComposerMode.Edit && !staged.isEmpty
+        if (showFiles) StagedFilesBar(staged)
         Row(verticalAlignment = Alignment.Bottom) {
             Box {
-                IconButton(onClick = { addMenu = true }) { Icon(Icons.Default.AddCircle, contentDescription = "Send a file, GIF, poll or location") }
+                IconButton(onClick = { addMenu = true }, enabled = mode !is ComposerMode.Edit) { Icon(Icons.Default.AddCircle, contentDescription = "Send a file, GIF, poll or location") }
                 DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
                     DropdownMenuItem(
-                        text = { Text("Upload a file") },
+                        text = { Text("Upload files") },
                         leadingIcon = { Icon(Icons.Default.AttachFile, null) },
                         onClick = {
                             addMenu = false
-                            val file = chooseOpenFile() ?: return@DropdownMenuItem
-                            scope.launch {
-                                runCatching { sendFile(conversation, file) }
-                                    .onFailure { error = "Couldn't send ${file.name}: ${it.message}" }
-                            }
+                            chooseOpenFiles().forEach { file -> staged.add(file) { error = it } }
+                            runCatching { focus.requestFocus() }
                         },
                     )
                     DropdownMenuItem(text = { Text("GIF") }, leadingIcon = { Icon(Icons.Default.Gif, null) }, onClick = { addMenu = false; picking = Picker.Gif })
@@ -973,12 +988,12 @@ private fun Composer(
                         ?.let { (t, c) -> v.copy(text = t, selection = TextRange(c)) } ?: v
                     error = null
                 },
-                placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                placeholder = { Text(if (showFiles) "Add a message, or press Enter to send" else placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 shape = RoundedCornerShape(20.dp),
                 maxLines = 8,
                 trailingIcon = {
-                    RailTooltip("Send a GIF") {
-                        IconButton(onClick = { picking = Picker.Gif }) { Icon(Icons.Default.Gif, contentDescription = "Send a GIF") }
+                    RailTooltip("Add a GIF") {
+                        IconButton(onClick = { picking = Picker.Gif }, enabled = mode !is ComposerMode.Edit) { Icon(Icons.Default.Gif, contentDescription = "Add a GIF") }
                     }
                 },
                 modifier = Modifier
@@ -989,6 +1004,8 @@ private fun Composer(
                         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when {
                             (e.key == Key.Enter || e.key == Key.NumPadEnter) && !e.isShiftPressed -> { send(); true }
+                            e.key == Key.V && e.isCtrlPressed && !e.isShiftPressed && mode !is ComposerMode.Edit ->
+                                stageFromClipboard(staged) { error = it }
                             e.key == Key.Escape && mode != ComposerMode.New -> { cancel(); true }
                             // Discord: Up in an empty box edits your last message.
                             e.key == Key.DirectionUp && draft.text.isEmpty() -> {
@@ -999,15 +1016,15 @@ private fun Composer(
                         }
                     },
             )
-            IconButton(onClick = { scheduling = true }, enabled = draft.text.isNotBlank() && mode == ComposerMode.New) {
+            IconButton(onClick = { scheduling = true }, enabled = draft.text.isNotBlank() && mode == ComposerMode.New && !showFiles) {
                 Icon(Icons.Default.Schedule, contentDescription = "Send later")
             }
-            if (draft.text.isBlank() && mode !is ComposerMode.Edit) {
+            if (draft.text.isBlank() && mode !is ComposerMode.Edit && !showFiles) {
                 RailTooltip("Record a voice message") {
                     IconButton(onClick = ::startRecording) { Icon(Icons.Default.Mic, contentDescription = "Record a voice message") }
                 }
             } else {
-                IconButton(onClick = ::send, enabled = draft.text.isNotBlank()) {
+                IconButton(onClick = ::send, enabled = if (showFiles) staged.isReady else draft.text.isNotBlank()) {
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = if (mode is ComposerMode.Edit) "Save edit" else "Send")
                 }
             }
@@ -1017,14 +1034,8 @@ private fun Composer(
         Picker.Gif -> GifPickerDialog(
             onPick = { gif ->
                 picking = null
-                val replyTo = replyTarget()
-                clearReply()
-                scope.launch {
-                    runCatching {
-                        val file = downloadGif(gif)
-                        conversation.sendAttachment(file, "image/gif", width = gif.full.width.takeIf { it > 0 }, height = gif.full.height.takeIf { it > 0 }, inReplyTo = replyTo)
-                    }.onFailure { error = "Couldn't send the GIF: ${it.message}" }
-                }
+                staged.add("the GIF", { error = it }) { downloadGif(gif) }
+                runCatching { focus.requestFocus() }
             },
             onOpenSettings = { picking = Picker.GifSettings },
             onDismiss = { picking = null },
@@ -1156,11 +1167,11 @@ private fun ModeBar(title: String, detail: String?, onCancel: () -> Unit) {
     }
 }
 
-private fun chooseOpenFile(): File? {
-    val dialog = FileDialog(null as Frame?, "Send a file", FileDialog.LOAD)
+private fun chooseOpenFiles(): List<File> {
+    val dialog = FileDialog(null as Frame?, "Add files", FileDialog.LOAD)
+    dialog.isMultipleMode = true
     dialog.isVisible = true
-    val name = dialog.file ?: return null
-    return File(dialog.directory, name)
+    return dialog.files.toList()
 }
 
 private fun chooseSaveFile(suggested: String): File? {
@@ -1171,6 +1182,3 @@ private fun chooseSaveFile(suggested: String): File? {
     return File(dialog.directory, name)
 }
 
-private fun imageSize(file: File): Pair<Int, Int>? = runCatching {
-    javax.imageio.ImageIO.read(file)?.let { it.width to it.height }
-}.getOrNull()

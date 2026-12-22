@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.webkit.MimeTypeMap
 import app.nectar.share.IncomingShare
 import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
@@ -11,7 +12,9 @@ import androidx.lifecycle.viewModelScope
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.scheduling.ScheduledMessage
 import kotlin.coroutines.cancellation.CancellationException
+import app.nectar.core.matrix.timeline.AttachmentsNotSent
 import app.nectar.core.matrix.timeline.ConversationInfo
+import app.nectar.core.matrix.timeline.OutgoingFile
 import app.nectar.core.matrix.timeline.ConversationTimeline
 import app.nectar.core.matrix.timeline.EventRef
 import app.nectar.core.matrix.timeline.MessageBody
@@ -44,6 +47,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -215,6 +219,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     fun open(session: MatrixSession, roomId: String) {
         if (this.session === session && this.roomId == roomId) return
         closeConversation()
+        useFilesOf(session)
         this.session = session
         this.roomId = roomId
         openRoom.value = session to roomId
@@ -493,26 +498,83 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         }
     }
 
-    private val _stagedShare = MutableStateFlow<Pair<String, IncomingShare>?>(null)
+    /** Text shared from another app (or the caption of files that didn't send), by room, until that chat's composer takes it. */
+    private val sharedTexts = MutableStateFlow<Map<String, String>>(emptyMap())
 
-    /**
-     * Something shared from another app, waiting in this chat for you to send
-     * it (files) or edit it in the composer (text). Null in other chats.
-     */
-    val stagedShare: StateFlow<IncomingShare?> = combine(_stagedShare, openRoom) { staged, open ->
-        staged?.takeIf { it.first == open?.second }?.second
+    /** Text shared from another app for the open chat, to put in the composer. */
+    val sharedText: StateFlow<String?> = combine(sharedTexts, openRoom, openRoomIds) { texts, open, linked ->
+        roomsOf(open, linked).firstNotNullOfOrNull { texts[it] }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    /** Holds [share] for [roomId] until it's sent or discarded; replaces (and discards) an older one. */
-    fun stageShare(roomId: String, share: IncomingShare) {
-        _stagedShare.value?.second?.takeIf { it !== share }?.discard()
-        _stagedShare.value = roomId to share
+    fun sharedTextTaken() {
+        val rooms = roomsOf(openRoom.value, openRoomIds.value)
+        val taken = rooms.firstOrNull { it in sharedTexts.value } ?: return
+        sharedTexts.update { it - taken }
     }
 
-    /** The composer took the shared text; only files (if any) stay staged. */
-    fun sharedTextTaken() {
-        val (roomId, share) = _stagedShare.value ?: return
-        _stagedShare.value = if (share.hasFiles) roomId to IncomingShare(null, share.fileTypes, share.files, share.roomId) else null
+    /** The open chat's rooms. A linked contact's chat can open as any of theirs, so what waits is looked up in all. */
+    private fun roomsOf(open: Pair<MatrixSession, String>?, linked: List<String>): Set<String> =
+        if (open == null) emptySet() else linkedSetOf(open.second).apply { addAll(linked) }
+
+    /** Files waiting in each room's message box, by the room the chat was opened as. */
+    private val pendingByRoom = MutableStateFlow<Map<String, List<PendingAttachment>>>(emptyMap())
+
+    /** Files that go out with the next message in the open chat. Nothing is uploaded before that. */
+    val pendingAttachments: StateFlow<List<PendingAttachment>> = combine(pendingByRoom, openRoom, openRoomIds) { all, open, linked ->
+        roomsOf(open, linked).flatMap { all[it].orEmpty() }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private fun updatePending(room: String, change: (List<PendingAttachment>) -> List<PendingAttachment>) {
+        pendingByRoom.update { all ->
+            val next = change(all[room].orEmpty())
+            if (next.isEmpty()) all - room else all + (room to next)
+        }
+    }
+
+    private var filesSession: MatrixSession? = null
+
+    /** Drops everything waiting when another account takes over, so it can't go out from that one. */
+    private fun useFilesOf(session: MatrixSession) {
+        if (filesSession === session) return
+        filesSession = session
+        val files = pendingByRoom.value.values.flatten().mapNotNull { it.file?.parentFile }
+        pendingByRoom.value = emptyMap()
+        sharedTexts.value = emptyMap()
+        if (files.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) { files.forEach { it.deleteRecursively() } }
+    }
+
+    /** Puts [share] in [roomId]'s message box: text to edit, files as attachments. Nothing is sent yet. */
+    fun stageShare(session: MatrixSession, roomId: String, share: IncomingShare) {
+        useFilesOf(session)
+        share.text?.let { text -> sharedTexts.update { it + (roomId to text) } }
+        if (!share.hasFiles) return
+        val placeholders = share.fileTypes.map { PendingAttachment(UUID.randomUUID().toString(), mimetype = it) }
+        updatePending(roomId) { it + placeholders }
+        viewModelScope.launch {
+            val ids = placeholders.mapTo(HashSet()) { it.id }
+            runCatching {
+                val files = share.files.await()
+                if (files.size < placeholders.size) {
+                    report("Couldn't add everything", IllegalStateException("${placeholders.size - files.size} of the shared files couldn't be read"))
+                }
+                val ready = withContext(Dispatchers.IO) { files.map { describe(it.file, it.mimetype) } }
+                // Files that couldn't be read are skipped, so the lists may not line up: fill in order.
+                val filled = placeholders.zip(ready) { p, r -> r.copy(id = p.id) }.associateBy { it.id }
+                updatePending(roomId) { list -> list.mapNotNull { if (it.id in ids) filled[it.id] else it } }
+            }.onFailure {
+                updatePending(roomId) { list -> list.filter { it.id !in ids } }
+                if (it is CancellationException) throw it
+                report("Couldn't add what you shared", it)
+            }
+        }
+    }
+
+    /** Takes a waiting file back out of the message box. */
+    fun removeAttachment(id: String) {
+        val (room, waiting) = pendingByRoom.value.entries.firstOrNull { (_, list) -> list.any { it.id == id } } ?: return
+        val removed = waiting.firstOrNull { it.id == id }
+        updatePending(room) { list -> list.filter { it.id != id } }
+        removed?.file?.let { file -> viewModelScope.launch(Dispatchers.IO) { file.parentFile?.deleteRecursively() } }
     }
 
     /**
@@ -536,37 +598,68 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         }
     }
 
-    fun discardShare() {
-        _stagedShare.value?.second?.discard()
-        _stagedShare.value = null
+    /** Keyboard content being copied. Its read permission lasts only while something refers to it. */
+    private val heldPermissions = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+    /**
+     * Copies [uri] into the message box, where it waits for Send. [declaredType]
+     * is what its source said it is, for keyboards whose files don't say;
+     * [permission] is kept alive until the copy is done.
+     */
+    fun attach(uri: Uri, declaredType: String? = null, permission: Any? = null) {
+        val room = roomId ?: return
+        val id = UUID.randomUUID().toString()
+        permission?.let { heldPermissions[id] = it }
+        updatePending(room) { it + PendingAttachment(id) }
+        viewModelScope.launch {
+            try {
+                val copied = withContext(Dispatchers.IO) { copyForUpload(uri, declaredType) }.copy(id = id)
+                updatePending(room) { list -> list.map { if (it.id == id) copied else it } }
+            } catch (e: Exception) {
+                updatePending(room) { list -> list.filter { it.id != id } }
+                if (e is CancellationException) throw e
+                report("Couldn't add attachment", e)
+            } finally {
+                heldPermissions.remove(id)
+            }
+        }
     }
 
-    /** Sends the staged files, one message each, to wherever new messages go in this chat. */
-    fun sendShare() {
-        val share = _stagedShare.value?.second ?: return
-        val c = sendPart()?.timeline ?: return
-        _stagedShare.value = null
+    /**
+     * Sends the waiting files, one message each; [caption] and the reply go on
+     * the first. Returns false (and sends nothing) if the chat isn't open or a
+     * file is still being copied. If one fails, it and the rest go back in the
+     * box; if that includes the first, so does the caption, and [onFailed] runs
+     * so the reply can be put back too.
+     */
+    fun sendAttachments(caption: String, replyTo: String? = null, onFailed: () -> Unit): Boolean {
+        val room = roomId ?: return false
+        val items = pendingAttachments.value
+        val files = items.map { OutgoingFile(it.file ?: return false, it.mimetype, it.width, it.height) }
+        if (files.isEmpty()) return false
+        val c = partFor(replyTo)?.timeline ?: return false
+        val account = filesSession
+        val ids = items.mapTo(HashSet()) { it.id }
+        roomsOf(openRoom.value, openRoomIds.value).forEach { r -> updatePending(r) { list -> list.filter { it.id !in ids } } }
+        val text = caption.trim()
         viewModelScope.launch {
             runCatching {
-                val files = share.files.await()
-                if (files.size < share.fileTypes.size) report("Couldn't send", IllegalStateException("${share.fileTypes.size - files.size} of the shared files couldn't be read"))
-                for (shared in files) {
-                    val upload = withContext(Dispatchers.IO) { describe(shared.file, shared.mimetype) }
-                    c.sendAttachment(upload.file, upload.mimetype, width = upload.width, height = upload.height, inReplyTo = null)
+                c.sendAttachments(files, text.ifEmpty { null }, replyTo)
+                c.setTyping(false)
+            }.onFailure { failure ->
+                if (failure is CancellationException) throw failure
+                val sent = (failure as? AttachmentsNotSent)?.sent ?: 0
+                if (filesSession === account) {
+                    updatePending(room) { list -> items.drop(sent) + list }
+                    if (sent == 0) {
+                        if (text.isNotEmpty()) sharedTexts.update { it + (room to listOfNotNull(it[room], text).joinToString("\n")) }
+                        onFailed()
+                    }
                 }
-            }.onFailure { report("Couldn't send what you shared", it) }
+                report("Couldn't send attachment", failure)
+            }
         }
-    }
-
-    /** Copies a picked file into app storage (the SDK needs a path) and sends it. */
-    fun sendAttachment(uri: Uri, replyTo: String? = null) {
-        val c = partFor(replyTo)?.timeline ?: return
-        viewModelScope.launch {
-            runCatching {
-                val upload = withContext(Dispatchers.IO) { copyForUpload(uri) }
-                c.sendAttachment(upload.file, upload.mimetype, width = upload.width, height = upload.height, inReplyTo = replyTo)
-            }.onFailure { report("Couldn't send attachment", it) }
-        }
+        return true
     }
 
     fun dismissError() {
@@ -577,14 +670,15 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         _error.value = "$what: ${t.message ?: t}"
     }
 
-    private class Upload(val file: File, val mimetype: String?, val width: Int?, val height: Int?)
-
-    private fun copyForUpload(uri: Uri): Upload {
+    private fun copyForUpload(uri: Uri, declaredType: String?): PendingAttachment {
         val resolver = app.contentResolver
-        val mimetype = resolver.getType(uri)
-        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
-        } ?: "attachment"
+        val mimetype = resolver.getType(uri) ?: declaredType
+        // Keyboards don't always offer a name.
+        val name = runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "attachment"
 
         val dir = File(app.cacheDir, "uploads").apply { mkdirs() }
         pruneOldUploads(dir)
@@ -592,21 +686,29 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         val file = File(File(dir, UUID.randomUUID().toString()).apply { mkdirs() }, name.replace('/', '_'))
         resolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
             ?: error("Couldn't read the file")
-        return describe(file, mimetype)
+        val described = describe(file, mimetype)
+        if ('.' in name) return described
+        // Other apps and bridges often go by the extension.
+        val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(described.mimetype) ?: return described
+        val named = File(file.parentFile, "${file.name}.$extension")
+        return if (file.renameTo(named)) described.copy(file = named) else described
     }
 
-    /** Image and video dimensions for [file], so it previews at the right size. */
-    private fun describe(file: File, mimetype: String?): Upload {
+    /** [file] with its exact type and dimensions, so it previews at the right size. */
+    private fun describe(file: File, declaredType: String?): PendingAttachment {
+        var mimetype = declaredType
         var width: Int? = null
         var height: Int? = null
         when {
-            mimetype?.startsWith("image/") == true -> {
+            declaredType?.startsWith("image/") == true -> {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(file.path, bounds)
                 width = bounds.outWidth.takeIf { it > 0 }
                 height = bounds.outHeight.takeIf { it > 0 }
+                // Keyboards may say just "image/*", or "image/webp.wasticker" for a sticker.
+                if (declaredType.endsWith("/*") || declaredType.endsWith(".wasticker")) mimetype = bounds.outMimeType ?: declaredType
             }
-            mimetype?.startsWith("video/") == true -> {
+            declaredType?.startsWith("video/") == true -> {
                 val retriever = MediaMetadataRetriever()
                 try {
                     retriever.setDataSource(file.path)
@@ -619,16 +721,18 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
                 }
             }
         }
-        return Upload(file, mimetype, width, height)
+        return PendingAttachment(UUID.randomUUID().toString(), file, mimetype, width, height)
     }
 
     /**
      * The SDK's send queue copies media into its own store when the upload is
-     * queued, so our copies are only needed briefly. Clear day-old ones.
+     * queued, so our copies are only needed briefly. Clear day-old ones,
+     * except any still waiting in a message box.
      */
     private fun pruneOldUploads(dir: File) {
         val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)
-        dir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.deleteRecursively() }
+        val waiting = pendingByRoom.value.values.flatten().mapNotNullTo(HashSet()) { it.file?.parentFile }
+        dir.listFiles()?.filter { it.lastModified() < cutoff && it !in waiting }?.forEach { it.deleteRecursively() }
     }
 
     override fun onCleared() {

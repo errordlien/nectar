@@ -412,8 +412,8 @@ Nectar is a share target for text, links, photos, videos and any file
   crafted `file://` or our own FileProvider URI can't leak private files.
 - Without a chosen chat, `ui/share/ShareScreen` ("Send to…") shows a
   Frequent row and every chat, searchable. Picking one opens the chat with the
-  text in the composer and a "ready to send" bar for the files
-  (`ConversationViewModel.stageShare` / `sendShare`). Files go to the network
+  text in the composer and the files waiting in the message box
+  (`ConversationViewModel.stageShare`, see "Attachments" below). Files go to the network
   new messages go to in a linked contact's chat.
 - **Direct Share:** chat shortcuts (`shortcuts/ChatShortcuts`) carry the
   `app.nectar.category.SHARE_TARGET` category declared in
@@ -426,6 +426,26 @@ Nectar is a share target for text, links, photos, videos and any file
   (`share/DirectShare`) after start-up and after each share, and each share is
   reported with `reportShortcutUsed` so Android's own ranking learns too.
   Cleared on sign-out.
+
+## Attachments, keyboard GIFs and stickers
+
+Nothing is sent the moment it's picked. Files wait in the message box with a
+preview until Send, and the text typed with them becomes the caption
+(MSC2530). With several files, the caption and the reply go on the first.
+
+- **Android:** every source (picker, "Share via", keyboard, paste, drag and
+  drop) ends in `ConversationViewModel.pendingAttachments`, kept per room;
+  `sendAttachments` sends them, and carries on if you leave the chat. Keyboards only offer GIFs and stickers to a
+  Compose field built on `TextFieldState` with `Modifier.contentReceiver`
+  (`ui/conversation/ComposerInput`), so the composer must stay on that API.
+  The keyboard's read permission ends when its content object is collected,
+  so it's held until the copy is done.
+- **Windows:** `ui/StagedFiles` does the same for uploads, drops, the GIF
+  search and Ctrl+V of a picture or files.
+- Keyboard stickers go out as images (`m.image`), not `m.sticker`. Scheduled
+  messages are still text only.
+- Android plays GIF and animated WebP through `ui/media/AnimatedImage`
+  (Android 9+, up to 12 MB in the chat, any size full screen).
 
 ## Encryption: verification, recovery and key storage
 

@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.nectar.core.matrix.media.MediaLoader
 import app.nectar.core.matrix.media.MediaRef
+import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -68,15 +69,28 @@ fun rememberMatrixBitmap(ref: MediaRef?, widthPx: Int, heightPx: Int): ImageBitm
     return state.value
 }
 
+/** Decodes [bytes] at the smallest size that still fills [reqWidth] x [reqHeight]. */
 private fun decodeSampled(bytes: ByteArray, reqWidth: Int, reqHeight: Int): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds, reqWidth, reqHeight) }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+}
+
+/** Like the other [decodeSampled], without reading the whole file into memory. */
+internal fun decodeSampled(file: File, reqWidth: Int, reqHeight: Int): ImageBitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds, reqWidth, reqHeight) }
+    return BitmapFactory.decodeFile(file.path, options)?.asImageBitmap()
+}
+
+private fun sampleSize(bounds: BitmapFactory.Options, reqWidth: Int, reqHeight: Int): Int {
     var sample = 1
     while (bounds.outWidth / (sample * 2) >= reqWidth && bounds.outHeight / (sample * 2) >= reqHeight) {
         sample *= 2
     }
-    val options = BitmapFactory.Options().apply { inSampleSize = sample }
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+    return sample
 }
 
 /** Round avatar: the user's or room's picture, or their initial on a tinted circle. */

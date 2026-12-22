@@ -21,6 +21,15 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import app.nectar.ui.media.LocalMediaLoader
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import app.nectar.share.IncomingShares
+import app.nectar.ui.media.AnimatedImage
+import app.nectar.ui.media.isSmallAnimation
+import app.nectar.ui.media.mayAnimate
+import app.nectar.ui.media.rememberAnimation
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import app.nectar.ui.security.UnableToDecryptContent
@@ -60,7 +69,6 @@ import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
@@ -89,7 +97,6 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -226,7 +233,8 @@ fun ConversationScreen(
     val typing by viewModel.typing.collectAsStateWithLifecycle()
     val sendOptions by viewModel.sendOptions.collectAsStateWithLifecycle()
     val sendRoom by viewModel.sendRoom.collectAsStateWithLifecycle()
-    val stagedShare by viewModel.stagedShare.collectAsStateWithLifecycle()
+    val sharedText by viewModel.sharedText.collectAsStateWithLifecycle()
+    val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -472,17 +480,9 @@ fun ConversationScreen(
                     onChoose = viewModel::chooseSendRoom,
                 )
             }
-            stagedShare?.takeIf { it.hasFiles }?.let { share ->
-                SharedFilesBar(
-                    description = share.describeFiles(),
-                    enabled = ready,
-                    onSend = viewModel::sendShare,
-                    onDiscard = viewModel::discardShare,
-                )
-            }
             Composer(
                 enabled = ready,
-                prefill = stagedShare?.text,
+                prefill = sharedText,
                 onPrefillTaken = viewModel::sharedTextTaken,
                 replyingTo = replyingTo,
                 editing = editing,
@@ -499,14 +499,15 @@ fun ConversationScreen(
                             editing = null
                             true
                         }
+                        pendingAttachments.isNotEmpty() ->
+                            viewModel.sendAttachments(text, (reply?.id as? EventRef.Remote)?.eventId) { if (replyingTo == null) replyingTo = reply }.also { if (it) replyingTo = null }
                         else -> viewModel.send(text, (reply?.id as? EventRef.Remote)?.eventId, onFailed).also { if (it) replyingTo = null }
                     }
                 },
                 onSchedule = viewModel::schedule,
-                onAttach = { uri ->
-                    viewModel.sendAttachment(uri, (replyingTo?.id as? EventRef.Remote)?.eventId)
-                    replyingTo = null
-                },
+                attachments = pendingAttachments,
+                onAttach = viewModel::attach,
+                onRemoveAttachment = viewModel::removeAttachment,
                 onTyping = viewModel::setTyping,
                 onPickLocation = { pickingLocation = true },
                 onCreatePoll = { creatingPoll = true },
@@ -516,31 +517,6 @@ fun ConversationScreen(
                 },
             )
         }
-    }
-}
-
-/** Files shared from another app, waiting above the composer until you send or drop them. */
-@Composable
-private fun SharedFilesBar(description: String, enabled: Boolean, onSend: () -> Unit, onDiscard: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.secondaryContainer)
-            .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Filled.AttachFile, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
-        Spacer(Modifier.width(12.dp))
-        Text(
-            "Shared ${description.ifBlank { "files" }}, ready to send",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        TextButton(onClick = onDiscard) { Text("Discard") }
-        Button(onClick = onSend, enabled = enabled) { Text("Send") }
     }
 }
 
@@ -1097,6 +1073,13 @@ private fun Attachment(body: MessageBody.Attachment) {
             // Videos only have a picture if the sender attached a thumbnail.
             val ref = if (body.kind == AttachmentKind.Video) body.thumbnail else body.thumbnail ?: body.media
             val bitmap = rememberMatrixBitmap(ref, maxPx, (maxPx / ratio).toInt())
+            val loader = LocalMediaLoader.current
+            val animation = rememberAnimation(
+                key = body.media.value,
+                enabled = loader != null && body.kind != AttachmentKind.Video &&
+                    isSmallAnimation(body.sizeBytes) && mayAnimate(body.mimetype, body.kind == AttachmentKind.Sticker),
+                maxPx = maxPx,
+            ) { loader?.content(body.media) }
             Box(
                 Modifier
                     .width(260.dp)
@@ -1105,7 +1088,9 @@ private fun Attachment(body: MessageBody.Attachment) {
                     .background(MaterialTheme.colorScheme.surfaceDim),
                 contentAlignment = Alignment.Center,
             ) {
-                if (bitmap != null) {
+                if (animation != null) {
+                    AnimatedImage(animation, body.caption ?: body.filename, crop = true, Modifier.fillMaxSize())
+                } else if (bitmap != null) {
                     Image(bitmap, contentDescription = body.caption ?: body.filename, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 } else if (ref != null) {
                     CircularProgressIndicator(Modifier.size(24.dp))
@@ -1281,7 +1266,10 @@ private fun Composer(
     onCancelContext: () -> Unit,
     onSend: (text: String, onFailed: (String) -> Unit) -> Boolean,
     onSchedule: (text: String, atMillis: Long, onDone: () -> Unit) -> Unit,
-    onAttach: (Uri) -> Unit,
+    /** Files waiting to go out with the next message. */
+    attachments: List<PendingAttachment>,
+    onAttach: (uri: Uri, declaredType: String?, permission: Any?) -> Unit,
+    onRemoveAttachment: (id: String) -> Unit,
     onTyping: (Boolean) -> Unit,
     onPickLocation: () -> Unit,
     onCreatePoll: () -> Unit,
@@ -1293,17 +1281,17 @@ private fun Composer(
     val autoEmoji = appPrefs.autoEmoji
     val recorder = remember { VoiceRecorder(context.applicationContext, composerScope) }
     var isRecording by remember { mutableStateOf(false) }
-    var micError by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
     fun startRecording() {
         try {
             recorder.start()
             isRecording = true
         } catch (e: Exception) {
-            micError = "Couldn't start recording: ${e.message ?: e}"
+            notice = "Couldn't start recording: ${e.message ?: e}"
         }
     }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startRecording() else micError = "Nectar needs microphone access to record voice messages."
+        if (granted) startRecording() else notice = "Nectar needs microphone access to record voice messages."
     }
     fun requestRecording() {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -1314,22 +1302,45 @@ private fun Composer(
     }
     // Leaving the chat mid-recording throws it away.
     DisposableEffect(Unit) { onDispose { recorder.cancel() } }
-    micError?.let { message ->
+    notice?.let { message ->
         AlertDialog(
-            onDismissRequest = { micError = null },
+            onDismissRequest = { notice = null },
             text = { Text(message) },
-            confirmButton = { TextButton(onClick = { micError = null }) { Text("OK") } },
+            confirmButton = { TextButton(onClick = { notice = null }) { Text("OK") } },
         )
     }
-    var text by rememberSaveable { mutableStateOf("") }
+    // The keyboard only offers GIFs and stickers to a field with a TextFieldState.
+    val field = rememberTextFieldState()
+    val fieldText = remember(field) { FieldText(field) }
+    var text by fieldText
+    // An edit changes text only, so files wait for the next message.
+    val outgoingFiles = if (editing == null) attachments else emptyList()
+    val currentEditing by rememberUpdatedState(editing)
+    val currentOnAttach by rememberUpdatedState(onAttach)
+    val fileReceiver = remember(context) {
+        FileReceiver { uri, declaredType, permission ->
+            when {
+                !IncomingShares.isReadable(context, uri) -> false
+                currentEditing != null -> {
+                    notice = "Finish or cancel your edit first, then add the picture."
+                    false
+                }
+                else -> {
+                    currentOnAttach(uri, declaredType, permission)
+                    true
+                }
+            }
+        }
+    }
     var attachMenu by remember { mutableStateOf(false) }
     var scheduling by rememberSaveable { mutableStateOf(false) }
     var lastTypingNotice by remember { mutableLongStateOf(0L) }
-    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(onAttach) }
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(onAttach) }
+    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris -> uris.forEach { onAttach(it, null, null) } }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> uris.forEach { onAttach(it, null, null) } }
 
-    LaunchedEffect(prefill) {
-        if (prefill == null) return@LaunchedEffect
+    LaunchedEffect(prefill, editing?.key) {
+        // An edit has the box for now.
+        if (prefill == null || editing != null) return@LaunchedEffect
         text = if (text.isBlank()) prefill else "$text\n$prefill"
         onPrefillTaken()
     }
@@ -1360,7 +1371,7 @@ private fun Composer(
     fun send() {
         // An emoticon at the very end never got the space that converts it.
         val outgoing = if (autoEmoji) Emoticons.finish(text) else text
-        if (outgoing.isBlank()) return
+        if (outgoing.isBlank() && outgoingFiles.isEmpty()) return
         if (onSend(outgoing) { failed -> if (text.isEmpty()) text = failed }) text = ""
     }
 
@@ -1399,6 +1410,7 @@ private fun Composer(
                 }) { Icon(Icons.Filled.Close, "Cancel") }
             }
         }
+        if (outgoingFiles.isNotEmpty()) PendingAttachmentsBar(outgoingFiles, onRemoveAttachment)
         if (isRecording) {
             RecordingBar(
                 recorder = recorder,
@@ -1409,7 +1421,7 @@ private fun Composer(
                 onSend = {
                     val recording = recorder.stop()
                     isRecording = false
-                    if (recording != null) onSendVoice(recording) else micError = "Too short. Tap the mic, speak, then tap send."
+                    if (recording != null) onSendVoice(recording) else notice = "Too short. Tap the mic, speak, then tap send."
                 },
             )
         } else Row(
@@ -1420,7 +1432,7 @@ private fun Composer(
                 IconButton(onClick = { attachMenu = true }, enabled = enabled && editing == null) { Icon(Icons.Filled.Add, "Attach") }
                 DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
                     DropdownMenuItem(
-                        text = { Text("Photo or video") },
+                        text = { Text("Photos and videos") },
                         leadingIcon = { Icon(Icons.Outlined.Image, null) },
                         onClick = {
                             attachMenu = false
@@ -1428,7 +1440,7 @@ private fun Composer(
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("File") },
+                        text = { Text("Files") },
                         leadingIcon = { Icon(Icons.Outlined.AttachFile, null) },
                         onClick = {
                             attachMenu = false
@@ -1453,14 +1465,24 @@ private fun Composer(
                     )
                 }
             }
+            // Scheduled messages are text only.
+            val canSchedule = enabled && text.isNotBlank() && outgoingFiles.isEmpty()
             OutlinedTextField(
-                value = text,
-                onValueChange = { text = (if (autoEmoji) Emoticons.afterEdit(text, it) else null) ?: it },
-                placeholder = { Text(if (editing != null) "Edit message" else "Message") },
+                state = field,
+                inputTransformation = if (autoEmoji) EmoticonTransformation else null,
+                placeholder = {
+                    Text(
+                        when {
+                            editing != null -> "Edit message"
+                            outgoingFiles.isNotEmpty() -> "Add a message"
+                            else -> "Message"
+                        },
+                    )
+                },
                 // Without this Compose asks the keyboard for no capitalisation, so Gboard/Samsung
                 // start every message lower-case (other chat apps request sentence caps).
                 keyboardOptions = MessageKeyboard,
-                maxLines = 6,
+                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
                 shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1471,19 +1493,19 @@ private fun Composer(
                 trailingIcon = if (editing == null) {
                     {
                         // Send later, always visible next to the text.
-                        IconButton(onClick = { scheduling = true }, enabled = enabled && text.isNotBlank()) {
+                        IconButton(onClick = { scheduling = true }, enabled = canSchedule) {
                             Icon(Icons.Outlined.Schedule, "Send later")
                         }
                     }
                 } else {
                     null
                 },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).contentReceiver(fileReceiver),
             )
             Spacer(Modifier.width(6.dp))
             // Empty box: the button records a voice message instead (as in Signal/WhatsApp).
-            val micMode = editing == null && text.isBlank()
-            val canSend = enabled && text.isNotBlank()
+            val micMode = editing == null && text.isBlank() && outgoingFiles.isEmpty()
+            val canSend = enabled && (text.isNotBlank() || outgoingFiles.isNotEmpty()) && outgoingFiles.none { it.file == null }
             val active = if (micMode) enabled else canSend
             Surface(
                 shape = CircleShape,
@@ -1495,8 +1517,8 @@ private fun Composer(
                     .combinedClickable(
                         enabled = active,
                         onClick = { if (micMode) requestRecording() else send() },
-                        onLongClick = { if (!micMode && editing == null) scheduling = true },
-                        onLongClickLabel = if (micMode) null else "Send later",
+                        onLongClick = { if (editing == null && !micMode && canSchedule) scheduling = true },
+                        onLongClickLabel = if (editing == null && canSchedule) "Send later" else null,
                     ),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -1509,7 +1531,8 @@ private fun Composer(
                         when {
                             editing != null -> "Save edit"
                             micMode -> "Record voice message"
-                            else -> "Send (hold to send later)"
+                            canSchedule -> "Send (hold to send later)"
+                            else -> "Send"
                         },
                         tint = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.outline,
                     )

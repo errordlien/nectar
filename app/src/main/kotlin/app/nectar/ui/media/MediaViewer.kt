@@ -45,11 +45,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import app.nectar.core.matrix.timeline.AttachmentKind
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.ui.share.OutgoingShare
 import java.io.File
@@ -92,14 +94,18 @@ fun MediaViewer(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             val b = bitmap
+            val f = file
+            val screenPx = LocalWindowInfo.current.containerSize.let { maxOf(it.width, it.height) }.coerceAtLeast(1)
+            // Any size here: you opened this one on purpose.
+            val animation = rememberAnimation(f?.path.orEmpty(), f != null && mayAnimate(attachment.mimetype, attachment.kind == AttachmentKind.Sticker), screenPx) {
+                withContext(Dispatchers.IO) { f?.readBytes() }
+            }
             if (b == null) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
             } else {
-                Image(
-                    b,
-                    contentDescription = attachment.caption ?: attachment.filename,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
+                val description = attachment.caption ?: attachment.filename
+                Box(
+                    Modifier
                         .fillMaxSize()
                         .pointerInput(Unit) {
                             detectTapGestures(onDoubleTap = {
@@ -118,7 +124,13 @@ fun MediaViewer(
                             translationX = offset.x
                             translationY = offset.y
                         },
-                )
+                ) {
+                    if (animation != null) {
+                        AnimatedImage(animation, description, crop = false, Modifier.fillMaxSize())
+                    } else {
+                        Image(b, description, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    }
+                }
             }
             Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)).safeDrawingPadding()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -131,7 +143,6 @@ fun MediaViewer(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    val f = file
                     if (f != null) {
                         IconButton(onClick = {
                             if (!OutgoingShare.file(context, f, attachment.mimetype, attachment.caption)) onError("Couldn't open the share sheet")

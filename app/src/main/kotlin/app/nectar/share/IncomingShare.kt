@@ -117,7 +117,7 @@ object IncomingShares {
      * Nectar photo back into another Nectar chat works. A file:// URI or any
      * other provider of ours could trick Nectar into sending private files.
      */
-    private fun isReadable(context: Context, uri: Uri): Boolean {
+    internal fun isReadable(context: Context, uri: Uri): Boolean {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT) return false
         val authority = uri.authority ?: return false
         if (!authority.startsWith(context.packageName)) return true

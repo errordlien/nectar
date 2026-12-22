@@ -1,5 +1,7 @@
 package app.nectar.core.matrix.timeline
 
+import app.nectar.core.matrix.util.AnimatedImages
+import app.nectar.core.matrix.util.DeferredClose
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.util.apply
 import java.io.File
@@ -356,7 +358,7 @@ class ConversationTimeline internal constructor(
                     thumbnailInfo = null,
                     thumbnailSource = null,
                     blurhash = null,
-                    isAnimated = mimetype == "image/gif",
+                    isAnimated = AnimatedImages.isAnimated(file, mimetype),
                 ),
             )
             mimetype?.startsWith("video/") == true -> timeline.sendVideo(
@@ -384,6 +386,24 @@ class ConversationTimeline internal constructor(
             )
         }
         handle.join()
+    }
+
+    /**
+     * Sends [files] in order, one message each; [caption] and [inReplyTo] go on
+     * the first. Finishes even if the chat is closed meanwhile. Throws
+     * [AttachmentsNotSent] if one can't be queued; the ones after it aren't tried.
+     */
+    suspend fun sendAttachments(files: List<OutgoingFile>, caption: String?, inReplyTo: String?) = closer.hold {
+        files.forEachIndexed { i, item ->
+            val first = i == 0
+            try {
+                sendAttachment(item.file, item.mimetype, caption.takeIf { first }, item.width, item.height, inReplyTo.takeIf { first })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw AttachmentsNotSent(i, e)
+            }
+        }
     }
 
     /**
@@ -453,7 +473,12 @@ class ConversationTimeline internal constructor(
         timeline.send(content)
     }
 
-    override fun close() {
+    private val closer = DeferredClose(::closeNow)
+
+    /** Closes once any [sendAttachments] still queueing is done, so leaving the chat can't cut it short. */
+    override fun close() = closer.close()
+
+    private fun closeNow() {
         if (!closed.compareAndSet(false, true)) return
         onClosed(this)
         handles.forEach { it.cancel() }
