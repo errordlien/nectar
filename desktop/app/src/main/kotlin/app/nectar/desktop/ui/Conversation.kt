@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddReaction
@@ -77,6 +78,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -106,6 +108,7 @@ import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.contacts.ChatListItem
 import app.nectar.core.matrix.rooms.RoomSummary
 import app.nectar.core.matrix.timeline.AttachmentKind
+import app.nectar.core.matrix.timeline.Forwarding
 import app.nectar.core.matrix.timeline.MergedConversation
 import app.nectar.core.matrix.timeline.SendRoute
 import app.nectar.core.matrix.timeline.EventRef
@@ -205,6 +208,9 @@ private sealed interface ComposerMode {
     data class Reply(val message: TimelineEntry.Message) : ComposerMode
     data class Edit(val message: TimelineEntry.Message) : ComposerMode
 }
+
+/** Forward on a message's hover toolbar: the app picks a chat and sends it there. Null hides it. */
+val LocalForwardMessage = staticCompositionLocalOf<((TimelineEntry.Message) -> Unit)?> { null }
 
 /** Hands a file to the conversation the same way the paperclip does. */
 private suspend fun sendFile(conversation: MergedConversation, file: File) {
@@ -492,6 +498,7 @@ private fun MessageBubble(
     val hovered by interaction.collectIsHoveredAsState()
     var picker by remember { mutableStateOf(false) }
     fun react(key: String) = scope.launch { runCatching { conversation.toggleReaction(message.id, key) } }
+    val forward = LocalForwardMessage.current?.takeIf { Forwarding.canForward(message) }
 
     Row(
         Modifier
@@ -515,6 +522,7 @@ private fun MessageBubble(
                         onEdit = { onEdit(message) },
                         onCopy = { plainText(message.body)?.let(::copyToClipboard) },
                         onDelete = { onDelete(message) },
+                        onForward = forward?.let { f -> { f(message) } },
                     )
                 }
                 DropdownMenu(expanded = picker, onDismissRequest = { picker = false }) {
@@ -639,6 +647,7 @@ private fun HoverToolbar(
     onEdit: () -> Unit,
     onCopy: () -> Unit,
     onDelete: () -> Unit,
+    onForward: (() -> Unit)?,
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
@@ -658,6 +667,7 @@ private fun HoverToolbar(
             ToolbarIcon(Icons.Default.AddReaction, "More reactions", onMoreReactions)
             if (message.id is EventRef.Remote) ToolbarIcon(Icons.AutoMirrored.Filled.Reply, "Reply", onReply)
             if (message.isEditable) ToolbarIcon(Icons.Default.Edit, "Edit", onEdit)
+            if (onForward != null) ToolbarIcon(Icons.AutoMirrored.Filled.Forward, "Forward", onForward)
             if (plainText(message.body) != null) ToolbarIcon(Icons.Default.ContentCopy, "Copy text", onCopy)
             if (message.isOwn && message.body != MessageBody.Redacted) ToolbarIcon(Icons.Default.Delete, "Delete", onDelete)
         }

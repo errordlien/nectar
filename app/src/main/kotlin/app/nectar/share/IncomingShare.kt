@@ -35,6 +35,8 @@ class IncomingShare(
     val files: Deferred<List<SharedFile>>,
     /** Set when the person picked a chat right in Android's share sheet (Direct Share). */
     val roomId: String?,
+    /** Forwarded from another Nectar chat rather than shared in from another app. */
+    val isForward: Boolean = false,
 ) {
     val hasFiles: Boolean get() = fileTypes.isNotEmpty()
 
@@ -109,13 +111,19 @@ object IncomingShares {
     }
 
     /**
-     * Only content:// from other apps. A file:// URI or our own provider
-     * could trick Nectar into sending its private files.
+     * Only content:// URIs. Of our own providers, only the attachment cache
+     * (`<package>.files`, `shared/`: things downloaded from a chat to share,
+     * see ConversationViewModel.downloadToCache) is allowed, so sharing a
+     * Nectar photo back into another Nectar chat works. A file:// URI or any
+     * other provider of ours could trick Nectar into sending private files.
      */
     private fun isReadable(context: Context, uri: Uri): Boolean {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT) return false
         val authority = uri.authority ?: return false
-        return !authority.startsWith(context.packageName)
+        if (!authority.startsWith(context.packageName)) return true
+        return authority == "${context.packageName}.files" &&
+            uri.pathSegments.firstOrNull() == "shared" &&
+            uri.pathSegments.none { it == ".." }
     }
 
     private fun copy(resolver: ContentResolver, uri: Uri, mimetype: String?, dir: File): SharedFile {

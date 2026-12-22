@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -45,6 +46,9 @@ import app.nectar.core.matrix.AppState
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.SessionController
 import app.nectar.core.matrix.contacts.ChatListItem
+import app.nectar.core.matrix.timeline.TimelineEntry
+import java.io.File
+import kotlinx.coroutines.delay
 import app.nectar.core.matrix.security.DeviceTrust
 import app.nectar.core.matrix.security.VerificationStep
 
@@ -115,6 +119,9 @@ private fun SignedIn(
     var showShortcuts by remember { mutableStateOf(false) }
     var showNotifications by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    /** The message whose Forward was clicked, while its chat picker is open. */
+    var forwarding by remember { mutableStateOf<TimelineEntry.Message?>(null) }
+    var forwardError by remember { mutableStateOf<String?>(null) }
     val security by session.security.state.collectAsState()
     val verifyStep by session.security.verification.step.collectAsState()
     // Ask once per run, like Android's "Confirm it's you"; "Later" hides it.
@@ -237,7 +244,9 @@ private fun SignedIn(
                         }
                     }
                 } else {
-                    ConversationPane(session, item, onRoomsChanged = onVisibleRoomsChanged)
+                    CompositionLocalProvider(LocalForwardMessage provides { forwarding = it }) {
+                        ConversationPane(session, item, onRoomsChanged = onVisibleRoomsChanged)
+                    }
                 }
             }
         }
@@ -253,6 +262,42 @@ private fun SignedIn(
                 open(it)
             },
             onDismiss = { showSwitcher = false },
+        )
+    }
+    forwarding?.let { message ->
+        QuickSwitcher(
+            items = remember(grouped) { grouped.filter { g -> g.rooms.any { !it.isInvite } } },
+            session = session,
+            title = "Forward to…",
+            action = "send",
+            onOpen = { target ->
+                forwarding = null
+                val roomId = target.rooms.firstOrNull { !it.isInvite }?.roomId ?: return@QuickSwitcher
+                if (model.network != null && model.network !in ChatListOrdering.networks(target, session.userId)) pickNetwork(null)
+                open(target)
+                scope.launch {
+                    runCatching {
+                        val timeline = session.openConversation(roomId)
+                        try {
+                            val dir = File(System.getProperty("java.io.tmpdir"), "nectar-forward").apply { mkdirs() }
+                            timeline.forward(message.body, session.media::content, dir)
+                            // The send queue owns the upload now; give it a moment before dropping this timeline.
+                            delay(5_000)
+                        } finally {
+                            timeline.close()
+                        }
+                    }.onFailure { if (it !is kotlin.coroutines.cancellation.CancellationException) forwardError = "Couldn't forward to ${target.name}: ${it.message ?: it}" }
+                }
+            },
+            onDismiss = { forwarding = null },
+        )
+    }
+    forwardError?.let { err ->
+        AlertDialog(
+            onDismissRequest = { forwardError = null },
+            confirmButton = { TextButton(onClick = { forwardError = null }) { Text("OK") } },
+            title = { Text("Forward failed") },
+            text = { Text(err) },
         )
     }
     if (showShortcuts) ShortcutsDialog(onDismiss = { showShortcuts = false })

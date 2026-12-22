@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.timeline
 
+import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.util.apply
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
@@ -383,6 +384,47 @@ class ConversationTimeline internal constructor(
             )
         }
         handle.join()
+    }
+
+    /**
+     * Re-sends [body] (a message from any chat) here as your own message.
+     * Files are fetched with [download] and uploaded again into [tempDir], so
+     * this works between encrypted rooms and into bridged chats, which need a
+     * normal upload. Voice stays a voice message, a location a location, and a
+     * poll starts fresh. Throws if [body] can't be forwarded.
+     */
+    suspend fun forward(body: MessageBody, download: suspend (MediaRef) -> ByteArray, tempDir: File) {
+        suspend fun fetch(media: MediaRef, filename: String): File {
+            val bytes = download(media)
+            return withContext(Dispatchers.IO) {
+                val dir = File(tempDir, java.util.UUID.randomUUID().toString()).apply { mkdirs() }
+                File(dir, Forwarding.safeFilename(filename)).apply { writeBytes(bytes) }
+            }
+        }
+        when (body) {
+            is MessageBody.Text -> sendText(body.body)
+            is MessageBody.Attachment -> {
+                val mimetype = body.mimetype ?: if (body.kind == AttachmentKind.Sticker) "image/png" else null
+                sendAttachment(fetch(body.media, body.filename), mimetype, body.caption, body.width, body.height)
+            }
+            is MessageBody.Voice -> sendVoice(
+                fetch(body.media, body.filename),
+                body.mimetype ?: "audio/ogg",
+                body.durationMillis ?: 0L,
+                body.waveform,
+            )
+            is MessageBody.Location -> {
+                val point = body.point
+                if (point != null) sendLocation(point, body.description, body.isSenderLocation) else sendText(body.body)
+            }
+            is MessageBody.Poll -> createPoll(
+                body.question,
+                body.options.map { it.text },
+                body.maxSelections,
+                body.isAnonymous,
+            )
+            else -> throw IllegalArgumentException("This kind of message can't be forwarded")
+        }
     }
 
     override fun close() {
