@@ -452,6 +452,9 @@ preview until Send, and the text typed with them becomes the caption
   sent within a minute of each other into one timeline row, which
   `ui/.../PhotoAlbum` draws as a grid on both platforms. Tap, reply, react,
   forward and delete still act on a single photo.
+- **Viewing on Windows:** `ui/ImageViewer` opens a picture over the whole window
+  (zoom, pan, step through the chat's loaded pictures). It decodes in the app;
+  only "Open in another app", and videos, hand the file to Windows.
 - Keyboard stickers go out as images (`m.image`), not `m.sticker`. Scheduled
   messages are still text only.
 - Android plays GIF and animated WebP through `ui/media/AnimatedImage`

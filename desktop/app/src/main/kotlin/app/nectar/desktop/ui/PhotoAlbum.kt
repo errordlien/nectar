@@ -61,7 +61,7 @@ fun PhotoAlbum(
     /** Bring every photo out: the one searched for may be past the preview. */
     showAll: Boolean,
     onPick: (TimelineEntry.Message) -> Unit,
-    onOpen: (MessageBody.Attachment) -> Unit,
+    onOpen: (TimelineEntry.Message) -> Unit,
 ) {
     var expanded by remember(photos.first().key) { mutableStateOf(showAll) }
     LaunchedEffect(showAll) { if (showAll) expanded = true }
@@ -81,7 +81,7 @@ fun PhotoAlbum(
                         more = more,
                         outlined = photo.key == picked,
                         onPick = { onPick(photo) },
-                        onClick = { if (more != null) expanded = true else (photo.body as? MessageBody.Attachment)?.let(onOpen) },
+                        onClick = { if (more != null) expanded = true else onOpen(photo) },
                     )
                 }
             }
