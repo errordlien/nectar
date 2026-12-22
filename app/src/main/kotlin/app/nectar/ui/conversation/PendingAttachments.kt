@@ -2,16 +2,16 @@ package app.nectar.ui.conversation
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.nectar.ui.media.AnimatedImage
 import app.nectar.ui.media.decodeSampled
+import app.nectar.ui.media.isSmallAnimation
 import app.nectar.ui.media.mayAnimate
 import app.nectar.ui.media.rememberAnimation
 import java.io.File
@@ -58,14 +59,12 @@ data class PendingAttachment(
 /** Previews of what goes out with the next message, each with a remove button. */
 @Composable
 internal fun PendingAttachmentsBar(attachments: List<PendingAttachment>, onRemove: (String) -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp),
+    LazyRow(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        attachments.forEach { attachment ->
+        items(attachments, key = { it.id }) { attachment ->
             Box(
                 Modifier
                     .size(104.dp)
@@ -89,16 +88,19 @@ internal fun PendingAttachmentsBar(attachments: List<PendingAttachment>, onRemov
     }
 }
 
+/** A few at a time: picking a lot of photos mustn't fill the memory. */
+private val previewDecoding = Dispatchers.IO.limitedParallelism(2)
+
 @Composable
 private fun Preview(attachment: PendingAttachment, file: File) {
     val type = attachment.mimetype
     val isImage = type?.startsWith("image/") == true
     val px = with(LocalDensity.current) { 104.dp.roundToPx() }
     val still by produceState<ImageBitmap?>(null, file, px) {
-        if (isImage) value = withContext(Dispatchers.IO) { runCatching { decodeSampled(file.readBytes(), px, px) }.getOrNull() }
+        if (isImage) value = withContext(previewDecoding) { runCatching { decodeSampled(file, px, px) }.getOrNull() }
     }
-    val animation = rememberAnimation(file.path, mayAnimate(type, file.length()), px) {
-        withContext(Dispatchers.IO) { file.readBytes() }
+    val animation = rememberAnimation(file.path, mayAnimate(type) && isSmallAnimation(file.length()), px) {
+        withContext(previewDecoding) { file.readBytes() }
     }
     val picture = still
     when {

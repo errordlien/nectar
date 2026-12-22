@@ -13,7 +13,9 @@ import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.scheduling.ScheduledMessage
 import app.nectar.core.matrix.search.MessageTarget
 import kotlin.coroutines.cancellation.CancellationException
+import app.nectar.core.matrix.timeline.AttachmentsNotSent
 import app.nectar.core.matrix.timeline.ConversationInfo
+import app.nectar.core.matrix.timeline.OutgoingFile
 import app.nectar.core.matrix.timeline.ConversationTimeline
 import app.nectar.core.matrix.timeline.EventRef
 import app.nectar.core.matrix.timeline.MessageBody
@@ -287,6 +289,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         closeConversation()
         requestedTarget = target
         focusOn(session, target)
+        useFilesOf(session)
         this.session = session
         this.roomId = roomId
         openRoom.value = session to roomId
@@ -617,23 +620,30 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         }
     }
 
-    /** Text shared from another app, by room, until that chat's composer takes it. */
+    /** Text shared from another app (or the caption of files that didn't send), by room, until that chat's composer takes it. */
     private val sharedTexts = MutableStateFlow<Map<String, String>>(emptyMap())
 
     /** Text shared from another app for the open chat, to put in the composer. */
-    val sharedText: StateFlow<String?> = combine(sharedTexts, openRoom) { texts, open -> texts[open?.second] }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val sharedText: StateFlow<String?> = combine(sharedTexts, openRoom, openRoomIds) { texts, open, linked ->
+        roomsOf(open, linked).firstNotNullOfOrNull { texts[it] }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     fun sharedTextTaken() {
-        roomId?.let { room -> sharedTexts.update { it - room } }
+        val rooms = roomsOf(openRoom.value, openRoomIds.value)
+        val taken = rooms.firstOrNull { it in sharedTexts.value } ?: return
+        sharedTexts.update { it - taken }
     }
+
+    /** The open chat's rooms. A linked contact's chat can open as any of theirs, so what waits is looked up in all. */
+    private fun roomsOf(open: Pair<MatrixSession, String>?, linked: List<String>): Set<String> =
+        if (open == null) emptySet() else linkedSetOf(open.second).apply { addAll(linked) }
 
     /** Files waiting in each room's message box, by the room the chat was opened as. */
     private val pendingByRoom = MutableStateFlow<Map<String, List<PendingAttachment>>>(emptyMap())
 
     /** Files that go out with the next message in the open chat. Nothing is uploaded before that. */
-    val pendingAttachments: StateFlow<List<PendingAttachment>> = combine(pendingByRoom, openRoom) { all, open ->
-        all[open?.second].orEmpty()
+    val pendingAttachments: StateFlow<List<PendingAttachment>> = combine(pendingByRoom, openRoom, openRoomIds) { all, open, linked ->
+        roomsOf(open, linked).flatMap { all[it].orEmpty() }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private fun updatePending(room: String, change: (List<PendingAttachment>) -> List<PendingAttachment>) {
@@ -643,8 +653,21 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         }
     }
 
+    private var filesSession: MatrixSession? = null
+
+    /** Drops everything waiting when another account takes over, so it can't go out from that one. */
+    private fun useFilesOf(session: MatrixSession) {
+        if (filesSession === session) return
+        filesSession = session
+        val files = pendingByRoom.value.values.flatten().mapNotNull { it.file?.parentFile }
+        pendingByRoom.value = emptyMap()
+        sharedTexts.value = emptyMap()
+        if (files.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) { files.forEach { it.deleteRecursively() } }
+    }
+
     /** Puts [share] in [roomId]'s message box: text to edit, files as attachments. Nothing is sent yet. */
-    fun stageShare(roomId: String, share: IncomingShare) {
+    fun stageShare(session: MatrixSession, roomId: String, share: IncomingShare) {
+        useFilesOf(session)
         share.text?.let { text -> sharedTexts.update { it + (roomId to text) } }
         if (!share.hasFiles) return
         val placeholders = share.fileTypes.map { PendingAttachment(UUID.randomUUID().toString(), mimetype = it) }
@@ -670,8 +693,8 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
 
     /** Takes a waiting file back out of the message box. */
     fun removeAttachment(id: String) {
-        val room = roomId ?: return
-        val removed = pendingByRoom.value[room]?.firstOrNull { it.id == id }
+        val (room, waiting) = pendingByRoom.value.entries.firstOrNull { (_, list) -> list.any { it.id == id } } ?: return
+        val removed = waiting.firstOrNull { it.id == id }
         updatePending(room) { list -> list.filter { it.id != id } }
         removed?.file?.let { file -> viewModelScope.launch(Dispatchers.IO) { file.parentFile?.deleteRecursively() } }
     }
@@ -728,35 +751,35 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
      * Sends the waiting files, one message each; [caption] and the reply go on
      * the first. Returns false (and sends nothing) if the chat isn't open or a
      * file is still being copied. If one fails, it and the rest go back in the
-     * box, and [onFailed] gets the caption back if it wasn't sent.
+     * box; if that includes the first, so does the caption, and [onFailed] runs
+     * so the reply can be put back too.
      */
-    fun sendAttachments(caption: String, replyTo: String? = null, onFailed: (String) -> Unit): Boolean {
+    fun sendAttachments(caption: String, replyTo: String? = null, onFailed: () -> Unit): Boolean {
         val room = roomId ?: return false
-        val items = pendingByRoom.value[room].orEmpty()
-        if (items.isEmpty() || items.any { it.file == null }) return false
+        val items = pendingAttachments.value
+        val files = items.map { OutgoingFile(it.file ?: return false, it.mimetype, it.width, it.height) }
+        if (files.isEmpty()) return false
         val c = partFor(replyTo)?.timeline ?: return false
+        val account = filesSession
         leaveFocus()
         val ids = items.mapTo(HashSet()) { it.id }
-        updatePending(room) { list -> list.filter { it.id !in ids } }
+        roomsOf(openRoom.value, openRoomIds.value).forEach { r -> updatePending(r) { list -> list.filter { it.id !in ids } } }
+        val text = caption.trim()
         viewModelScope.launch {
-            c.setTyping(false)
-            items.forEachIndexed { i, item ->
-                val first = i == 0
-                runCatching {
-                    c.sendAttachment(
-                        checkNotNull(item.file),
-                        item.mimetype,
-                        caption = caption.trim().takeIf { first && it.isNotEmpty() },
-                        width = item.width,
-                        height = item.height,
-                        inReplyTo = replyTo.takeIf { first },
-                    )
-                }.onFailure {
-                    updatePending(room) { list -> items.drop(i) + list }
-                    if (first) onFailed(caption)
-                    report("Couldn't send attachment", it)
-                    return@launch
+            runCatching {
+                c.sendAttachments(files, text.ifEmpty { null }, replyTo)
+                c.setTyping(false)
+            }.onFailure { failure ->
+                if (failure is CancellationException) throw failure
+                val sent = (failure as? AttachmentsNotSent)?.sent ?: 0
+                if (filesSession === account) {
+                    updatePending(room) { list -> items.drop(sent) + list }
+                    if (sent == 0) {
+                        if (text.isNotEmpty()) sharedTexts.update { it + (room to listOfNotNull(it[room], text).joinToString("\n")) }
+                        onFailed()
+                    }
                 }
+                report("Couldn't send attachment", failure)
             }
         }
         return true

@@ -200,7 +200,7 @@ fun SignedInRoot(
     fun deliverShare(roomId: String, share: IncomingShare) {
         sharing = null
         forwarding = null
-        conversations.stageShare(roomId, share)
+        conversations.stageShare(session, roomId, share)
         ShareHistory.get(app).record(roomId)
         ChatShortcuts.reportShared(app, roomId)
         shareScope.launch { DirectShare.publish(app, session, prefs.mergeContactsInChatList, force = true) }
