@@ -435,7 +435,7 @@ preview until Send, and the text typed with them becomes the caption
 
 - **Android:** every source (picker, "Share via", keyboard, paste, drag and
   drop) ends in `ConversationViewModel.pendingAttachments`, kept per room;
-  `sendAttachments` sends them. Keyboards only offer GIFs and stickers to a
+  `sendAttachments` sends them, and carries on if you leave the chat. Keyboards only offer GIFs and stickers to a
   Compose field built on `TextFieldState` with `Modifier.contentReceiver`
   (`ui/conversation/ComposerInput`), so the composer must stay on that API.
   The keyboard's read permission ends when its content object is collected,

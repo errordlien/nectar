@@ -6,7 +6,7 @@ import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.widget.ImageView
-import androidx.annotation.RequiresApi
+import android.annotation.TargetApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -25,9 +25,11 @@ import kotlinx.coroutines.withContext
 private const val MAX_INLINE_BYTES = 12L * 1024 * 1024
 
 /** Whether a picture of this type might move. A sticker with no type is worth a look too. */
-fun mayAnimate(mimetype: String?, sizeBytes: Long?, isSticker: Boolean = false): Boolean =
-    (mimetype == "image/gif" || mimetype == "image/webp" || (isSticker && mimetype == null)) &&
-        (sizeBytes ?: 0L) <= MAX_INLINE_BYTES
+fun mayAnimate(mimetype: String?, isSticker: Boolean = false): Boolean =
+    mimetype == "image/gif" || mimetype == "image/webp" || (isSticker && mimetype == null)
+
+/** Whether a file is known to be small enough to download and play without being asked. */
+fun isSmallAnimation(sizeBytes: Long?): Boolean = sizeBytes != null && sizeBytes <= MAX_INLINE_BYTES
 
 /**
  * Loads an animated GIF or WebP, scaled down to about [maxPx]. Null while
@@ -50,7 +52,7 @@ fun rememberAnimation(key: String, enabled: Boolean, maxPx: Int, load: suspend (
     return drawable
 }
 
-@RequiresApi(Build.VERSION_CODES.P)
+@TargetApi(Build.VERSION_CODES.P)
 private fun decodeAnimation(bytes: ByteArray, maxPx: Int): Drawable? {
     val decoded = ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
         val scale = maxPx.toFloat() / maxOf(info.size.width, info.size.height)

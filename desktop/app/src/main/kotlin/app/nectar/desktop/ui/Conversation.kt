@@ -74,6 +74,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -234,7 +235,7 @@ private fun RoomTimeline(session: MatrixSession, item: ChatListItem, roomSet: Se
     var dropError by remember(roomSet) { mutableStateOf<String?>(null) }
     val composerFocus = remember(roomSet) { FocusRequester() }
     val scope = rememberCoroutineScope()
-    val staged = remember(roomSet) { StagedFiles(scope) }
+    val staged = remember(session, roomSet) { StagedFiles.of(session, roomSet) }
     val c = conversation
     val voicePlayer = remember(roomSet) { VoicePlayer(scope) }
     DisposableEffect(voicePlayer) { onDispose { voicePlayer.stop() } }
@@ -754,7 +755,7 @@ private fun MessageContent(session: MatrixSession, conversation: MergedConversat
 val LocalVoicePlayer = staticCompositionLocalOf<VoicePlayer> { error("No VoicePlayer") }
 
 /** Animated GIFs up to this size play inline; bigger ones show their thumbnail. */
-private const val MAX_INLINE_GIF_BYTES = 12L * 1024 * 1024
+internal const val MAX_INLINE_GIF_BYTES = 12L * 1024 * 1024
 
 /** Saves [ref] to a temp file and opens it with Windows' default app. */
 private suspend fun openWithSystem(session: MatrixSession, ref: app.nectar.core.matrix.media.MediaRef, filename: String) {
@@ -881,6 +882,16 @@ private fun Composer(
         onModeChange(ComposerMode.New)
     }
 
+    val latestMode by rememberUpdatedState(mode)
+    // Text that failed to send with its files comes back, once no edit has the box.
+    LaunchedEffect(staged.unsentText, mode is ComposerMode.Edit) {
+        val unsent = staged.unsentText
+        if (unsent == null || mode is ComposerMode.Edit) return@LaunchedEffect
+        val restored = listOf(unsent, draft.text).filter { it.isNotEmpty() }.joinToString("\n")
+        draft = TextFieldValue(restored, selection = TextRange(restored.length))
+        staged.unsentText = null
+    }
+
     // The timeline's Edit button lands here too.
     LaunchedEffect(mode) {
         val m = mode
@@ -900,31 +911,10 @@ private fun Composer(
         savedDraft = null
         onModeChange(ComposerMode.New)
         if (withFiles) {
-            val files = staged.take()
             val replyTo = ((current as? ComposerMode.Reply)?.message?.id as? EventRef.Remote)?.eventId
-            scope.launch {
-                files.forEachIndexed { i, item ->
-                    // One message each; the text and the reply go on the first.
-                    val first = i == 0
-                    runCatching {
-                        conversation.sendAttachment(
-                            checkNotNull(item.file),
-                            item.mimetype,
-                            caption = text.takeIf { first && it.isNotEmpty() },
-                            width = item.width,
-                            height = item.height,
-                            inReplyTo = replyTo.takeIf { first },
-                        )
-                    }.onFailure {
-                        staged.putBack(files.drop(i))
-                        if (first) {
-                            if (draft.text.isEmpty()) draft = restore
-                            onModeChange(current)
-                        }
-                        error = "Couldn't send ${item.name}: ${it.message}"
-                        return@launch
-                    }
-                }
+            staged.send(conversation, text, replyTo) { reason, withReply ->
+                error = reason
+                if (withReply && current is ComposerMode.Reply && latestMode == ComposerMode.New) onModeChange(current)
             }
             return
         }

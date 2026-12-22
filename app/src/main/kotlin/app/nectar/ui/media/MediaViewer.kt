@@ -97,7 +97,7 @@ fun MediaViewer(
             val f = file
             val screenPx = LocalWindowInfo.current.containerSize.let { maxOf(it.width, it.height) }.coerceAtLeast(1)
             // Any size here: you opened this one on purpose.
-            val animation = rememberAnimation(f?.path.orEmpty(), f != null && mayAnimate(attachment.mimetype, null, attachment.kind == AttachmentKind.Sticker), screenPx) {
+            val animation = rememberAnimation(f?.path.orEmpty(), f != null && mayAnimate(attachment.mimetype, attachment.kind == AttachmentKind.Sticker), screenPx) {
                 withContext(Dispatchers.IO) { f?.readBytes() }
             }
             if (b == null) {
