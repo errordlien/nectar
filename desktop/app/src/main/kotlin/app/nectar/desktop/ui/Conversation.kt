@@ -123,6 +123,7 @@ import app.nectar.core.matrix.timeline.TextStyle
 import app.nectar.core.matrix.timeline.ReplyPreview
 import app.nectar.core.matrix.timeline.TimelineEntry
 import app.nectar.core.matrix.util.Emoticons
+import app.nectar.core.matrix.util.MediaFiles
 import app.nectar.desktop.DesktopPrefs
 import java.awt.FileDialog
 import java.awt.Frame
@@ -477,6 +478,7 @@ private fun Timeline(
                             conversation,
                             entry,
                             grouped = grouped,
+                            isTarget = i == targetIndex,
                             onReply = onReply,
                             onEdit = onEdit,
                             onDelete = { deleting = it },
@@ -527,6 +529,7 @@ private fun TimelineRow(
     conversation: MergedConversation,
     entry: TimelineEntry,
     grouped: Boolean,
+    isTarget: Boolean,
     onReply: (TimelineEntry.Message) -> Unit,
     onEdit: (TimelineEntry.Message) -> Unit,
     onDelete: (TimelineEntry.Message) -> Unit,
@@ -554,7 +557,7 @@ private fun TimelineRow(
             modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
             textAlign = TextAlign.Center,
         )
-        is TimelineEntry.Message -> MessageBubble(session, conversation, entry, grouped, onReply, onEdit, onDelete)
+        is TimelineEntry.Message -> MessageBubble(session, conversation, entry, grouped, isTarget, onReply, onEdit, onDelete)
     }
 }
 
@@ -600,6 +603,8 @@ private fun MessageBubble(
     conversation: MergedConversation,
     message: TimelineEntry.Message,
     grouped: Boolean,
+    /** This is the message a search was opened at. */
+    isTarget: Boolean,
     onReply: (TimelineEntry.Message) -> Unit,
     onEdit: (TimelineEntry.Message) -> Unit,
     onDelete: (TimelineEntry.Message) -> Unit,
@@ -609,12 +614,12 @@ private fun MessageBubble(
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     var picker by remember { mutableStateOf(false) }
-    // In an album the toolbar acts on the photo last pointed at.
-    var pointedAt by remember(message.key) { mutableStateOf<String?>(null) }
-    val target = message.album.firstOrNull { it.key == pointedAt } ?: message.album.firstOrNull() ?: message
+    // In an album the toolbar acts on the photo picked with its "…" button, the first to begin with.
+    var picked by remember(message.key) { mutableStateOf<String?>(null) }
+    val target = message.album.firstOrNull { it.key == picked } ?: message.album.firstOrNull() ?: message
     fun react(key: String) = scope.launch { runCatching { conversation.toggleReaction(target.id, key) } }
     val forward = LocalForwardMessage.current?.takeIf { Forwarding.canForward(target) }
-    var saveStatus by remember(message.key) { mutableStateOf<String?>(null) }
+    var photoStatus by remember(message.key) { mutableStateOf<String?>(null) }
 
     Row(
         Modifier
@@ -643,9 +648,9 @@ private fun MessageBubble(
                         onSave = (target.body as? MessageBody.Attachment)?.takeIf { message.album.isNotEmpty() }?.let { photo ->
                             {
                                 chooseSaveFile(photo.filename)?.let { file ->
-                                    saveStatus = "Saving…"
+                                    photoStatus = "Saving…"
                                     scope.launch {
-                                        saveStatus = runCatching {
+                                        photoStatus = runCatching {
                                             val bytes = session.media.content(photo.media)
                                             withContext(Dispatchers.IO) { file.writeBytes(bytes) }
                                         }.fold({ "Saved to ${file.name}" }, { "Couldn't save: ${it.message}" })
@@ -722,11 +727,17 @@ private fun MessageBubble(
                         PhotoAlbum(
                             session.media,
                             message.album,
-                            pointedAt = target.key.takeIf { hovered },
-                            onPointAt = { pointedAt = it.key },
-                            onOpen = { photo -> scope.launch { openWithSystem(session, photo.media, photo.filename) } },
+                            picked = target.key.takeIf { hovered || picker },
+                            showAll = isTarget,
+                            onPick = { picked = it.key },
+                            onOpen = { photo ->
+                                photoStatus = "Opening…"
+                                scope.launch {
+                                    photoStatus = runCatching { openPhoto(session, photo) }.fold({ null }, { "Couldn't open: ${it.message}" })
+                                }
+                            },
                         )
-                        saveStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+                        photoStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
                     } else {
                         MessageContent(session, conversation, message)
                     }
@@ -737,7 +748,7 @@ private fun MessageBubble(
                         when (message.sendState) {
                             SendState.Sending -> append(" · sending")
                             SendState.Failed -> append(" · failed")
-                            SendState.Sent -> if (own && message.readBy.isNotEmpty()) append(" · read")
+                            SendState.Sent -> if (own && (message.album.lastOrNull() ?: message).readBy.isNotEmpty()) append(" · read")
                         }
                     }
                     if (meta.isNotEmpty() || message.network != null || message.sendState == SendState.Failed) {
@@ -907,6 +918,26 @@ val LocalVoicePlayer = staticCompositionLocalOf<VoicePlayer> { error("No VoicePl
 
 /** Animated GIFs up to this size play inline; bigger ones show their thumbnail. */
 internal const val MAX_INLINE_GIF_BYTES = 12L * 1024 * 1024
+
+/**
+ * Opens a photo or video full size in Windows' default app for it. The file is
+ * named after what it really contains: the sender picks the filename, and a
+ * program called a photo must never run.
+ */
+private suspend fun openPhoto(session: MatrixSession, photo: MessageBody.Attachment) {
+    val bytes = session.media.content(photo.media)
+    withContext(Dispatchers.IO) {
+        val extension = MediaFiles.extensionOf(bytes) ?: error("this isn't a photo or video Nectar knows. Save it instead if you trust the sender.")
+        val name = photo.filename.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N} _-]"), "_").take(80).ifBlank { "photo" }
+        // Own folder, as photos sent together can share a name.
+        val dir = java.nio.file.Files.createTempDirectory("nectar-photo").toFile().apply { deleteOnExit() }
+        val file = File(dir, "$name.$extension").apply {
+            deleteOnExit()
+            writeBytes(bytes)
+        }
+        java.awt.Desktop.getDesktop().open(file)
+    }
+}
 
 /** Saves [ref] to a temp file and opens it with Windows' default app. */
 private suspend fun openWithSystem(session: MatrixSession, ref: app.nectar.core.matrix.media.MediaRef, filename: String) {

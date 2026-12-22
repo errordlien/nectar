@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -51,12 +52,13 @@ private const val ALBUM_PREVIEW = 4
 @Composable
 internal fun PhotoAlbum(
     photos: List<TimelineEntry.Message>,
-    /** Start with every photo out, as one that was searched for may be past the preview. */
+    /** Bring every photo out: one that was searched for or replied to may be past the preview. */
     showAll: Boolean,
     onOpen: (MessageBody.Attachment) -> Unit,
     onLongPress: (TimelineEntry.Message) -> Unit,
 ) {
     var expanded by rememberSaveable(photos.first().key) { mutableStateOf(showAll) }
+    LaunchedEffect(showAll) { if (showAll) expanded = true }
     val shown = if (expanded) photos else photos.take(ALBUM_PREVIEW)
     val hidden = photos.size - shown.size
     val tile = (ALBUM_WIDTH - ALBUM_GAP) / 2

@@ -300,7 +300,10 @@ fun ConversationScreen(
             }
         }
     }
+    /** The message last jumped to from a reply. */
+    var jumpedTo by remember { mutableStateOf<String?>(null) }
     fun scrollTo(eventId: String) {
+        jumpedTo = eventId
         val reversedIndex = rows.asReversed().indexOfFirst { it is TimelineEntry.Message && it.shows(EventRef.Remote(eventId)) }
         if (reversedIndex >= 0) scope.launch { listState.animateScrollToItem(reversedIndex) } else toast("That message is further back")
     }
@@ -443,6 +446,8 @@ fun ConversationScreen(
             Box(Modifier.weight(1f)) {
                 Timeline(
                     entries = rows,
+                    messageCount = entries.size,
+                    jumpedTo = jumpedTo,
                     listState = listState,
                     isDirect = info?.isDirect == true,
                     paginating = paginating,
@@ -561,6 +566,9 @@ private fun TypingRow(people: List<MemberInfo>) {
 @Composable
 private fun Timeline(
     entries: List<TimelineEntry>,
+    /** Messages loaded, which can grow without adding to [entries] when photos join an album. */
+    messageCount: Int,
+    jumpedTo: String?,
     listState: LazyListState,
     isDirect: Boolean,
     paginating: Boolean,
@@ -599,7 +607,7 @@ private fun Timeline(
         placed = true
     }
     if (target != null) {
-        LaunchedEffect(listState, reachedEnd, paginating, placed, entries.size) {
+        LaunchedEffect(listState, reachedEnd, paginating, placed, messageCount) {
             if (paginating || !placed || reachedEnd) return@LaunchedEffect
             snapshotFlow { listState.firstVisibleItemIndex <= 5 }
                 .distinctUntilChanged()
@@ -613,7 +621,7 @@ private fun Timeline(
         }
     }
 
-    LaunchedEffect(listState, reachedStart, paginating, placed, entries.size) {
+    LaunchedEffect(listState, reachedStart, paginating, placed, messageCount) {
         if (paginating || !placed) return@LaunchedEffect
         snapshotFlow {
             val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -656,6 +664,7 @@ private fun Timeline(
                         // An album is read once its last photo is.
                         isRead = entry.isOwn && (index > newestReadIndex || index == newestReadIndex && (entry.album.lastOrNull() ?: entry).readBy.isNotEmpty()),
                         highlighted = index == targetIndex,
+                        showAllPhotos = index == targetIndex || (jumpedTo != null && entry.shows(EventRef.Remote(jumpedTo))),
                         viewModel = viewModel,
                         onReact = { onReact(entry, it) },
                         onLongPress = { photo -> onLongPress(photo ?: entry.album.firstOrNull() ?: entry) },
@@ -734,6 +743,8 @@ private fun MessageRow(
     isRead: Boolean,
     /** This is the message a search was opened at. */
     highlighted: Boolean,
+    /** A photo in this album was jumped to, so don't leave it behind "+N". */
+    showAllPhotos: Boolean,
     viewModel: ConversationViewModel,
     onReact: (String) -> Unit,
     /** With the photo that was pressed, in an album. */
@@ -889,7 +900,7 @@ private fun MessageRow(
                             } else if (entry.album.isNotEmpty()) {
                                 PhotoAlbum(
                                     entry.album,
-                                    showAll = highlighted,
+                                    showAll = showAllPhotos,
                                     onOpen = onOpenAttachment,
                                     onLongPress = { onLongPress(it) },
                                 )

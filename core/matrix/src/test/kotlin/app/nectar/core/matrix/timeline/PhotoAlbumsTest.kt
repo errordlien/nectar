@@ -55,6 +55,7 @@ class PhotoAlbumsTest {
     @Test
     fun `gifs, stickers, files and failed photos stay alone`() {
         assertEquals(listOf(listOf("a"), listOf("b")), rows(photo("a", 0), photo("b", 1, mimetype = "image/gif")))
+        assertEquals(listOf(listOf("a"), listOf("b")), rows(photo("a", 0, mimetype = "image/webp"), photo("b", 1, mimetype = "image/webp")))
         assertEquals(listOf(listOf("a"), listOf("b")), rows(photo("a", 0), photo("b", 1, kind = AttachmentKind.Sticker)))
         assertEquals(listOf(listOf("a"), listOf("b")), rows(photo("a", 0), photo("b", 1, kind = AttachmentKind.File)))
         assertEquals(listOf(listOf("a"), listOf("b"), listOf("c")), rows(photo("a", 0), photo("b", 1, state = SendState.Failed), photo("c", 2)))

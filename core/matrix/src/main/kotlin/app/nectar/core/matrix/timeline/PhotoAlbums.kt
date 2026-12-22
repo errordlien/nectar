@@ -35,8 +35,8 @@ object PhotoAlbums {
     private fun fitsAlbum(message: TimelineEntry.Message): Boolean {
         val body = message.body as? MessageBody.Attachment ?: return false
         return when (body.kind) {
-            // GIFs play on their own.
-            AttachmentKind.Image -> body.mimetype != "image/gif"
+            // GIFs play on their own, and so do keyboard stickers, which are WebP images.
+            AttachmentKind.Image -> body.mimetype != "image/gif" && body.mimetype != "image/webp"
             AttachmentKind.Video -> true
             else -> false
         } && message.sendState != SendState.Failed // Shown alone, so it can be retried.

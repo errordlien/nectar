@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,18 +50,21 @@ private const val ALBUM_PREVIEW = 4
 
 /**
  * Photos and videos sent together, as a two-column grid with the text under
- * it. Each is still its own message: click to open it, and the hover toolbar
- * acts on the one outlined ([pointedAt]).
+ * it. Each is still its own message: click to open it. The hover toolbar acts
+ * on the outlined one ([picked]); the "…" button on a photo picks it.
  */
 @Composable
 fun PhotoAlbum(
     media: MediaLoader,
     photos: List<TimelineEntry.Message>,
-    pointedAt: String?,
-    onPointAt: (TimelineEntry.Message) -> Unit,
+    picked: String?,
+    /** Bring every photo out: the one searched for may be past the preview. */
+    showAll: Boolean,
+    onPick: (TimelineEntry.Message) -> Unit,
     onOpen: (MessageBody.Attachment) -> Unit,
 ) {
-    var expanded by remember(photos.first().key) { mutableStateOf(false) }
+    var expanded by remember(photos.first().key) { mutableStateOf(showAll) }
+    LaunchedEffect(showAll) { if (showAll) expanded = true }
     val shown = if (expanded) photos else photos.take(ALBUM_PREVIEW)
     val hidden = photos.size - shown.size
     val tile = (ALBUM_WIDTH - ALBUM_GAP) / 2
@@ -75,8 +79,8 @@ fun PhotoAlbum(
                         width = if (row.size == 1) ALBUM_WIDTH else tile,
                         height = tile,
                         more = more,
-                        outlined = photo.key == pointedAt,
-                        onPointAt = { onPointAt(photo) },
+                        outlined = photo.key == picked,
+                        onPick = { onPick(photo) },
                         onClick = { if (more != null) expanded = true else (photo.body as? MessageBody.Attachment)?.let(onOpen) },
                     )
                 }
@@ -97,7 +101,7 @@ private fun AlbumTile(
     /** How many more photos clicking this one brings out. */
     more: Int?,
     outlined: Boolean,
-    onPointAt: () -> Unit,
+    onPick: () -> Unit,
     onClick: () -> Unit,
 ) {
     val body = photo.body as? MessageBody.Attachment ?: return
@@ -108,7 +112,6 @@ private fun AlbumTile(
     val image = rememberMatrixImage(media, ref, widthPx, heightPx)
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    LaunchedEffect(hovered) { if (hovered) onPointAt() }
     Box(
         Modifier
             .size(width, height)
@@ -142,5 +145,16 @@ private fun AlbumTile(
             }
         }
         if (outlined) Box(Modifier.fillMaxSize().border(2.dp, MaterialTheme.colorScheme.primary))
+        if (hovered && !outlined && more == null) {
+            Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+                RailTooltip("Choose this photo") {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onPick),
+                    ) { Icon(Icons.Default.MoreHoriz, contentDescription = "Choose this photo", modifier = Modifier.padding(4.dp).size(20.dp)) }
+                }
+            }
+        }
     }
 }
