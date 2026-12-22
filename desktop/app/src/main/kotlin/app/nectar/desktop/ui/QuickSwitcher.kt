@@ -42,7 +42,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.contacts.ChatListItem
 import app.nectar.core.matrix.contacts.ChatListOrdering

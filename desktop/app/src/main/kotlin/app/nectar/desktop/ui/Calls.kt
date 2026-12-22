@@ -1,7 +1,9 @@
 package app.nectar.desktop.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,9 +16,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,10 +29,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.SwingPanel
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +49,7 @@ import app.nectar.core.matrix.calls.MatrixCalls
 import app.nectar.core.matrix.calls.RoomCall
 import app.nectar.core.matrix.contacts.ChatListItem
 import app.nectar.desktop.CallProblem
+import app.nectar.desktop.DesktopCall
 import app.nectar.desktop.DesktopCalls
 import app.nectar.desktop.media.Ringtone
 import kotlinx.coroutines.flow.catch
@@ -66,9 +72,67 @@ fun CallButtons(session: MatrixSession, item: ChatListItem) {
     }
 }
 
+/** The call this PC is in, if it shows in [rooms]' chat. */
+@Composable
+fun callShownIn(rooms: Set<String>): DesktopCall? {
+    val current = LocalDesktopCalls.current?.current?.collectAsState()?.value
+    return current?.takeIf { it.roomId in rooms && !it.inBrowser }
+}
+
+/** The call itself: people, screens and the buttons for them. */
+@Composable
+fun CallStage(call: DesktopCall, modifier: Modifier) {
+    Box(modifier.fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
+        val view = call.view
+        when {
+            view == null -> CircularProgressIndicator(color = Color.White)
+            // See Overlays: the page would cover the dialog.
+            Overlays.any -> Text("The call goes on. It's back here when you close this.", color = Color.White)
+            else -> key(view) {
+                SwingPanel(factory = view::newCanvas, background = Color.Black, modifier = Modifier.fillMaxSize())
+            }
+        }
+    }
+}
+
+/** Above whatever else is open while the call's own chat isn't. */
+@Composable
+fun CallElsewhereBar(shownRooms: Set<String>, onReturn: (roomId: String) -> Unit) {
+    val calls = LocalDesktopCalls.current ?: return
+    val current by calls.current.collectAsState()
+    val call = current?.takeIf { it.roomId !in shownRooms } ?: return
+    CallBar(if (call.roomName.isBlank()) "In a call" else "In a call: ${call.roomName}") {
+        TextButton(onClick = { onReturn(call.roomId) }) { Text("Return") }
+        HangUpButton(calls)
+    }
+}
+
+@Composable
+private fun CallBar(text: String, buttons: @Composable () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Call, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            buttons()
+        }
+    }
+}
+
+@Composable
+private fun HangUpButton(calls: DesktopCalls) {
+    TextButton(onClick = calls::hangUp) { Text("Hang up", color = MaterialTheme.colorScheme.error) }
+}
+
 /** Under the header while there's a call in this chat: join it, or leave it. */
 @Composable
-fun CallBanner(session: MatrixSession, item: ChatListItem) {
+fun CallBanner(session: MatrixSession, item: ChatListItem, chatHidden: Boolean, onHideChat: (Boolean) -> Unit) {
     val calls = LocalDesktopCalls.current ?: return
     val roomId = remember(item) { MatrixCalls.roomFor(item, session.userId) }?.roomId ?: return
     val current by calls.current.collectAsState()
@@ -78,27 +142,21 @@ fun CallBanner(session: MatrixSession, item: ChatListItem) {
     val dark = isSystemInDarkTheme()
     val mine = current?.takeIf { it.roomId == roomId }
     if (mine == null && !ongoing.active) return
-    Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Call, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(10.dp))
-            val people = ongoing.participants.distinct().size
-            Text(
-                when {
-                    mine != null && mine.joined -> "You're in this call. It's in its own window."
-                    mine != null -> "Opening the call window…"
-                    people == 1 -> "Call in progress, 1 person"
-                    else -> "Call in progress, $people people"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-            )
-            if (mine != null) {
-                TextButton(onClick = calls::hangUp) { Text("Hang up", color = MaterialTheme.colorScheme.error) }
-            } else {
-                TextButton(onClick = { calls.start(roomId, video = false, dark = dark) }) { Text("Join") }
-                TextButton(onClick = { calls.start(roomId, video = true, dark = dark) }) { Text("Join with video") }
-            }
+    val people = ongoing.participants.distinct().size
+    val text = when {
+        mine != null && mine.inBrowser -> "You're in this call. It's in its own window."
+        mine != null && mine.joined -> "You're in this call."
+        mine != null -> "Connecting…"
+        people == 1 -> "Call in progress, 1 person"
+        else -> "Call in progress, $people people"
+    }
+    CallBar(text) {
+        if (mine != null) {
+            if (!mine.inBrowser) TextButton(onClick = { onHideChat(!chatHidden) }) { Text(if (chatHidden) "Show chat" else "Hide chat") }
+            HangUpButton(calls)
+        } else {
+            TextButton(onClick = { calls.start(roomId, video = false, dark = dark) }) { Text("Join") }
+            TextButton(onClick = { calls.start(roomId, video = true, dark = dark) }) { Text("Join with video") }
         }
     }
 }
@@ -128,7 +186,7 @@ fun CallProblemDialog(calls: DesktopCalls) {
 
 /** A small window over everything else while someone calls you on Matrix. */
 @Composable
-fun IncomingCallWindow(calls: DesktopCalls, icon: Painter) {
+fun IncomingCallWindow(calls: DesktopCalls, icon: Painter, onAnswered: (roomId: String) -> Unit) {
     val ringing by calls.ringing.collectAsState()
     val ring = ringing ?: return
     DisposableEffect(ring.eventId) {
@@ -145,6 +203,10 @@ fun IncomingCallWindow(calls: DesktopCalls, icon: Painter) {
     ) {
         NectarTheme {
             val dark = isSystemInDarkTheme()
+            fun answer(video: Boolean) {
+                calls.answer(ring, video, dark)
+                onAnswered(ring.roomId)
+            }
             Surface(Modifier.fillMaxSize()) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.SpaceBetween) {
                     Column {
@@ -166,9 +228,9 @@ fun IncomingCallWindow(calls: DesktopCalls, icon: Painter) {
                             ),
                         ) { ButtonLabel(Icons.Default.CallEnd, "Decline") }
                         Spacer(Modifier.weight(1f))
-                        Button(onClick = { calls.answer(ring, video = false, dark = dark) }) { ButtonLabel(Icons.Default.Call, "Answer") }
+                        Button(onClick = { answer(video = false) }) { ButtonLabel(Icons.Default.Call, "Answer") }
                         if (ring.isVideo) {
-                            Button(onClick = { calls.answer(ring, video = true, dark = dark) }) { ButtonLabel(Icons.Default.Videocam, "Video") }
+                            Button(onClick = { answer(video = true) }) { ButtonLabel(Icons.Default.Videocam, "Video") }
                         }
                     }
                 }

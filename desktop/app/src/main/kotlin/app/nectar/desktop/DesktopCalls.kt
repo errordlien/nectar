@@ -8,6 +8,7 @@ import app.nectar.core.matrix.calls.CallReadiness
 import app.nectar.core.matrix.calls.CallSignal
 import app.nectar.core.matrix.calls.MatrixCallSession
 import app.nectar.desktop.calls.CallPageServer
+import app.nectar.desktop.calls.CallWebView
 import java.awt.Desktop
 import java.io.File
 import java.net.URI
@@ -26,11 +27,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The call this PC is in. */
-data class DesktopCall(val roomId: String, val roomName: String, val joined: Boolean)
+data class DesktopCall(
+    val roomId: String,
+    val roomName: String = "",
+    val joined: Boolean = false,
+    /** The call page, to show inside Nectar's window once it's there. */
+    val view: CallWebView? = null,
+    /** This PC can't show it inside Nectar, so it's in a browser window. */
+    val inBrowser: Boolean = false,
+)
 
 /** Something the user should be told about a call that didn't start. */
 sealed interface CallProblem {
@@ -43,10 +54,10 @@ sealed interface CallProblem {
 }
 
 /**
- * Matrix calls on the PC. The call page opens in its own window: Microsoft
- * Edge (part of Windows) without tabs or address bar. Compose has no web
- * view, and Edge brings the camera, microphone and Windows' own "choose what
- * to share" picker, which bundling a browser would only make bigger.
+ * Matrix calls on the PC. The call page shows inside Nectar's window through
+ * WebView2, the Edge engine that comes with Windows; it brings the camera,
+ * microphone and screen picker. Where that's missing, the page opens in a
+ * browser window instead: Edge without tabs or address bar.
  *
  * Also keeps track of who's ringing.
  */
@@ -55,6 +66,8 @@ class DesktopCalls(
     private val sessions: StateFlow<MatrixSession?>,
     cacheDir: File,
 ) {
+    private val viewDir = File(cacheDir, "call-view")
+
     // Its own profile: none of your browser's extensions, tabs or sign-ins.
     private val profileDir = File(cacheDir, "call-window")
 
@@ -95,7 +108,7 @@ class DesktopCalls(
                 return
             }
             _problem.value = null
-            _current.value = DesktopCall(roomId, "", joined = false)
+            _current.value = DesktopCall(roomId)
             call = scope.launch(Dispatchers.IO) {
                 try {
                     runCall(session, roomId, video, dark)
@@ -190,30 +203,72 @@ class DesktopCalls(
             widget = session.matrixCalls.open(roomId, video, server.pageUrl, dark, Locale.getDefault().toLanguageTag())
             widget.use {
                 synchronized(lock) { live = widget }
-                _current.value = DesktopCall(roomId, widget.roomName, joined = false)
+                _current.update { it?.copy(roomName = widget.roomName) }
                 coroutineScope {
                     launch { widget.run() }
                     launch { widget.toPage.collect(server::send) }
                     launch {
                         widget.events.collect { event ->
                             when (event) {
-                                MatrixCallSession.Event.Joined -> _current.value = DesktopCall(roomId, widget.roomName, joined = true)
+                                MatrixCallSession.Event.Joined -> _current.update { it?.copy(joined = true) }
                                 MatrixCallSession.Event.HungUp -> Unit
                                 MatrixCallSession.Event.Close -> finished.complete(Unit)
                             }
                         }
                     }
-                    val window = openWindow(widget.url)
-                    try {
-                        finished.await()
-                    } finally {
-                        server.endCall()
-                        withContext(NonCancellable) { closeWindow(window) }
+                    val view = openView(widget.url, onGone = { finished.complete(Unit) })
+                    if (view != null) {
+                        _current.update { it?.copy(view = view) }
+                        try {
+                            finished.await()
+                        } finally {
+                            _current.update { it?.copy(view = null) }
+                            view.close()
+                        }
+                    } else {
+                        _current.update { it?.copy(inBrowser = true) }
+                        val window = openWindow(widget.url)
+                        try {
+                            finished.await()
+                        } finally {
+                            server.endCall()
+                            withContext(NonCancellable) { closeWindow(window) }
+                        }
                     }
                     coroutineContext.cancelChildren()
                 }
             }
         }
+    }
+
+    /** Opens the page for showing inside Nectar; null when this PC can't. */
+    private suspend fun openView(url: String, onGone: () -> Unit): CallWebView? {
+        val started = CompletableDeferred<Boolean>()
+        val view = CallWebView.open(url, viewDir) { event ->
+            when (event) {
+                CallWebView.Event.Ready -> started.complete(true)
+                is CallWebView.Event.Failed -> started.complete(false)
+                is CallWebView.Event.Gone -> {
+                    started.complete(false)
+                    onGone()
+                }
+                is CallWebView.Event.Link -> openLink(event.url)
+            }
+        } ?: return null
+        val ready = try {
+            withTimeoutOrNull(VIEW_START_MS) { started.await() } == true
+        } catch (e: CancellationException) {
+            view.close()
+            throw e
+        }
+        if (ready) return view
+        view.close()
+        return null
+    }
+
+    private fun openLink(url: String) {
+        if (!url.startsWith("https://") && !url.startsWith("http://")) return
+        scope.launch(Dispatchers.IO) { runCatching { Desktop.getDesktop().browse(URI(url)) } }
     }
 
     /** Opens the call window; null when only the default browser would do, which we can't close. */
@@ -282,6 +337,9 @@ class DesktopCalls(
         const val PORT = 47_823
         const val RING_MS = 60_000L
         const val CLOSE_GRACE_MS = 3_000L
+
+        /** WebView2 takes a second or two, longer the first time on a slow PC. */
+        const val VIEW_START_MS = 20_000L
 
         fun findBrowser(): File? {
             val candidates = if (isWindows) {
