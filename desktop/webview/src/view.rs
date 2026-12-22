@@ -268,10 +268,14 @@ unsafe fn create(host: HWND, page: Page, callback: Callback) -> Result<()> {
     let data_dir = HSTRING::from(&page.data_dir);
     let options = CoreWebView2EnvironmentOptions::default();
     // The call starts on its own, so it may make sound before you click in it.
-    unsafe {
-        options
-            .set_additional_browser_arguments("--autoplay-policy=no-user-gesture-required".into());
+    let mut arguments = String::from("--autoplay-policy=no-user-gesture-required");
+    // WebView2 ignores its own variable once arguments are set here. The tests
+    // use it for a pretend camera.
+    if let Ok(more) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+        arguments.push(' ');
+        arguments.push_str(&more);
     }
+    unsafe { options.set_additional_browser_arguments(arguments) };
     let options: ICoreWebView2EnvironmentOptions = options.into();
 
     let made_environment = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
