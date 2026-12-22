@@ -122,6 +122,7 @@ private fun SignedIn(
     var target by remember(session) { mutableStateOf<MessageTarget?>(null) }
     var showScheduled by remember { mutableStateOf(false) }
     var showRecovery by remember { mutableStateOf(false) }
+    var showEncrypt by remember { mutableStateOf(false) }
     var showConfirm by remember { mutableStateOf(false) }
     var showSwitcher by remember { mutableStateOf(false) }
     var showShortcuts by remember { mutableStateOf(false) }
@@ -247,6 +248,7 @@ private fun SignedIn(
                 onShowScheduled = { showScheduled = true },
                 onShowShortcuts = { showShortcuts = true },
                 onVerify = { showConfirm = true },
+                onEncryptStorage = if (session.storageEncrypted) null else ({ showEncrypt = true }),
                 onShowNotifications = { showNotifications = true },
                 onShowSettings = { showSettings = true },
                 onShowBridges = if (honeycomb != null) ({ showBridges = true }) else null,
@@ -375,6 +377,12 @@ private fun SignedIn(
             },
             onEnterRecoveryKey = { showConfirm = false; showRecovery = true },
             onDismiss = { showConfirm = false; session.security.skipPrompt() },
+        )
+    }
+    if (showEncrypt) {
+        EncryptStorageDialog(
+            onSignOut = { showEncrypt = false; controller.logout() },
+            onDismiss = { showEncrypt = false },
         )
     }
     if (showRecovery) RecoveryKeyDialog(session, onDismiss = { showRecovery = false })

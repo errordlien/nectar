@@ -3,6 +3,8 @@ package app.nectar.core.matrix
 import java.io.File
 import java.net.URI
 import java.net.URLDecoder
+import java.security.SecureRandom
+import java.util.Base64
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -48,6 +50,7 @@ class PendingLogin internal constructor(
     internal val client: Client,
     internal val dataDir: File,
     internal val cacheDir: File,
+    internal val storeKey: String,
     /** The resolved homeserver URL, for display. */
     val homeserver: String,
     val supportsPassword: Boolean,
@@ -97,12 +100,17 @@ class MatrixSessionManager(
         sessionStore.load()?.let { SearchIndexFiles(File(it.dataPath, "search-indexed"), persistent = searchIndexOnDisk) }
     }
 
+    /** Whether the signed-in account's messages and keys are encrypted on this device. */
+    suspend fun storageEncrypted(): Boolean = withContext(Dispatchers.IO) {
+        sessionStore.load()?.storeKey != null
+    }
+
     /** Restores the last session, or returns null if there isn't one. */
     suspend fun restore(): Client? = withContext(Dispatchers.IO) {
         val stored = sessionStore.load() ?: return@withContext null
         // Use the stored sliding sync version rather than discovering it, so
         // restoring doesn't need the network and works offline.
-        val client = newBuilder(stored.dataPath, stored.cachePath, stored.session.slidingSyncVersion.toBuilder())
+        val client = newBuilder(stored.dataPath, stored.cachePath, stored.storeKey, stored.session.slidingSyncVersion.toBuilder())
             .homeserverUrl(stored.session.homeserverUrl)
             .build()
         client.restoreSession(stored.session)
@@ -148,7 +156,7 @@ class MatrixSessionManager(
     private suspend fun tryServer(target: String, attempts: MutableList<DiscoveryAttempt>): PendingLogin? {
         val dirs = newSessionDirs()
         val client = try {
-            newBuilder(dirs.data.path, dirs.cache.path)
+            newBuilder(dirs.data.path, dirs.cache.path, dirs.storeKey)
                 .serverNameOrHomeserverUrl(target)
                 .build()
         } catch (e: CancellationException) {
@@ -175,6 +183,7 @@ class MatrixSessionManager(
                 client = client,
                 dataDir = dirs.data,
                 cacheDir = dirs.cache,
+                storeKey = dirs.storeKey,
                 homeserver = url,
                 supportsPassword = details.supportsPasswordLogin(),
                 supportsOauth = oauth,
@@ -291,11 +300,11 @@ class MatrixSessionManager(
         pending.oauthData?.let { abortQuietly(pending, it) }
         pending.oauthData = null
         pending.client.close()
-        SessionDirs(pending.dataDir, pending.cacheDir).delete()
+        SessionDirs(pending.dataDir, pending.cacheDir, pending.storeKey).delete()
     }
 
     private fun persist(pending: PendingLogin): Client {
-        sessionStore.save(StoredSession(pending.client.session(), pending.dataDir.path, pending.cacheDir.path))
+        sessionStore.save(StoredSession(pending.client.session(), pending.dataDir.path, pending.cacheDir.path, pending.storeKey))
         return pending.client
     }
 
@@ -325,6 +334,7 @@ class MatrixSessionManager(
     private fun newBuilder(
         dataPath: String,
         cachePath: String,
+        storeKey: String?,
         // DISCOVER takes the stable MSC4186 flag if the server has it, else the
         // unstable `org.matrix.simplified_msc3575` one. Synapse (as of 1.14x)
         // and conduwuit only advertise the unstable flag, so DISCOVER_STABLE
@@ -332,7 +342,7 @@ class MatrixSessionManager(
         slidingSync: SlidingSyncVersionBuilder = SlidingSyncVersionBuilder.DISCOVER,
     ): ClientBuilder =
         ClientBuilder()
-            .sqliteStore(SqliteStoreBuilder(dataPath = dataPath, cachePath = cachePath))
+            .sqliteStore(SqliteStoreBuilder(dataPath = dataPath, cachePath = cachePath).key(storeKey?.let(Base64.getDecoder()::decode)))
             .slidingSyncVersionBuilder(slidingSync)
             .setSessionDelegate(sessionDelegate)
             // Encryption setup follows Element X (RustMatrixClientFactory): create
@@ -348,10 +358,10 @@ class MatrixSessionManager(
             .enableShareHistoryOnInvite(true)
             // Lets the search index fetch older messages (MessageSearch.startIndexing).
             .enableAutomaticBackPagination(true)
-            // Next to the message store, which holds the same text, so not
-            // encrypted separately. In dataPath because Android may delete single
-            // files from the cache folder, which would corrupt the index.
-            .run { if (searchIndexOnDisk) withSearchIndexStore(File(dataPath, "search").path, null) else this }
+            // Holds the same text as the message store, so it gets the same key.
+            // In dataPath because Android may delete single files from the cache
+            // folder, which would corrupt the index.
+            .run { if (searchIndexOnDisk) withSearchIndexStore(File(dataPath, "search").path, storeKey) else this }
 
     /** Keeps the stored session current when the SDK refreshes tokens. */
     private val sessionDelegate = object : ClientSessionDelegate {
@@ -371,7 +381,7 @@ class MatrixSessionManager(
         SlidingSyncVersion.STABLE -> SlidingSyncVersionBuilder.STABLE
     }
 
-    private data class SessionDirs(val data: File, val cache: File) {
+    private data class SessionDirs(val data: File, val cache: File, val storeKey: String) {
         fun delete() {
             data.deleteRecursively()
             cache.deleteRecursively()
@@ -382,10 +392,14 @@ class MatrixSessionManager(
         val id = UUID.randomUUID().toString()
         val data = File(filesDir, "sessions/$id").apply { mkdirs() }
         val cache = File(cacheDir, "sessions/$id").apply { mkdirs() }
-        return SessionDirs(data, cache)
+        return SessionDirs(data, cache, newStoreKey())
     }
 
     internal companion object {
+        /** A random key for one sign-in's stores. Only the encrypted [SessionStore] keeps it. */
+        fun newStoreKey(): String =
+            Base64.getEncoder().encodeToString(ByteArray(32).also(SecureRandom()::nextBytes))
+
         /** First value of query parameter [name] in [url], decoded; null if absent or unparseable. */
         fun queryParameter(url: String, name: String): String? {
             val query = runCatching { URI(url).rawQuery }.getOrNull() ?: return null

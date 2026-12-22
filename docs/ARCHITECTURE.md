@@ -577,7 +577,7 @@ rustls/JNI shims are excluded; everything else must stay free of `android.*`
 **Platform pieces in `desktop/app`:**
 
 - Session store: DPAPI (`CryptProtectData`, tied to the Windows user), in
-  `%APPDATA%\Nectar`; caches and rotated SDK logs in `%LOCALAPPDATA%\Nectar`.
+  `%LOCALAPPDATA%\NectarData` (moved from `%APPDATA%\Nectar`, which can roam); caches and rotated SDK logs in `%LOCALAPPDATA%\Nectar`.
 - OAuth/SSO: a loopback redirect (`http://127.0.0.1:<random port>/oauth-callback`,
   RFC 8252 §7.3) instead of Android's private-use URI scheme. The browser is
   the user's default one.

@@ -1,11 +1,16 @@
 package app.nectar.desktop
 
 import java.io.File
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Where Nectar keeps its files. On Windows: the session and message stores in
- * %APPDATA%\Nectar (roams with the profile), caches and logs in
- * %LOCALAPPDATA%\Nectar. Elsewhere the XDG equivalents, so it also runs from
+ * %LOCALAPPDATA%\NectarData, caches and logs in %LOCALAPPDATA%\Nectar. Up to
+ * 0.0.1 the stores were in %APPDATA%\Nectar, which managed PCs may copy to a
+ * server; they're moved at the first start. Elsewhere the XDG equivalents, so it also runs from
  * source on Linux or macOS for development.
  */
 class AppDirs private constructor(val data: File, val cache: File) {
@@ -26,13 +31,38 @@ class AppDirs private constructor(val data: File, val cache: File) {
             val dirs = if (isWindows) {
                 val roaming = System.getenv("APPDATA") ?: "$home\\AppData\\Roaming"
                 val local = System.getenv("LOCALAPPDATA") ?: "$home\\AppData\\Local"
-                AppDirs(File(roaming, "Nectar"), File(local, "Nectar"))
+                AppDirs(moveData(File(roaming, "Nectar"), File(local, "NectarData")), File(local, "Nectar"))
             } else {
                 val data = System.getenv("XDG_DATA_HOME") ?: "$home/.local/share"
                 val cache = System.getenv("XDG_CACHE_HOME") ?: "$home/.cache"
                 AppDirs(File(data, "nectar"), File(cache, "nectar"))
             }
             return dirs.also(AppDirs::create)
+        }
+
+        /**
+         * Moves [old] to [new] and returns the folder to use: [old] when it
+         * can't be moved now (another Nectar has it open), to try again at the
+         * next start.
+         */
+        internal fun moveData(old: File, new: File): File {
+            if (!old.isDirectory || !new.list().isNullOrEmpty()) return new
+            return try {
+                new.delete()
+                try {
+                    Files.move(old.toPath(), new.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                } catch (_: AtomicMoveNotSupportedException) {
+                    // Another drive, or a profile redirected to the network.
+                    val partial = File(new.parentFile, "${new.name}.partial")
+                    partial.deleteRecursively()
+                    if (!old.copyRecursively(partial)) return old
+                    Files.move(partial.toPath(), new.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                    old.deleteRecursively()
+                }
+                new
+            } catch (_: IOException) {
+                old
+            }
         }
 
         private fun create(dirs: AppDirs) {

@@ -54,6 +54,8 @@ class MatrixSession private constructor(
     /** Send-later queue for this account. */
     val scheduler: MessageScheduler,
     searchIndexFiles: SearchIndexFiles?,
+    /** Whether messages and keys are encrypted on this device; see [StoredSession.storeKey]. */
+    val storageEncrypted: Boolean,
 ) : AutoCloseable {
 
     val userId: String = client.userId()
@@ -249,6 +251,7 @@ class MatrixSession private constructor(
             scheduledDir: File,
             deviceScheduler: DeviceScheduler,
             searchIndexFiles: SearchIndexFiles?,
+            storageEncrypted: Boolean,
         ): MatrixSession {
             val rooms = RoomListRepository(syncService.roomListService())
             try {
@@ -258,7 +261,7 @@ class MatrixSession private constructor(
                 throw t
             }
             val scheduler = MessageScheduler(client, scheduledDir, deviceScheduler)
-            val session = MatrixSession(client, rooms, scheduler, searchIndexFiles)
+            val session = MatrixSession(client, rooms, scheduler, searchIndexFiles, storageEncrypted)
             session.watchSendQueues()
             try {
                 session.security.start()
