@@ -133,6 +133,11 @@ private fun SignedIn(
     val rooms by session.rooms.state.collectAsState()
     val contacts by session.contacts.state.collectAsState()
     LaunchedEffect(model.filter, model.query) { session.rooms.setFilter(model.filter, model.query) }
+    // Load the whole chat list, not a page at a time: linked contacts are built
+    // from the DMs that have loaded, so an older chat on another network would
+    // otherwise be missing from a person (Android fills in as you scroll). The
+    // network rail filters need every room too. Cheap on a PC.
+    LaunchedEffect(session) { session.rooms.setLoadAll(true) }
     val grouped = remember(rooms, contacts) { ChatListGrouping.group(rooms.rooms, contacts) }
     val networks = remember(grouped) { ChatListOrdering.availableNetworks(grouped, session.userId) }
     // A network that has no chats left (e.g. after a search) falls back to All.
