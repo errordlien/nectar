@@ -68,8 +68,8 @@ class CallStageTest {
                 try {
                     val middle = { Point(window.locationOnScreen).apply { translate(window.width / 2, window.height / 2) } }
 
-                    expectToHear("camera and microphone: 2")
                     expectPage(true, middle(), "shown")
+                    expectToHear("camera and microphone: 2")
 
                     // The page needs a click before it may ask for the screen, like the real one.
                     middle().let { robot.mouseMove(it.x, it.y) }
@@ -140,6 +140,17 @@ class CallStageTest {
         val shot = robot.createScreenCapture(Rectangle(Toolkit.getDefaultToolkit().screenSize))
         ImageIO.write(shot, "png", File(folder, "$name.png"))
         // TEMPORARY: to look at from the log.
+        val user = com.sun.jna.platform.win32.User32.INSTANCE
+        java.awt.Window.getWindows().filter { it.isShowing }.forEach { w ->
+            fun dump(h: com.sun.jna.platform.win32.WinDef.HWND, depth: Int) {
+                val name = CharArray(128).also { user.GetClassName(h, it, 128) }.concatToString().substringBefore('\u0000')
+                val r = com.sun.jna.platform.win32.WinDef.RECT().also { user.GetWindowRect(h, it) }
+                println("TREE $name ${"  ".repeat(depth)} $h visible=${user.IsWindowVisible(h)} ${r.toRectangle()} style=${user.GetWindowLong(h, -16).toUInt().toString(16)} ex=${user.GetWindowLong(h, -20).toUInt().toString(16)}")
+                var c = user.GetWindow(h, com.sun.jna.platform.win32.WinDef.DWORD(5))
+                while (c != null) { dump(c, depth + 1); c = user.GetWindow(c, com.sun.jna.platform.win32.WinDef.DWORD(2)) }
+            }
+            dump(com.sun.jna.platform.win32.WinDef.HWND(com.sun.jna.Native.getComponentPointer(w)), 0)
+        }
         val small = java.awt.image.BufferedImage(640, 480, java.awt.image.BufferedImage.TYPE_INT_RGB)
         small.createGraphics().drawImage(shot, 0, 0, 640, 480, null)
         val bytes = java.io.ByteArrayOutputStream().also { ImageIO.write(small, "jpg", it) }.toByteArray()
