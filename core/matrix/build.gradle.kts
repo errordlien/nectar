@@ -23,6 +23,8 @@ dependencies {
     // `api` so :app can see Client/Session types without re-declaring the SDK.
     api(libs.matrix.rust.sdk)
     implementation(libs.kotlinx.coroutines.android)
+    // Post-quantum TLS (net/PostQuantumTls).
+    implementation(libs.conscrypt.android)
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
