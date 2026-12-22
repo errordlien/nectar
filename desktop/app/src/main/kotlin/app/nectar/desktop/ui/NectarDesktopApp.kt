@@ -17,6 +17,7 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import app.nectar.core.matrix.contacts.ChatListGrouping
@@ -120,6 +121,8 @@ private fun SignedIn(
     var selected by remember(session) { mutableStateOf<ChatListItem?>(null) }
     /** A found message [selected] is open at, instead of at its latest messages. */
     var target by remember(session) { mutableStateOf<MessageTarget?>(null) }
+    /** The open chat's search and media panel. */
+    var panel by remember(session, selected?.key) { mutableStateOf<ChatPanel?>(null) }
     var showScheduled by remember { mutableStateOf(false) }
     var showRecovery by remember { mutableStateOf(false) }
     var showEncrypt by remember { mutableStateOf(false) }
@@ -211,6 +214,7 @@ private fun SignedIn(
             when {
                 e.isCtrlPressed && e.key == Key.K -> { showSwitcher = true; true }
                 e.isCtrlPressed && e.key == Key.Slash -> { showShortcuts = true; true }
+                e.isCtrlPressed && e.isShiftPressed && e.key == Key.F -> { if (selected != null) panel = ChatPanel.Search; true }
                 e.isCtrlPressed && e.key == Key.F -> { runCatching { model.searchFocus.requestFocus() }; true }
                 e.isCtrlPressed && e.key == Key.Zero -> { pickNetwork(null); true }
                 e.isCtrlPressed && e.key in digitKeys -> {
@@ -303,6 +307,9 @@ private fun SignedIn(
                             target = target,
                             onLeaveTarget = { target = null },
                             onRoomsChanged = onVisibleRoomsChanged,
+                            panel = panel,
+                            onPanelChange = { panel = it },
+                            onOpenMessage = { target = it },
                         )
                     }
                 }

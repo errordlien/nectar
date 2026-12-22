@@ -34,6 +34,12 @@ object SearchQuery {
     /** Whole words only: the fallback should an SDK update stop accepting [prefixQuery]. */
     fun wholeWordQuery(query: String): String = words(query).joinToString(" ") { "+\"${shorten(it)}\"" }
 
+    /** Whether every word of [query] starts a word in [text], as the index and [highlights] match. */
+    fun matches(text: String, query: String): Boolean {
+        val found = words(text)
+        return words(query).all { wanted -> found.any { it.startsWith(wanted) } }
+    }
+
     /** The parts of [text] that [query] matched, for highlighting. */
     fun highlights(text: String, query: String): List<IntRange> {
         val wanted = words(query)

@@ -53,6 +53,8 @@ data class ConversationInfo(
     val avatarUrl: String?,
     val isDirect: Boolean,
     val memberCount: Long,
+    /** Messages pinned in the chat, whether or not they're loaded. */
+    val pinnedCount: Int = 0,
 )
 
 /**
@@ -170,6 +172,18 @@ class ConversationTimeline internal constructor(
                 // Status listener goes back to idle; the user can scroll to try again.
             }
         }
+    }
+
+    /**
+     * Loads [count] older events and waits for them, for going through history
+     * rather than scrolling. Returns whether the start is reached; throws if
+     * they can't be fetched.
+     */
+    internal suspend fun loadOlder(count: Int): Boolean {
+        if (_reachedStart.value) return true
+        val atStart = timeline.paginateBackwards(count.toUShort())
+        if (atStart) _reachedStart.value = true
+        return atStart
     }
 
     /** Loads newer messages after an older part of the history. Nothing to do for a live timeline. */
@@ -553,6 +567,7 @@ class ConversationTimeline internal constructor(
         avatarUrl = avatarUrl,
         isDirect = isDirect,
         memberCount = joinedMembersCount.toLong(),
+        pinnedCount = pinnedEventIds.size,
     )
 
     private companion object {

@@ -28,8 +28,8 @@ internal class ServerSearch(private val client: Client) {
 
     data class Page(val hits: List<Hit>, val nextBatch: String?)
 
-    /** One page, newest first, or null if the server can't be asked (offline, search disabled, rate limited). */
-    suspend fun page(query: String, nextBatch: String?): Page? = withContext(Dispatchers.IO) {
+    /** One page from [roomIds] (null for every chat), newest first, or null if the server can't be asked (offline, search disabled, rate limited). */
+    suspend fun page(query: String, nextBatch: String?, roomIds: Set<String>? = null): Page? = withContext(Dispatchers.IO) {
         var connection: HttpURLConnection? = null
         try {
             val session = client.session()
@@ -41,7 +41,7 @@ internal class ServerSearch(private val client: Client) {
             connection.doOutput = true
             connection.setRequestProperty("Authorization", "Bearer ${session.accessToken}")
             connection.setRequestProperty("Content-Type", "application/json")
-            connection.outputStream.use { it.write(request(query).toString().encodeToByteArray()) }
+            connection.outputStream.use { it.write(request(query, roomIds).toString().encodeToByteArray()) }
             if (connection.responseCode != 200) return@withContext null
             parse(JSONObject(connection.inputStream.bufferedReader().use { it.readText() }))
         } catch (_: IOException) {
@@ -59,12 +59,14 @@ internal class ServerSearch(private val client: Client) {
         private const val TIMEOUT_MS = 15_000
         private const val PAGE_SIZE = 20
 
-        fun request(query: String): JSONObject {
+        fun request(query: String, roomIds: Set<String>? = null): JSONObject {
+            val filter = JSONObject().put("limit", PAGE_SIZE)
+            if (roomIds != null) filter.put("rooms", JSONArray(roomIds.toList()))
             val events = JSONObject()
                 .put("search_term", query)
                 .put("keys", JSONArray(listOf("content.body")))
                 .put("order_by", "recent")
-                .put("filter", JSONObject().put("limit", PAGE_SIZE))
+                .put("filter", filter)
                 // No surrounding messages, just the senders' names.
                 .put("event_context", JSONObject().put("before_limit", 0).put("after_limit", 0).put("include_profile", true))
             return JSONObject().put("search_categories", JSONObject().put("room_events", events))

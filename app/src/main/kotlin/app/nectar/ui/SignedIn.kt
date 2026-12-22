@@ -46,6 +46,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,6 +78,7 @@ import app.nectar.share.IncomingShare
 import app.nectar.share.ShareHistory
 import app.nectar.ui.share.OutgoingShare
 import app.nectar.ui.share.ShareScreen
+import app.nectar.core.matrix.search.ChatSection
 import app.nectar.core.matrix.search.MessageTarget
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.core.matrix.timeline.TimelineEntry
@@ -92,6 +94,8 @@ import app.nectar.ui.security.LocalSecurityActions
 import app.nectar.ui.room.RoomDetailsScreen
 import app.nectar.ui.rooms.RoomListScreen
 import app.nectar.ui.scheduled.ScheduledScreen
+import app.nectar.ui.search.ChatSearchScreen
+import app.nectar.ui.search.rememberChatSearch
 import app.nectar.ui.settings.SettingsScreen
 import app.nectar.ui.start.StartChatScreen
 import org.matrix.rustcomponents.sdk.SyncServiceState
@@ -107,7 +111,8 @@ private enum class Tab(val label: String, val icon: ImageVector, val selectedIco
 /**
  * Screens pushed over the tabs, as strings so the stack survives process
  * death in saved state: `room:<id>` (or `room:<id>|<event id>|<time>` to open
- * at a found message), `details:<id>`, `scheduled:<id>`, `start`, `share`
+ * at a found message), `details:<id>`, `search:<id>|<section>` (searching one
+ * chat; no section means you're about to type), `scheduled:<id>`, `start`, `share`
  * (picking a chat for something shared from another app), `bridges`
  * (bridge logins through Honeycomb).
  */
@@ -120,6 +125,9 @@ private object Route {
         return MessageTarget(roomId, eventId, time.toLongOrNull() ?: return null)
     }
     fun details(id: String) = "details:$id"
+    fun search(id: String, section: ChatSection?) = "search:$id|${section?.name.orEmpty()}"
+    fun searchedRoom(route: String) = route.removePrefix("search:").substringBefore('|')
+    fun searchedSection(route: String): ChatSection? = ChatSection.entries.firstOrNull { it.name == route.substringAfter('|') }
     fun scheduled(id: String) = "scheduled:$id"
     const val START = "start"
     const val SHARE = "share"
@@ -251,6 +259,10 @@ fun SignedInRoot(
         val target = openRoomId?.let { ChatShortcuts.describe(session, it) } ?: return@LaunchedEffect
         ChatShortcuts.reportOpened(app, session.media, target)
     }
+    // Kept while a message it found is on top, so back returns to the same results.
+    val chatSearch = stack.lastOrNull { it.startsWith("search:") }?.let { route ->
+        key(route) { rememberChatSearch(session, Route.searchedRoom(route), Route.searchedSection(route), prefs.mergeContactsInChatList) }
+    }
     var viewingUser by rememberSaveable { mutableStateOf<String?>(null) }
     viewingUser?.let { userId ->
         CompositionLocalProvider(LocalMediaLoader provides session.media) {
@@ -283,6 +295,7 @@ fun SignedInRoot(
                     onBack = ::pop,
                     onOpenScheduled = { openRoomId?.let { push(Route.scheduled(it)) } },
                     onOpenDetails = { openRoomId?.let { push(Route.details(it)) } },
+                    onSearch = { openRoomId?.let { push(Route.search(it, null)) } },
                     onOpenUser = { viewingUser = it },
                     callOptions = {
                         openRoomId?.let { ChatCalls.options(app, session, it, conversations.entries.value) } ?: emptyList()
@@ -308,8 +321,13 @@ fun SignedInRoot(
                         onBack = ::pop,
                         onOpenRoom = ::openRoom,
                         onOpenScheduled = { push(Route.scheduled(roomId)) },
+                        onSearch = { push(Route.search(roomId, it)) },
                         onLeft = { stack = emptyList() },
                     )
+                }
+                top.startsWith("search:") -> chatSearch?.let {
+                    // On top of the search, so back returns to it.
+                    ChatSearchScreen(it, onBack = ::pop, onOpenMessage = { target -> push(Route.message(target)) })
                 }
                 top.startsWith("scheduled:") -> ScheduledScreen(session.scheduler, roomId = top.removePrefix("scheduled:"), onBack = ::pop)
                 top == Route.START -> StartChatScreen(session, onBack = ::pop, onOpenRoom = ::openRoom)

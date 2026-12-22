@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Download
@@ -51,10 +52,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import app.nectar.core.matrix.media.MediaLoader
+import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.timeline.AttachmentKind
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.ui.share.OutgoingShare
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -68,6 +72,8 @@ fun MediaViewer(
     download: suspend () -> File,
     onError: (String) -> Unit,
     onDismiss: () -> Unit,
+    /** Goes to the message it's in; null when that's where it was opened from. */
+    onShowInChat: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var bitmap by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -143,6 +149,9 @@ fun MediaViewer(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    onShowInChat?.let {
+                        IconButton(onClick = it) { Icon(Icons.AutoMirrored.Outlined.Chat, "Show in chat", tint = Color.White) }
+                    }
                     if (f != null) {
                         IconButton(onClick = {
                             if (!OutgoingShare.file(context, f, attachment.mimetype, attachment.caption)) onError("Couldn't open the share sheet")
@@ -175,6 +184,12 @@ fun MediaViewer(
 
 private fun uriFor(context: Context, file: File) =
     FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+
+/** Downloads an attachment into the cache so it can be shared or opened. */
+suspend fun downloadToCache(context: Context, loader: MediaLoader, media: MediaRef, filename: String): File = withContext(Dispatchers.IO) {
+    val dir = File(File(context.cacheDir, "shared"), UUID.randomUUID().toString()).apply { mkdirs() }
+    File(dir, filename.replace('/', '_').ifBlank { "file" }).apply { writeBytes(loader.content(media)) }
+}
 
 /** Opens the file in whatever app handles its type. False if none does. */
 fun openFile(context: Context, file: File, mimetype: String?): Boolean {
