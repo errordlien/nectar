@@ -71,6 +71,7 @@ import app.nectar.ui.components.SettingsRow
 import app.nectar.ui.components.SwitchRow
 import app.nectar.ui.components.rememberActionRunner
 import app.nectar.ui.media.Avatar
+import app.nectar.ui.translation.TranslationSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -309,6 +310,7 @@ fun SettingsScreen(
                 "Turn :) :P :D ;) and friends into emoji as you type. Code and links are left alone.",
                 prefs.autoEmoji,
             ) { v -> prefsStore.update { it.copy(autoEmoji = v) } }
+            TranslationSettings(prefsStore, runner)
             SettingsRow(Icons.Outlined.DarkMode, "Theme", prefs.theme.label, onClick = { pickingTheme = true })
 
             SectionHeader("About")

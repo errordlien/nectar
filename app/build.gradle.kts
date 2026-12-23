@@ -126,6 +126,9 @@ dependencies {
     implementation(libs.firebase.messaging)
     implementation(libs.androidx.fragment)
     implementation(libs.zxing.core)
+    // Translating messages on the phone (translation/).
+    implementation(libs.mlkit.translate)
+    implementation(libs.mlkit.language.id)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

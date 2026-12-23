@@ -21,6 +21,7 @@ import app.nectar.scheduling.WorkDeviceScheduler
 import app.nectar.share.IncomingShare
 import app.nectar.share.ShareHistory
 import app.nectar.shortcuts.ChatShortcuts
+import app.nectar.translation.AutoTranslateRooms
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -160,6 +161,7 @@ class NectarApplication : Application() {
                 if (it is AppState.LoggedOut) {
                     ChatShortcuts.clearRecent(this@NectarApplication)
                     ShareHistory.get(this@NectarApplication).clear()
+                    AutoTranslateRooms.clear(this@NectarApplication)
                 }
             }
         }

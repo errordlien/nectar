@@ -4,6 +4,9 @@ A self-hosted, unified Matrix client for Android and Windows: one inbox and one 
 list across WhatsApp, Signal, Telegram and native Matrix (via mautrix
 bridges), with send-later and call redirect.
 
+On Android, messages can be translated on the phone. Translation is powered by
+[Google Translate](https://cloud.google.com/translate), through ML Kit.
+
 Built on [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) and
 Jetpack Compose. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the plan.
 

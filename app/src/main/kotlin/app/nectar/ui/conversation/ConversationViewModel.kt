@@ -26,6 +26,10 @@ import app.nectar.core.matrix.timeline.GeoPoint
 import app.nectar.core.matrix.timeline.MemberInfo
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.prefs.AppPrefs
+import app.nectar.translation.AutoTranslateRooms
+import app.nectar.translation.ChatTranslations
+import app.nectar.translation.Languages
+import app.nectar.translation.MessageTranslator
 import app.nectar.ui.media.downloadToCache
 import app.nectar.core.matrix.timeline.TimelineEntry
 import app.nectar.core.matrix.timeline.MergedTimeline
@@ -45,6 +49,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
@@ -261,6 +266,36 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
 
     private val openRoom = MutableStateFlow<Pair<MatrixSession, String>?>(null)
 
+    /** Translations of this chat's messages, asked for or automatic. */
+    val translations = ChatTranslations(
+        viewModelScope,
+        target = { prefs.state.value.translateTo ?: Languages.ofPhone(MessageTranslator.supported) },
+        writesJapanese = { sender ->
+            entries.value.any {
+                it is TimelineEntry.Message && it.senderId == sender &&
+                    (it.body as? MessageBody.Text)?.let { t -> Languages.fromScript(t.body) } == "ja"
+            }
+        },
+        onError = ::report,
+    )
+
+    /** Whether messages here are translated as they come on screen. A linked contact's networks go together. */
+    val autoTranslate: StateFlow<Boolean> = combine(AutoTranslateRooms.state(app), openRoom, person) { on, open, who ->
+        roomsOf(open, who?.roomIds.orEmpty()).any { it in on }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setAutoTranslate(on: Boolean) = AutoTranslateRooms.set(app, roomsOf(openRoom.value, person.value?.roomIds.orEmpty()), on)
+
+    init {
+        viewModelScope.launch {
+            autoTranslate.collect { on -> if (!on) translations.autoOff() }
+        }
+        viewModelScope.launch {
+            // What's there is in the old language.
+            prefs.state.map { it.translateTo }.distinctUntilChanged().drop(1).collect { translations.clear() }
+        }
+    }
+
     /** Messages scheduled in this chat (on any of its networks), soonest first. */
     val scheduled: StateFlow<List<ScheduledMessage>> = combine(openRoom, parts) { open, ps -> open to ps.map { it.roomId } }
         .flatMapLatest { (open, rooms) ->
@@ -367,6 +402,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     fun closeConversation() {
         leaveFocus()
         focusedRooms.clear()
+        translations.clear()
         requestedTarget = null
         voicePlayer.stop()
         opening?.cancel()
