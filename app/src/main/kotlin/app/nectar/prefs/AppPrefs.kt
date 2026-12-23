@@ -26,6 +26,8 @@ data class Prefs(
     val mergeContactsInChatList: Boolean = true,
     /** Chat list order; most recent message first unless changed. */
     val chatListSort: ChatListSort = ChatListSort.Recent,
+    /** Language to translate messages to; null follows the phone's. */
+    val translateTo: String? = null,
 )
 
 class AppPrefs private constructor(private val sp: SharedPreferences) {
@@ -44,6 +46,7 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
             .putBoolean(AUTO_EMOJI, next.autoEmoji)
             .putBoolean(MERGE, next.mergeContactsInChatList)
             .putString(CHAT_SORT, next.chatListSort.name)
+            .putString(TRANSLATE_TO, next.translateTo)
             .apply()
         _state.value = next
     }
@@ -59,6 +62,7 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
         mergeContactsInChatList = sp.getBoolean(MERGE, true),
         chatListSort = runCatching { ChatListSort.valueOf(sp.getString(CHAT_SORT, null) ?: "") }
             .getOrDefault(ChatListSort.Recent),
+        translateTo = sp.getString(TRANSLATE_TO, null),
     )
 
     companion object {
@@ -71,6 +75,7 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
         private const val AUTO_EMOJI = "auto_emoji"
         private const val MERGE = "merge_contacts_in_list"
         private const val CHAT_SORT = "chat_list_sort"
+        private const val TRANSLATE_TO = "translate_to"
 
         @Volatile private var instance: AppPrefs? = null
 

@@ -578,6 +578,32 @@ loads. Limits: a pin made while the chat is closed shows up once that part of th
 history loads, and a pin that expires in the other app stays here until it's
 unpinned, because the notice doesn't say how long it lasts.
 
+## Translating messages (Android)
+
+`app/translation/`, on the phone with Google's [ML Kit](https://developers.google.com/ml-kit/language/translation).
+Hold a message for **Translate with Google**, or turn on **Auto-translate** for a
+chat (its ⋮ menu, or Chat info). The translation shows under the original.
+
+- `MessageTranslator` is the only file that touches ML Kit: detecting the
+  language, translating, and the language files (about 30 MB each, fetched once
+  after asking; English is built in). A pair without English in it needs both.
+- `Languages.fromScript` recognises Chinese, Japanese and Korean by their
+  characters, because the detector needs more text than most messages have.
+  Romanised text (pinyin) can't be translated.
+- `TranslationText` keeps links and line breaks as they were.
+- `ChatTranslations` holds the open chat's translations, in memory only.
+  Auto-translate does messages as they come on screen, skips your own, and only
+  acts on a confident guess; asked by hand, it takes the best guess or asks.
+- Which chats auto-translate (`AutoTranslateRooms`) and the language to translate
+  to (`AppPrefs.translateTo`, else the phone's) are per phone, like the language files.
+
+Limits: ML Kit is proprietary and sends Google usage figures (device, app,
+languages, timings; not text) with no switch for it, which Settings > About
+translation says. [Google's attribution rules](https://docs.cloud.google.com/translate/attribution)
+decide the "Translate with Google" wording, the line under each translation and
+the disclaimer. Chinese comes out Simplified. Windows doesn't have it: ML Kit is
+only for phones.
+
 ## Bridge logins through Honeycomb
 
 `core/matrix/honeycomb/`. On servers that run [Honeycomb](https://github.com/errordlien/Honeycomb), `Honeycomb.discover()` finds its client API at `<homeserver>/_honeycomb/client/v1`, or where `/.well-known/matrix/client` says (`net.hive.honeycomb.api`), and Settings shows **Bridges** (Windows: in the menu). Every call carries the session's own Matrix access token; Honeycomb checks it with Synapse and forwards the mautrix bridgev2 provisioning API (v3) as that person.

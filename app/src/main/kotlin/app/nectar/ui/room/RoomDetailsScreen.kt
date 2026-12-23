@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,7 +65,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import app.nectar.prefs.AppPrefs
 import app.nectar.push.LowPriorityRooms
+import app.nectar.translation.AutoTranslateRooms
 import app.nectar.shortcuts.ChatShortcuts
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -170,6 +173,10 @@ fun RoomDetailsScreen(
     val person = people.personForRoom(roomId) ?: partnerId?.let { people.personForUser(it) }
     val network = person?.identities?.firstOrNull { roomId in it.roomIds }?.network
         ?: summary?.let { Network.forRoom(it, ownId) }
+    // A linked contact's rooms open as one chat, so they switch together.
+    val prefs by remember { AppPrefs.get(context) }.state.collectAsStateWithLifecycle()
+    val chatRooms = if (prefs.mergeContactsInChatList) setOf(roomId) + person?.roomIds.orEmpty() else setOf(roomId)
+    val autoTranslated by remember { AutoTranslateRooms.state(context) }.collectAsStateWithLifecycle()
     val roomScheduled = scheduled.count { it.roomId == roomId }
 
     viewing?.let { userId ->
@@ -419,6 +426,13 @@ fun RoomDetailsScreen(
                         LowPriorityRooms.set(context, roomId, low)
                         runner.run("Couldn't update") { controller.setLowPriority(low) }
                     },
+                )
+                if (!d.isInvite) SwitchRow(
+                    Icons.Outlined.Translate,
+                    "Auto-translate",
+                    "Translate messages in other languages as you read them, on this phone",
+                    checked = chatRooms.any { it in autoTranslated },
+                    onChange = { AutoTranslateRooms.set(context, chatRooms, it) },
                 )
                 SettingsRow(
                     Icons.Outlined.Schedule,

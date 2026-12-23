@@ -99,6 +99,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -198,8 +199,11 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import app.nectar.prefs.AppPrefs
+import app.nectar.translation.MessageTranslation
+import app.nectar.translation.MessageTranslator
 import app.nectar.core.matrix.util.Emoticons
 import app.nectar.core.matrix.util.Links
 
@@ -248,6 +252,12 @@ fun ConversationScreen(
     val sendRoom by viewModel.sendRoom.collectAsStateWithLifecycle()
     val sharedText by viewModel.sharedText.collectAsStateWithLifecycle()
     val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
+    val translations = viewModel.translations
+    val autoTranslate by viewModel.autoTranslate.collectAsStateWithLifecycle()
+    val translationQuestion by translations.question.collectAsStateWithLifecycle()
+    val wantedLanguages by translations.wanted.collectAsStateWithLifecycle()
+    val downloadedLanguages by MessageTranslator.downloaded.collectAsStateWithLifecycle()
+    val downloadingLanguages by MessageTranslator.downloading.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -322,9 +332,22 @@ fun ConversationScreen(
             onDismiss = { viewingImage = null },
         )
     }
+    translationQuestion?.let { TranslationQuestionDialog(it, translations, downloadedLanguages.orEmpty()) }
     actionsFor?.let { entry ->
+        val translatable = entry.translatableText()
+        val translation = translations.shown.value[entry.key]?.takeIf { it.source == translatable }
         MessageActionsSheet(
             entry = entry,
+            canTranslate = translatable != null,
+            translation = translation,
+            onTranslate = { translatable?.let { translations.translate(entry.key, it) } },
+            onHideTranslation = { translations.hide(entry.key) },
+            onCopyTranslation = {
+                (translation as? MessageTranslation.Done)?.let {
+                    clipboard.setText(AnnotatedString(it.text))
+                    toast("Copied")
+                }
+            },
             onDismiss = { actionsFor = null },
             onReact = { viewModel.toggleReaction(entry.id, it) },
             onMoreReactions = { pickingEmojiFor = entry },
@@ -456,6 +479,17 @@ fun ConversationScreen(
                                 leadingIcon = { Icon(Icons.Outlined.Schedule, null) },
                                 onClick = { menu = false; onOpenScheduled() },
                             )
+                            DropdownMenuItem(
+                                text = { Text("Auto-translate") },
+                                leadingIcon = { Icon(Icons.Outlined.Translate, null) },
+                                trailingIcon = { if (autoTranslate) Icon(Icons.Filled.Check, "On") },
+                                onClick = {
+                                    menu = false
+                                    val on = !autoTranslate
+                                    viewModel.setAutoTranslate(on)
+                                    toast(if (on) "Messages in other languages will be translated on this phone" else "Auto-translate is off")
+                                },
+                            )
                         }
                     }
                 },
@@ -505,6 +539,14 @@ fun ConversationScreen(
                 }
             }
             if (typing.isNotEmpty()) TypingRow(typing)
+            if (wantedLanguages.isNotEmpty()) {
+                TranslationDownloadBar(
+                    languages = wantedLanguages,
+                    downloading = downloadingLanguages,
+                    onDownload = translations::downloadWanted,
+                    onDecline = translations::declineWanted,
+                )
+            }
             if (scheduled.isNotEmpty()) ScheduledStrip(scheduled, onOpenScheduled)
             HorizontalDivider()
             if (sendOptions.size > 1 && editing == null) {
@@ -779,6 +821,19 @@ private fun MessageRow(
 ) {
     val own = entry.isOwn
     val context = LocalContext.current
+    val translations = viewModel.translations
+    val translatable = remember(entry.body) { entry.translatableText() }
+    // Just this message's, so one translation arriving doesn't redraw every row.
+    val translation by remember(entry.key) { translations.shown.map { it[entry.key] }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(translations.shown.value[entry.key])
+    if (translatable != null && !own) {
+        val auto by viewModel.autoTranslate.collectAsStateWithLifecycle()
+        val downloaded by MessageTranslator.downloaded.collectAsStateWithLifecycle()
+        val prefs by remember { AppPrefs.get(context) }.state.collectAsStateWithLifecycle()
+        LaunchedEffect(entry.key, translatable, auto, downloaded, prefs.translateTo) {
+            if (auto) translations.auto(entry.key, translatable)
+        }
+    }
     var confirmEndPoll by remember { mutableStateOf(false) }
     val showAvatarColumn = !isDirect && !own
     val bubbleColor = if (own) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
@@ -932,6 +987,10 @@ private fun MessageRow(
                             }
                             (entry.body as? MessageBody.Text)?.let { text ->
                                 LinkPreviewCard(entry, text.body, viewModel)
+                            }
+                            // An edited message's old translation no longer fits it.
+                            translation?.takeIf { it.source == translatable }?.let {
+                                TranslationBlock(it, textColor, onFixLanguage = { translations.askLanguage(entry.key, it.source) })
                             }
                             MetaLine(entry, isRead, textColor.copy(alpha = 0.7f), Modifier.align(Alignment.End))
                         }
@@ -1101,6 +1160,12 @@ private fun rememberRichText(body: MessageBody.Text): AnnotatedString {
     }
 }
 
+@Composable
+internal fun rememberLinkified(text: String): AnnotatedString {
+    val linkStyle = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline))
+    return remember(text, linkStyle) { linkify(text, linkStyle) }
+}
+
 private fun linkify(text: String, style: TextLinkStyles): AnnotatedString = buildAnnotatedString {
     var last = 0
     Links.findAll(text).forEach { match ->
@@ -1241,6 +1306,11 @@ private fun MessageBody.Voice.asAttachment() = MessageBody.Attachment(
 @Composable
 private fun MessageActionsSheet(
     entry: TimelineEntry.Message,
+    canTranslate: Boolean,
+    translation: MessageTranslation?,
+    onTranslate: () -> Unit,
+    onHideTranslation: () -> Unit,
+    onCopyTranslation: () -> Unit,
     onDismiss: () -> Unit,
     onReact: (String) -> Unit,
     onMoreReactions: () -> Unit,
@@ -1274,6 +1344,13 @@ private fun MessageActionsSheet(
         if (sent && live) ActionRow(Icons.AutoMirrored.Filled.Reply, "Reply", act(onReply))
         if (entry.isEditable && entry.body is MessageBody.Text && live) ActionRow(Icons.Outlined.Edit, "Edit", act(onEdit))
         if (entry.body is MessageBody.Text) ActionRow(Icons.Outlined.ContentCopy, "Copy text", act(onCopy))
+        if (translation is MessageTranslation.Done) ActionRow(Icons.Outlined.ContentCopy, "Copy translation", act(onCopyTranslation))
+        if (translation != null) {
+            ActionRow(Icons.Outlined.Translate, "Hide translation", act(onHideTranslation))
+        } else if (canTranslate) {
+            // Worded the way Google asks for in its attribution rules.
+            ActionRow(Icons.Outlined.Translate, "Translate with Google", act(onTranslate))
+        }
         if (entry.body is MessageBody.Attachment) ActionRow(Icons.Outlined.OpenInNew, "Open", act(onOpen))
         if (Forwarding.canForward(entry)) ActionRow(Icons.AutoMirrored.Filled.Forward, "Forward", act(onForward))
         if (live && (entry.body is MessageBody.Attachment || entry.body is MessageBody.Voice || OutgoingShare.textFor(entry.body) != null)) {
