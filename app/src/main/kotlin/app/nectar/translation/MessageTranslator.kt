@@ -115,14 +115,19 @@ object MessageTranslator {
         }
     }
 
-    /** The language [text] is in, or null if that's not at least [minConfidence] certain. */
-    suspend fun identify(text: String, minConfidence: Float): String? {
+    /**
+     * The language [text] is in, or null if that's not at least [minConfidence]
+     * certain. [writesJapanese] says whether whoever wrote it does elsewhere.
+     */
+    suspend fun identify(text: String, minConfidence: Float, writesJapanese: () -> Boolean): String? {
         val words = TranslationText.words(text)
         if (words.isEmpty()) return null
-        Languages.fromScript(words)?.let { return it }
+        val byScript = Languages.fromScript(words)
+        if (byScript != null && byScript != "zh") return byScript
         return onMain {
             val guesses = detector.identifyPossibleLanguages(words).await().orEmpty()
-            Languages.best(guesses.map { Languages.Guess(it.languageTag, it.confidence) }, supported, minConfidence)
+                .map { Languages.Guess(it.languageTag, it.confidence) }
+            if (byScript != null) Languages.orJapanese(writesJapanese(), guesses) else Languages.best(guesses, supported, minConfidence)
         }
     }
 

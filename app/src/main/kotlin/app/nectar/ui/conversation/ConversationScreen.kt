@@ -255,8 +255,10 @@ fun ConversationScreen(
     val translations = viewModel.translations
     val autoTranslate by viewModel.autoTranslate.collectAsStateWithLifecycle()
     val translationQuestion by translations.question.collectAsStateWithLifecycle()
-    val wantedLanguages by translations.wanted.collectAsStateWithLifecycle()
+    val allWantedLanguages by translations.wanted.collectAsStateWithLifecycle()
     val downloadedLanguages by MessageTranslator.downloaded.collectAsStateWithLifecycle()
+    // They arrive one by one.
+    val wantedLanguages = allWantedLanguages - downloadedLanguages.orEmpty()
     val downloadingLanguages by MessageTranslator.downloading.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
@@ -335,13 +337,13 @@ fun ConversationScreen(
     translationQuestion?.let { TranslationQuestionDialog(it, translations, downloadedLanguages.orEmpty()) }
     actionsFor?.let { entry ->
         val translatable = entry.translatableText()
-        val translation = translations.shown.value[entry.key]?.takeIf { it.source == translatable }
+        val translation = translations.shown.value[entry.translationKey]?.takeIf { it.source == translatable }
         MessageActionsSheet(
             entry = entry,
             canTranslate = translatable != null,
             translation = translation,
-            onTranslate = { translatable?.let { translations.translate(entry.key, it) } },
-            onHideTranslation = { translations.hide(entry.key) },
+            onTranslate = { translatable?.let { translations.translate(entry.translationKey, it, entry.senderId) } },
+            onHideTranslation = { translations.hide(entry.translationKey) },
             onCopyTranslation = {
                 (translation as? MessageTranslation.Done)?.let {
                     clipboard.setText(AnnotatedString(it.text))
@@ -823,15 +825,16 @@ private fun MessageRow(
     val context = LocalContext.current
     val translations = viewModel.translations
     val translatable = remember(entry.body) { entry.translatableText() }
+    val translationKey = entry.translationKey
     // Just this message's, so one translation arriving doesn't redraw every row.
-    val translation by remember(entry.key) { translations.shown.map { it[entry.key] }.distinctUntilChanged() }
-        .collectAsStateWithLifecycle(translations.shown.value[entry.key])
+    val translation by remember(translationKey) { translations.shown.map { it[translationKey] }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(translations.shown.value[translationKey])
     if (translatable != null && !own) {
         val auto by viewModel.autoTranslate.collectAsStateWithLifecycle()
         val downloaded by MessageTranslator.downloaded.collectAsStateWithLifecycle()
         val prefs by remember { AppPrefs.get(context) }.state.collectAsStateWithLifecycle()
-        LaunchedEffect(entry.key, translatable, auto, downloaded, prefs.translateTo) {
-            if (auto) translations.auto(entry.key, translatable)
+        LaunchedEffect(translationKey, translatable, auto, downloaded, prefs.translateTo) {
+            if (auto) translations.auto(translationKey, translatable, entry.senderId)
         }
     }
     var confirmEndPoll by remember { mutableStateOf(false) }
@@ -990,7 +993,7 @@ private fun MessageRow(
                             }
                             // An edited message's old translation no longer fits it.
                             translation?.takeIf { it.source == translatable }?.let {
-                                TranslationBlock(it, textColor, onFixLanguage = { translations.askLanguage(entry.key, it.source) })
+                                TranslationBlock(it, textColor, onFixLanguage = { translations.askLanguage(translationKey, it.source) })
                             }
                             MetaLine(entry, isRead, textColor.copy(alpha = 0.7f), Modifier.align(Alignment.End))
                         }

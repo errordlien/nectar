@@ -41,6 +41,15 @@ class LanguagesTest {
     }
 
     @Test
+    fun charactersOnlyCanBeJapanese() {
+        val unsure = listOf(Languages.Guess("zh", 0.4f), Languages.Guess("ja", 0.3f))
+        assertEquals("zh", Languages.orJapanese(writesJapanese = false, unsure))
+        assertEquals("ja", Languages.orJapanese(writesJapanese = true, unsure))
+        assertEquals("ja", Languages.orJapanese(writesJapanese = false, listOf(Languages.Guess("ja", 0.8f))))
+        assertEquals("zh", Languages.orJapanese(writesJapanese = false, emptyList()))
+    }
+
+    @Test
     fun bestGuess() {
         fun best(min: Float, vararg guesses: Pair<String, Float>) =
             Languages.best(guesses.map { Languages.Guess(it.first, it.second) }, supported, min)

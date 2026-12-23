@@ -39,13 +39,15 @@ sealed interface TranslationQuestion {
 }
 
 /**
- * The open chat's translations, by timeline key. In memory only, like the
+ * The open chat's translations, by event id. In memory only, like the
  * decrypted messages they're made from, and dropped with the chat.
  */
 class ChatTranslations(
     scope: CoroutineScope,
     /** The language to translate to, at the moment. */
     private val target: () -> String,
+    /** Whether this person has written Japanese in the chat, for short messages that could be Chinese. */
+    private val writesJapanese: (senderId: String) -> Boolean,
     private val onError: (String, Throwable) -> Unit,
 ) {
     private val job = SupervisorJob(scope.coroutineContext[Job])
@@ -62,26 +64,34 @@ class ChatTranslations(
     /** Languages auto-translate came across that aren't on the phone yet. */
     val wanted: StateFlow<Set<String>> = _wanted.asStateFlow()
 
-    /** Languages the user said no to downloading, for as long as this chat is open. */
+    /** The languages of the messages [wanted] is for. */
+    private val wantedFor = HashSet<String>()
+
+    /** Message languages the user said no to downloading for, for as long as this chat is open. */
     private val declined = HashSet<String>()
 
     /** Texts auto-translate is done with, by key: not foreign, hidden again, or being worked on. */
     private val settled = HashMap<String, String>()
 
     /** Translates a message that came on screen in an auto-translated chat. */
-    fun auto(key: String, text: String) {
+    fun auto(key: String, text: String, senderId: String) {
         if (settled[key] == text || _shown.value[key]?.source == text) return
         settled[key] = text
         scope.launch {
             val to = target()
             try {
-                val from = MessageTranslator.identify(text, AUTO_CONFIDENCE)
+                val from = MessageTranslator.identify(text, AUTO_CONFIDENCE) { writesJapanese(senderId) }
                 if (from == null || from == to) return@launch
                 val missing = MessageTranslator.missing(from, to)
+                // Turned off, or edited, in the meantime.
+                if (settled[key] != text) return@launch
                 if (missing.isNotEmpty()) {
                     // Looked at again once they're here.
                     settled.remove(key)
-                    _wanted.update { it + (missing - declined) }
+                    if (from !in declined) {
+                        wantedFor += from
+                        _wanted.update { it + missing }
+                    }
                     return@launch
                 }
                 val translated = MessageTranslator.translate(text, from, to)
@@ -92,19 +102,28 @@ class ChatTranslations(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // Nobody asked for this one; "Translate" says what's wrong.
+                // Nobody asked for this one, so don't complain; "Translate" says
+                // what's wrong. It gets another go when it's next on screen.
+                if (settled[key] == text) settled.remove(key)
             }
         }
     }
 
-    /** "Translate" on a message; [from] when the user picked its language. */
-    fun translate(key: String, text: String, from: String? = null) {
+    /** "Translate" on a message. */
+    fun translate(key: String, text: String, senderId: String) = translate(key, text) {
+        MessageTranslator.identify(text, ASKED_CONFIDENCE) { writesJapanese(senderId) }
+    }
+
+    /** The answer to a [TranslationQuestion.Language]. */
+    fun translateFrom(question: TranslationQuestion.Language, language: String) = translate(question.key, question.text) { language }
+
+    private fun translate(key: String, text: String, from: suspend () -> String?) {
         _question.value = null
         scope.launch {
             val to = target()
             val before = _shown.value[key]
             try {
-                val language = from ?: MessageTranslator.identify(text, ASKED_CONFIDENCE)
+                val language = from()
                 if (language == null || language == to) {
                     _question.value = TranslationQuestion.Language(key, text, language)
                     return@launch
@@ -114,11 +133,12 @@ class ChatTranslations(
                     _question.value = TranslationQuestion.Download(key, text, language, missing)
                     return@launch
                 }
+                _shown.update { it + (key to MessageTranslation.Working(text)) }
                 run(key, text, language, to)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                restore(key, before)
+                restore(key, text, before)
                 onError("Couldn't translate", e)
             }
         }
@@ -136,7 +156,7 @@ class ChatTranslations(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                restore(question.key, before)
+                restore(question.key, question.text, before)
                 onError("Couldn't translate", e)
             }
         }
@@ -153,11 +173,12 @@ class ChatTranslations(
 
     /** Fetches the languages auto-translate is waiting for. */
     fun downloadWanted() {
-        val languages = _wanted.value
+        val languages = _wanted.value - MessageTranslator.downloaded.value.orEmpty()
         scope.launch {
             try {
                 MessageTranslator.download(languages)
-                _wanted.update { it - languages }
+                _wanted.update { it - MessageTranslator.downloaded.value.orEmpty() }
+                if (_wanted.value.isEmpty()) wantedFor.clear()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -167,7 +188,8 @@ class ChatTranslations(
     }
 
     fun declineWanted() {
-        declined += _wanted.value
+        declined += wantedFor
+        wantedFor.clear()
         _wanted.value = emptySet()
     }
 
@@ -181,6 +203,7 @@ class ChatTranslations(
     fun autoOff() {
         settled.clear()
         declined.clear()
+        wantedFor.clear()
         _wanted.value = emptySet()
         _shown.update { all -> all.filterValues { !(it is MessageTranslation.Done && it.automatic) } }
     }
@@ -189,24 +212,27 @@ class ChatTranslations(
         job.cancelChildren()
         settled.clear()
         declined.clear()
+        wantedFor.clear()
         _shown.value = emptyMap()
         _question.value = null
         _wanted.value = emptySet()
     }
 
+    /** Finishes a message that's shown as being worked on. */
     private suspend fun run(key: String, text: String, from: String, to: String) {
-        _shown.update { it + (key to MessageTranslation.Working(text)) }
+        // Hidden while its language was downloading, or edited and asked for again.
+        val working = MessageTranslation.Working(text)
+        if (_shown.value[key] != working) return
         val translated = MessageTranslator.translate(text, from, to)
         _shown.update {
-            // Hidden while it was being made.
-            if (it[key] !is MessageTranslation.Working) it else it + (key to MessageTranslation.Done(text, translated, from, to, automatic = false))
+            if (it[key] != working) it else it + (key to MessageTranslation.Done(text, translated, from, to, automatic = false))
         }
     }
 
-    private fun restore(key: String, before: MessageTranslation?) {
+    private fun restore(key: String, text: String, before: MessageTranslation?) {
         _shown.update { all ->
             when {
-                all[key] !is MessageTranslation.Working -> all
+                all[key] != MessageTranslation.Working(text) -> all
                 before == null || before is MessageTranslation.Working -> all - key
                 else -> all + (key to before)
             }

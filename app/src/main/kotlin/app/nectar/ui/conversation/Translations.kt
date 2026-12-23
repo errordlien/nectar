@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import app.nectar.core.matrix.timeline.EventRef
+import app.nectar.core.matrix.timeline.Forwarding
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.core.matrix.timeline.TimelineEntry
 import app.nectar.translation.ChatTranslations
@@ -36,12 +38,20 @@ import app.nectar.ui.translation.LanguagePickerDialog
 /** The words of this message that could be translated: its text, or a photo's caption. Null if there are none. */
 internal fun TimelineEntry.Message.translatableText(): String? {
     val text = when (val b = body) {
-        is MessageBody.Text -> b.body
+        // Some apps put the message they reply to in the text as well.
+        is MessageBody.Text -> Forwarding.withoutReplyFallback(b).body
         is MessageBody.Attachment -> b.caption
         else -> null
     }
     return text?.takeIf { TranslationText.words(it).isNotEmpty() }
 }
+
+/** Names this message among the chat's translations: the same wherever it's shown, unlike its timeline key. */
+internal val TimelineEntry.Message.translationKey: String
+    get() = when (val ref = id) {
+        is EventRef.Remote -> ref.eventId
+        is EventRef.Local -> ref.transactionId
+    }
 
 /** The translation under a message. Tap the last line if it got the language wrong. */
 @Composable
@@ -94,7 +104,7 @@ internal fun TranslationQuestionDialog(question: TranslationQuestion, translatio
             note = question.detected?.let { "It looks like ${Languages.name(it)}." } ?: "Nectar couldn't tell.",
             selected = question.detected,
             downloaded = downloaded,
-            onPick = { translations.translate(question.key, question.text, from = it) },
+            onPick = { translations.translateFrom(question, it) },
             onDismiss = translations::dismissQuestion,
         )
     }

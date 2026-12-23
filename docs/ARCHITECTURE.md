@@ -589,6 +589,7 @@ chat (its ⋮ menu, or Chat info). The translation shows under the original.
   after asking; English is built in). A pair without English in it needs both.
 - `Languages.fromScript` recognises Chinese, Japanese and Korean by their
   characters, because the detector needs more text than most messages have.
+  Characters without kana count as Chinese unless their sender writes Japanese.
   Romanised text (pinyin) can't be translated.
 - `TranslationText` keeps links and line breaks as they were.
 - `ChatTranslations` holds the open chat's translations, in memory only.

@@ -46,6 +46,8 @@ internal object Languages {
     /**
      * The language of text whose script gives it away. Detectors need a
      * sentence or so to go on, and chat messages are often two characters.
+     * Characters alone come out as Chinese, though short Japanese can be written
+     * that way too: see [orJapanese].
      */
     fun fromScript(text: String): String? {
         var han = 0
@@ -73,6 +75,15 @@ internal object Languages {
             hangul > 0 && hangul >= han -> "ko"
             else -> "zh"
         }
+    }
+
+    /**
+     * Whether text in Chinese characters only is Japanese: its writer uses kana
+     * elsewhere, or failing that the detector leans that way.
+     */
+    fun orJapanese(writesJapanese: Boolean, guesses: List<Guess>): String {
+        fun confidence(code: String) = guesses.filter { codeOf(it.tag) == code }.maxOfOrNull { it.confidence } ?: 0f
+        return if (writesJapanese || confidence("ja") > confidence("zh")) "ja" else "zh"
     }
 
     /** The best of the detector's [guesses] the translator knows and that's at least [minConfidence] sure. */

@@ -270,15 +270,21 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     val translations = ChatTranslations(
         viewModelScope,
         target = { prefs.state.value.translateTo ?: Languages.ofPhone(MessageTranslator.supported) },
+        writesJapanese = { sender ->
+            entries.value.any {
+                it is TimelineEntry.Message && it.senderId == sender &&
+                    (it.body as? MessageBody.Text)?.let { t -> Languages.fromScript(t.body) } == "ja"
+            }
+        },
         onError = ::report,
     )
 
     /** Whether messages here are translated as they come on screen. A linked contact's networks go together. */
-    val autoTranslate: StateFlow<Boolean> = combine(AutoTranslateRooms.state(app), openRoom, openRoomIds) { on, open, linked ->
-        roomsOf(open, linked).any { it in on }
+    val autoTranslate: StateFlow<Boolean> = combine(AutoTranslateRooms.state(app), openRoom, person) { on, open, who ->
+        roomsOf(open, who?.roomIds.orEmpty()).any { it in on }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    fun setAutoTranslate(on: Boolean) = AutoTranslateRooms.set(app, roomsOf(openRoom.value, openRoomIds.value), on)
+    fun setAutoTranslate(on: Boolean) = AutoTranslateRooms.set(app, roomsOf(openRoom.value, person.value?.roomIds.orEmpty()), on)
 
     init {
         viewModelScope.launch {
