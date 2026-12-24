@@ -197,6 +197,7 @@ import app.nectar.ui.scheduled.ScheduleDialog
 import app.nectar.ui.scheduled.formatScheduleTime
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -593,6 +594,7 @@ fun ConversationScreen(
                 onSchedule = viewModel::schedule,
                 attachments = pendingAttachments,
                 onAttach = viewModel::attach,
+                onCaptured = viewModel::attachCaptured,
                 onRemoveAttachment = viewModel::removeAttachment,
                 onTyping = viewModel::setTyping,
                 onPickLocation = { pickingLocation = true },
@@ -1448,6 +1450,8 @@ private fun Composer(
     /** Files waiting to go out with the next message. */
     attachments: List<PendingAttachment>,
     onAttach: (uri: Uri, declaredType: String?, permission: Any?) -> Unit,
+    /** A photo or video was just taken from this chat. */
+    onCaptured: (file: File, type: String) -> Unit,
     onRemoveAttachment: (id: String) -> Unit,
     onTyping: (Boolean) -> Unit,
     onPickLocation: () -> Unit,
@@ -1516,6 +1520,34 @@ private fun Composer(
     var lastTypingNotice by remember { mutableLongStateOf(0L) }
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris -> uris.forEach { onAttach(it, null, null) } }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> uris.forEach { onAttach(it, null, null) } }
+
+    val camera = rememberCamera(ready = enabled, onCaptured = onCaptured, onNotice = { notice = it })
+    var pickingMedia by rememberSaveable { mutableStateOf(false) }
+    if (pickingMedia) {
+        MediaSheet(
+            camera = camera?.let { c ->
+                Camera(
+                    takePhoto = {
+                        pickingMedia = false
+                        c.takePhoto()
+                    },
+                    recordVideo = {
+                        pickingMedia = false
+                        c.recordVideo()
+                    },
+                )
+            },
+            onPicked = { uris ->
+                pickingMedia = false
+                uris.forEach { onAttach(it, null, null) }
+            },
+            onBrowse = {
+                pickingMedia = false
+                pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            },
+            onDismiss = { pickingMedia = false },
+        )
+    }
 
     LaunchedEffect(prefill, editing?.key) {
         // An edit has the box for now.
@@ -1615,7 +1647,7 @@ private fun Composer(
                         leadingIcon = { Icon(Icons.Outlined.Image, null) },
                         onClick = {
                             attachMenu = false
-                            pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                            pickingMedia = true
                         },
                     )
                     DropdownMenuItem(

@@ -41,7 +41,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -88,7 +87,7 @@ fun MediaViewer(
         try {
             val f = download()
             file = f
-            bitmap = withContext(Dispatchers.Default) { android.graphics.BitmapFactory.decodeFile(f.path)?.asImageBitmap() }
+            bitmap = withContext(Dispatchers.Default) { decodeLarge(f) }
             if (bitmap == null) onError("Couldn't show this image")
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e

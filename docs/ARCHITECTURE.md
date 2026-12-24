@@ -462,6 +462,20 @@ preview until Send, and the text typed with them becomes the caption
   (`ui/conversation/ComposerInput`), so the composer must stay on that API.
   The keyboard's read permission ends when its content object is collected,
   so it's held until the copy is done.
+- **Photos and videos (Android):** `ui/conversation/MediaSheet` shows the camera
+  first, then the phone's 300 newest photos and videos. Photo access is
+  optional and asked for from the sheet; "Browse all" is Android's own picker,
+  which needs none.
+- **Camera (Android):** opens the phone's own camera app
+  (`ui/conversation/CameraCapture`), which saves straight into
+  Nectar's cache, so the shot isn't in the gallery. It needs the `CAMERA`
+  permission only because Nectar declares it for calls. The capture is kept in
+  saved state, so it survives Android closing Nectar meanwhile, or the app
+  lock closing during a long video. GPS tags are taken out of JPEG photos;
+  a video keeps its location if the camera app adds one.
+- **Turned photos (Android):** `ui/media/ImageOrientation` applies EXIF
+  orientation, which `BitmapFactory` ignores, to everything Nectar draws and
+  to the size sent with a photo.
 - **Windows:** `ui/StagedFiles` does the same for uploads, drops, the GIF
   search and Ctrl+V of a picture or files.
 - **Albums:** each file is its own message, because bridges don't carry Matrix
