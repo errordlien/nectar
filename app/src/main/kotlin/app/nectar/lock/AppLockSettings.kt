@@ -8,12 +8,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -28,15 +31,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.prefs.AppPrefs
+import app.nectar.prefs.NotificationText
 import app.nectar.ui.components.SettingsRow
 import app.nectar.ui.components.SwitchRow
 
-/** The app lock's rows in Settings > Privacy. */
+/** The rows for the app lock, and for hiding messages in notifications, in Settings > Privacy. */
 @Composable
 fun AppLockSettings(store: AppPrefs) {
     val context = LocalContext.current
     val prefs by store.state.collectAsStateWithLifecycle()
     var pickingDelay by remember { mutableStateOf(false) }
+    var pickingText by remember { mutableStateOf(false) }
     var needsScreenLock by remember { mutableStateOf(false) }
     // Asked both ways: on proves the prompt works on this phone, off stops a borrower removing the lock.
     val authenticator = rememberAuthenticator { store.update { it.copy(appLock = !it.appLock) } }
@@ -53,41 +58,32 @@ fun AppLockSettings(store: AppPrefs) {
     }
     if (prefs.appLock) {
         SettingsRow(Icons.Outlined.Timer, "Lock Nectar", prefs.lockAfter.label, onClick = { pickingDelay = true })
-        SwitchRow(
-            Icons.Outlined.NotificationsOff,
-            "Hide messages in notifications",
-            "Notifications say there's a new message, but not who from or what it says. " +
-                "You can't reply from them, and Android Auto can't read them out. Calls still show who's calling.",
-            prefs.hideNotificationContent,
-        ) { v -> store.update { it.copy(hideNotificationContent = v) } }
     }
+    SettingsRow(
+        Icons.Outlined.NotificationsOff,
+        "Message text in notifications",
+        when {
+            prefs.notificationText != NotificationText.HideWhileLocked -> prefs.notificationText.label
+            prefs.appLock -> "Hidden while Nectar is locked"
+            else -> "Shown. Hidden while Nectar is locked, if you turn on app lock."
+        },
+        onClick = { pickingText = true },
+    )
 
     if (pickingDelay) {
-        AlertDialog(
-            onDismissRequest = { pickingDelay = false },
-            title = { Text("Lock Nectar") },
-            text = {
-                Column {
-                    LockAfter.entries.forEach { choice ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .selectable(selected = prefs.lockAfter == choice, onClick = {
-                                    store.update { it.copy(lockAfter = choice) }
-                                    pickingDelay = false
-                                })
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = prefs.lockAfter == choice, onClick = null)
-                            Spacer(Modifier.width(12.dp))
-                            Text(choice.label)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { pickingDelay = false }) { Text("Close") } },
-        )
+        ChoiceDialog("Lock Nectar", LockAfter.entries, prefs.lockAfter, { it.label }, onDismiss = { pickingDelay = false }) { choice ->
+            store.update { it.copy(lockAfter = choice) }
+        }
+    }
+    if (pickingText) {
+        ChoiceDialog(
+            "Message text in notifications",
+            NotificationText.entries,
+            prefs.notificationText,
+            { it.label },
+            note = "Hidden notifications show only who it's from. You can't reply from them, and Android Auto can't read them out.",
+            onDismiss = { pickingText = false },
+        ) { choice -> store.update { it.copy(notificationText = choice) } }
     }
     if (needsScreenLock) {
         AlertDialog(
@@ -103,4 +99,42 @@ fun AppLockSettings(store: AppPrefs) {
             dismissButton = { TextButton(onClick = { needsScreenLock = false }) { Text("Not now") } },
         )
     }
+}
+
+@Composable
+private fun <T> ChoiceDialog(
+    title: String,
+    choices: List<T>,
+    selected: T,
+    label: (T) -> String,
+    note: String? = null,
+    onDismiss: () -> Unit,
+    onPick: (T) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                choices.forEach { choice ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .selectable(selected = choice == selected, onClick = {
+                                onPick(choice)
+                                onDismiss()
+                            })
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = choice == selected, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(label(choice))
+                    }
+                }
+                note?.let { Text(it, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
 }

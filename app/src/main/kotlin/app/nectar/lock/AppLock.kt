@@ -17,10 +17,10 @@ interface LockableActivity
 
 /**
  * Whether Nectar's screens are locked: from a cold start, and again once every
- * [LockableActivity] has been out of sight for [lockAfter]. It only hides the
- * screens. Sync, notifications and calls carry on behind it.
+ * [LockableActivity] has been out of sight for [lockAfter]. It hides the screens,
+ * and the text of message notifications. Sync and calls carry on behind it.
  *
- * Main thread only.
+ * Main thread only, except [isClosed].
  */
 class AppLock(
     private val enabled: () -> Boolean,
@@ -35,6 +35,7 @@ class AppLock(
     private var promptDue = true
 
     /** Nobody is signed in, so there's nothing to hide (and signing in goes through the browser). */
+    @Volatile
     var signedOut = false
         set(value) {
             field = value
@@ -42,26 +43,35 @@ class AppLock(
         }
 
     private var started = 0
-    private var leftAt: Long? = null
+    @Volatile private var leftAt: Long? = null
 
     /** Nectar opened something that hands back a result: a photo picker, a permission page, Android's PIN screen. */
-    private var awaitingResult = false
+    @Volatile private var awaitingResult = false
+
+    /** Milliseconds until it locks, 0 or less once it should have; null if it isn't going to. */
+    val lockDueIn: Long?
+        get() {
+            val left = leftAt ?: return null
+            if (_locked.value || signedOut || !enabled()) return null
+            val allowed = if (awaitingResult) maxOf(lockAfter().millis, RESULT_GRACE_MS) else lockAfter().millis
+            return left + allowed - now()
+        }
+
+    /** Locked, or due to be: a sleeping phone may not have got round to [lockIfDue]. */
+    val isClosed: Boolean get() = locked.value || lockDueIn.let { it != null && it <= 0 }
+
+    fun lockIfDue() {
+        if (lockDueIn.let { it == null || it > 0 }) return
+        promptDue = true
+        _locked.value = true
+    }
 
     fun onStarted() {
         if (started++ > 0) return
-        val away = leftAt?.let { now() - it }
+        lockIfDue()
         leftAt = null
-        if (_locked.value) {
-            // Back from Android's own PIN screen without unlocking: don't throw it up again.
-            if (!awaitingResult) promptDue = true
-            return
-        }
-        if (away == null || signedOut || !enabled()) return
-        val allowed = if (awaitingResult) maxOf(lockAfter().millis, RESULT_GRACE_MS) else lockAfter().millis
-        if (away >= allowed) {
-            promptDue = true
-            _locked.value = true
-        }
+        // Back from Android's own PIN screen without unlocking: don't throw it up again.
+        if (_locked.value && !awaitingResult) promptDue = true
     }
 
     fun onResumed() {
