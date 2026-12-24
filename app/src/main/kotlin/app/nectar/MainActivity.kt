@@ -13,12 +13,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.net.toUri
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withStarted
 import app.nectar.lock.LockCurtain
 import app.nectar.lock.LockGate
 import app.nectar.lock.LockableActivity
 import app.nectar.share.IncomingShares
 import app.nectar.ui.NectarApp
 import app.nectar.ui.NectarTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity(), LockableActivity {
 
@@ -72,7 +75,10 @@ class MainActivity : ComponentActivity(), LockableActivity {
     private fun handleShare(intent: Intent?) {
         if (!IncomingShares.isShare(intent)) return
         val app = application as NectarApplication
-        IncomingShares.parse(this, intent!!, app.appScope)?.let(app::requestShare)
+        IncomingShares.parse(this, intent!!, app.appScope)?.let { share ->
+            // Coming from the background, the app lock only decides once this screen has started.
+            lifecycleScope.launch { withStarted { app.requestShare(share) } }
+        }
         setIntent(Intent(this, MainActivity::class.java))
     }
 

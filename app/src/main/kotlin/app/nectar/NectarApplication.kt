@@ -31,6 +31,7 @@ import app.nectar.translation.AutoTranslateRooms
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -115,8 +117,18 @@ class NectarApplication : Application() {
     /** Things shared into Nectar from other apps ("Share via"), waiting for a chat. */
     val shareRequests: Flow<IncomingShare> = _shareRequests.receiveAsFlow()
 
+    private var pendingShare: Job? = null
+
+    /**
+     * Waits for the app lock. What's behind the lock screen is about to leave the screen,
+     * and would take the share with it: a share's files are only remembered, not saved.
+     */
     fun requestShare(share: IncomingShare) {
-        _shareRequests.trySend(share)
+        pendingShare?.cancel()
+        pendingShare = appScope.launch {
+            appLock.locked.first { !it }
+            _shareRequests.trySend(share)
+        }
     }
 
     override fun onCreate() {
