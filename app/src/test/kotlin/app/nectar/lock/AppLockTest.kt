@@ -1,5 +1,6 @@
 package app.nectar.lock
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -130,5 +131,36 @@ class AppLockTest {
         lock.signedOut = false
         lock.leaveFor(1_000)
         assertTrue(lock.locked.value)
+    }
+
+    @Test
+    fun `closes in the background once the time is up`() {
+        after = LockAfter.OneMinute
+        val lock = unlocked()
+        assertFalse(lock.isClosed)
+        lock.onStopped(changingConfiguration = false)
+        lock.lockIfDue()
+        assertEquals(60_000L, lock.lockDueIn)
+        assertFalse(lock.isClosed)
+        time += 60_000
+        assertTrue(lock.isClosed)
+        assertFalse(lock.locked.value)
+        lock.lockIfDue()
+        assertTrue(lock.locked.value)
+        assertTrue(lock.takePrompt())
+    }
+
+    @Test
+    fun `isn't closed while in use, picking a photo or turned off`() {
+        val lock = unlocked()
+        time += 1_000_000
+        assertFalse(lock.isClosed)
+        lock.onLaunchForResult()
+        lock.onStopped(changingConfiguration = false)
+        assertFalse(lock.isClosed)
+        lock.open()
+        enabled = false
+        lock.onStopped(changingConfiguration = false)
+        assertFalse(lock.isClosed)
     }
 }

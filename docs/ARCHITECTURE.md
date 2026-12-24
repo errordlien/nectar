@@ -75,7 +75,14 @@ churn (it does, weekly) without rippling through the UI.
   (`verifyCertificateChain(Context, String, String, String[], byte[], long,
   byte[][])`, `VerificationResult.code`/`message`) when `check-sdk.sh` says it may have
   changed.
-- `SessionController` (app-scoped, not a ViewModel) owns the one `Client` and
+- `Accounts` holds an `AccountSlot` for every Matrix login: a `SessionController`
+  and session store of its own. All slots stay connected, `current` is the one on
+  screen. Outside core an account goes by its Matrix user id, and `ChatKey`
+  (account + room) is what notifications, calls and shortcuts are keyed by: two
+  accounts can be in the same room. The first slot (`main`) keeps the file names
+  it had before there could be several. All accounts share one push token or
+  endpoint; each registers its own pusher, whose default payload names the slot.
+- `SessionController` (app-scoped, not a ViewModel) owns one account's `Client` and
   its `SyncService` per process, serialising restore/login/logout behind a
   mutex. Sync runs in offline mode so it recovers by itself after outages.
 - Restore uses the stored sliding sync version instead of re-discovering, so
@@ -512,8 +519,11 @@ can open it.
   screenshots as well.
 - Call screens aren't `LockableActivity`, so calls ring, can be answered and hand off to other
   apps while locked. They show who's calling, never messages.
-- "Hide messages in notifications" replaces names and text with a count. It's separate and off by
-  default because Reply and Android Auto need the text.
+- By default, while locked, message notifications show whose chat it is and a count, not the text, and
+  drop Reply and Mark as read. That includes ones already in the shade when it locks, so it
+  also locks on time in the background. The text doesn't come back after unlocking.
+  "Message text in notifications" can also always show it, locked or not, or always hide it.
+  Android Auto needs the text and Reply, so it can't read out hidden ones.
 
 A new activity that shows chats or accounts must implement `LockableActivity` and show the lock.
 
