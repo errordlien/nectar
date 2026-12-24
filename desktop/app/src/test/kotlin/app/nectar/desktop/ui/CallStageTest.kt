@@ -61,7 +61,7 @@ class CallStageTest {
                         setContent {
                             Box(Modifier.fillMaxSize()) {
                                 Column {
-                                    if (shown) CallStage(DesktopCall("!room", view = view), Modifier.weight(1f))
+                                    if (shown) CallStage(DesktopCall(accountId = "@me:x", roomId = "!room", view = view), Modifier.weight(1f))
                                     TextField(typed, { typed = it }, Modifier.fillMaxWidth().height(80.dp))
                                 }
                                 if (dialog) AlertDialog(onDismissRequest = {}, confirmButton = {})

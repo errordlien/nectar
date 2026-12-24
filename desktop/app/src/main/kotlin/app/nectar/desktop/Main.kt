@@ -19,7 +19,10 @@ import androidx.compose.ui.window.rememberWindowState
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.core.matrix.SessionController
+import app.nectar.core.matrix.accounts.AccountSlot
+import app.nectar.core.matrix.accounts.Accounts
 import app.nectar.core.matrix.net.PostQuantumTls
+import app.nectar.core.matrix.profiles.ProfileSwitcher
 import app.nectar.desktop.ui.CallProblemDialog
 import app.nectar.desktop.ui.IncomingCallWindow
 import app.nectar.desktop.ui.LocalDesktopCalls
@@ -55,38 +58,52 @@ fun main() {
     PostQuantumTls.install()?.let { System.err.println("Post-quantum TLS is off for app requests: $it") }
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val sessions = MutableStateFlow<MatrixSession?>(null)
-    lateinit var controller: SessionController
-    val redirect = LoopbackRedirect { url -> controller.onBrowserCallback(url) }
-    controller = SessionController(
-        sessionManager = MatrixSessionManager(
-            filesDir = dirs.data,
-            cacheDir = dirs.cache,
-            oauthConfiguration = redirect.oauthConfiguration(),
-            ssoRedirectUri = redirect.ssoRedirectUri,
-            sessionStore = DesktopSessionStore(dirs.data),
-            deviceName = if (isWindows) "Nectar Windows" else "Nectar Desktop",
-            // The SDK names the index's folders after room ids, whose ":" Windows doesn't allow.
-            searchIndexOnDisk = !isWindows,
-        ),
+    lateinit var accounts: Accounts
+    // Only the sign-in screen on show can have sent the browser there.
+    val redirect = LoopbackRedirect { url -> accounts.current.value.controller.onBrowserCallback(url) }
+    accounts = Accounts(
         scope = scope,
-        scheduledDir = dirs.scheduled,
-        deviceScheduler = DesktopDeviceScheduler(scope, sessions),
-    )
-    scope.launch { controller.session.collect { sessions.value = it } }
+        saved = DesktopSessionStore.savedSlots(dirs.data),
+        lastCurrent = DesktopPrefs.currentAccount,
+        rememberCurrent = { DesktopPrefs.currentAccount = it },
+    ) { slotId, mayUse ->
+        val session = MutableStateFlow<MatrixSession?>(null)
+        val controller = SessionController(
+            sessionManager = MatrixSessionManager(
+                filesDir = dirs.data,
+                cacheDir = dirs.cache,
+                oauthConfiguration = redirect.oauthConfiguration(),
+                ssoRedirectUri = redirect.ssoRedirectUri,
+                sessionStore = DesktopSessionStore(dirs.data, slotId),
+                deviceName = if (isWindows) "Nectar Windows" else "Nectar Desktop",
+                // The SDK names the index's folders after room ids, whose ":" Windows doesn't allow.
+                searchIndexOnDisk = !isWindows,
+            ),
+            scope = scope,
+            scheduledDir = dirs.scheduled,
+            deviceScheduler = DesktopDeviceScheduler(scope, session),
+            mayUse = mayUse,
+        )
+        scope.launch { controller.session.collect { session.value = it } }
+        AccountSlot(slotId, controller)
+    }
     scope.launch {
-        controller.browserRequests.collect { url ->
-            val opened = runCatching {
-                if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-                    error("no browser")
-                }
-                Desktop.getDesktop().browse(URI(url))
-            }.isSuccess
-            if (!opened) controller.onBrowserUnavailable()
+        accounts.forEach { slot ->
+            slot.controller.browserRequests.collect { url ->
+                val opened = runCatching {
+                    if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+                        error("no browser")
+                    }
+                    Desktop.getDesktop().browse(URI(url))
+                }.isSuccess
+                if (!opened) slot.controller.onBrowserUnavailable()
+            }
         }
     }
-    val notifier = DesktopNotifier(scope, controller, dirs.data)
-    val calls = DesktopCalls(scope, sessions, dirs.cache)
+    val profiles = ProfileSwitcher(accounts, DesktopPrefs::pendingProfile, DesktopPrefs::setPendingProfile)
+    scope.launch { profiles.nameNewAccounts() }
+    val notifier = DesktopNotifier(scope, accounts, profiles, dirs.data)
+    val calls = DesktopCalls(scope, accounts, dirs.cache)
     val updates = DesktopUpdates.create(scope, dirs, notifier, calls)
 
     application {
@@ -155,11 +172,13 @@ fun main() {
             NectarTheme {
                 CompositionLocalProvider(LocalDesktopCalls provides calls, LocalUpdates provides updates) {
                     NectarDesktopApp(
-                        controller = controller,
+                        accounts = accounts,
+                        profiles = profiles,
                         shortcuts = shortcuts,
-                        onVisibleRoomsChanged = { notifier.visibleRoomIds = it },
-                        openRoomRequests = notifier.openRequests,
-                        onOpenRoomHandled = notifier::consumeOpenRequest,
+                        onVisibleChatsChanged = { notifier.visibleChats = it },
+                        openRequests = notifier.openRequests,
+                        onOpenRequestHandled = notifier::consumeOpenRequest,
+                        onOpenChat = notifier::openChat,
                         notificationsSupported = notifier.supported,
                         onTestNotification = notifier::sendTest,
                     )
@@ -168,9 +187,9 @@ fun main() {
             }
         }
         // Its own window, so it shows while Nectar is in the tray.
-        IncomingCallWindow(calls, icon, onAnswered = { roomId ->
+        IncomingCallWindow(calls, icon, onAnswered = { chat ->
             // The call shows in its chat.
-            notifier.openRoom(roomId)
+            notifier.openChat(chat)
             visible = true
             bringToFront = true
         })

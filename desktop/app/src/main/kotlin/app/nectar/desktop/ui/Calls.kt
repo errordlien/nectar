@@ -45,6 +45,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import app.nectar.core.matrix.MatrixSession
+import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.core.matrix.calls.MatrixCalls
 import app.nectar.core.matrix.calls.RoomCall
 import app.nectar.core.matrix.contacts.ChatListItem
@@ -63,7 +64,7 @@ fun CallButtons(session: MatrixSession, item: ChatListItem) {
     val room = remember(item) { MatrixCalls.roomFor(item, session.userId) } ?: return
     val current by calls.current.collectAsState()
     val dark = isSystemInDarkTheme()
-    if (current?.roomId == room.roomId) return // The banner has "Hang up".
+    if (current?.isFor(session.userId, room.roomId) == true) return // The banner has "Hang up".
     RailTooltip("Voice call") {
         IconButton(onClick = { calls.start(room.roomId, video = false, dark = dark) }) { Icon(Icons.Default.Call, "Voice call") }
     }
@@ -74,9 +75,9 @@ fun CallButtons(session: MatrixSession, item: ChatListItem) {
 
 /** The call this PC is in, if it shows in [rooms]' chat. */
 @Composable
-fun callShownIn(rooms: Set<String>): DesktopCall? {
+fun callShownIn(accountId: String, rooms: Set<String>): DesktopCall? {
     val current = LocalDesktopCalls.current?.current?.collectAsState()?.value
-    return current?.takeIf { it.roomId in rooms && !it.inBrowser }
+    return current?.takeIf { it.accountId == accountId && it.roomId in rooms && !it.inBrowser }
 }
 
 /** The call itself: people, screens and the buttons for them. */
@@ -97,12 +98,12 @@ fun CallStage(call: DesktopCall, modifier: Modifier) {
 
 /** Above whatever else is open while the call's own chat isn't. */
 @Composable
-fun CallElsewhereBar(shownRooms: Set<String>, onReturn: (roomId: String) -> Unit) {
+fun CallElsewhereBar(accountId: String, shownRooms: Set<String>, onReturn: (ChatKey) -> Unit) {
     val calls = LocalDesktopCalls.current ?: return
     val current by calls.current.collectAsState()
-    val call = current?.takeIf { it.roomId !in shownRooms } ?: return
+    val call = current?.takeIf { it.accountId != accountId || it.roomId !in shownRooms } ?: return
     CallBar(if (call.roomName.isBlank()) "In a call" else "In a call: ${call.roomName}") {
-        TextButton(onClick = { onReturn(call.roomId) }) { Text("Return") }
+        TextButton(onClick = { onReturn(ChatKey(call.accountId, call.roomId)) }) { Text("Return") }
         HangUpButton(calls)
     }
 }
@@ -140,7 +141,7 @@ fun CallBanner(session: MatrixSession, item: ChatListItem, chatHidden: Boolean, 
         session.matrixCalls.callIn(roomId).catch { emit(RoomCall.None) }
     }.collectAsState(RoomCall.None)
     val dark = isSystemInDarkTheme()
-    val mine = current?.takeIf { it.roomId == roomId }
+    val mine = current?.takeIf { it.isFor(session.userId, roomId) }
     if (mine == null && !ongoing.active) return
     val people = ongoing.participants.distinct().size
     val text = when {
@@ -186,7 +187,7 @@ fun CallProblemDialog(calls: DesktopCalls) {
 
 /** A small window over everything else while someone calls you on Matrix. */
 @Composable
-fun IncomingCallWindow(calls: DesktopCalls, icon: Painter, onAnswered: (roomId: String) -> Unit) {
+fun IncomingCallWindow(calls: DesktopCalls, icon: Painter, onAnswered: (ChatKey) -> Unit) {
     val ringing by calls.ringing.collectAsState()
     val ring = ringing ?: return
     DisposableEffect(ring.eventId) {
@@ -205,7 +206,7 @@ fun IncomingCallWindow(calls: DesktopCalls, icon: Painter, onAnswered: (roomId: 
             val dark = isSystemInDarkTheme()
             fun answer(video: Boolean) {
                 calls.answer(ring, video, dark)
-                onAnswered(ring.roomId)
+                onAnswered(ChatKey(ring.accountId, ring.roomId))
             }
             Surface(Modifier.fillMaxSize()) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.SpaceBetween) {

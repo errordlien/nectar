@@ -37,6 +37,26 @@ object DesktopPrefs {
             }
         }
 
+    /** The account that was on screen last, by slot. */
+    var currentAccount: String?
+        get() = text(KEY_ACCOUNT)
+        set(value) = setText(KEY_ACCOUNT, value)
+
+    /** The name picked for a profile whose Matrix account hasn't signed in yet, by slot. */
+    fun pendingProfile(slotId: String): String? = text("$KEY_PROFILE$slotId")
+    fun setPendingProfile(slotId: String, value: String?) = setText("$KEY_PROFILE$slotId", value)
+
+    private fun text(key: String): String? = runCatching { prefs.get(key, null) }.getOrNull()
+
+    private fun setText(key: String, value: String?) {
+        runCatching {
+            if (value == null) prefs.remove(key) else prefs.put(key, value)
+            prefs.flush()
+        }
+    }
+
+    private const val KEY_ACCOUNT = "account"
+    private const val KEY_PROFILE = "profile_name_"
     private const val KEY_KLIPY = "klipy_key"
     private const val KEY_AUTO_EMOJI = "auto_emoji"
 }

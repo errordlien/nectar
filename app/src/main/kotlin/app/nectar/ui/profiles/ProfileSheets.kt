@@ -45,19 +45,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.nectar.core.matrix.profiles.Profile
 import app.nectar.core.matrix.profiles.ProfileEntry
 import app.nectar.ui.components.ScrollingSheet
 import app.nectar.ui.components.SettingsRow
 
-/** What [app.nectar.core.matrix.profiles.Profile.color] picks from. Dark enough for white letters. */
-private val ProfileColors = listOf(
-    "Amber" to Color(0xFF8A5100),
-    "Blue" to Color(0xFF1F5FA8),
-    "Green" to Color(0xFF2E6B3A),
-    "Purple" to Color(0xFF6A4A9C),
-    "Red" to Color(0xFFA63A3A),
-    "Teal" to Color(0xFF00696D),
-)
+private val ProfileColors = Profile.COLORS.map { (name, argb) -> name to Color(argb) }
 
 internal val PROFILE_COLOR_COUNT = ProfileColors.size
 

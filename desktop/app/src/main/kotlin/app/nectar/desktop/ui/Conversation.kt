@@ -218,7 +218,7 @@ fun ConversationPane(
             }
         }
         HorizontalDivider()
-        val call = callShownIn(roomSet)
+        val call = callShownIn(session.userId, roomSet)
         var chatHidden by remember(call?.roomId) { mutableStateOf(false) }
         CallBanner(session, item, chatHidden, onHideChat = { chatHidden = it })
         if (call != null) CallStage(call, Modifier.weight(if (chatHidden) 1f else 0.6f))

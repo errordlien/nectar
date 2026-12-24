@@ -2,17 +2,25 @@ package app.nectar.desktop
 
 import androidx.compose.ui.window.Notification
 import androidx.compose.ui.window.TrayState
-import app.nectar.core.matrix.AppState
-import app.nectar.core.matrix.SessionController
+import app.nectar.core.matrix.accounts.AccountSlot
+import app.nectar.core.matrix.accounts.Accounts
+import app.nectar.core.matrix.accounts.ChatKey
+import app.nectar.core.matrix.profiles.ProfileSwitcher
 import app.nectar.core.matrix.push.MatrixPush
 import app.nectar.core.matrix.push.PushNotification
 import java.awt.SystemTray
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+
+/** A chat to open on screen, in the profile that shows it (null: whichever is on screen). */
+class OpenChat(val chat: ChatKey, val profileId: String?)
 
 /**
  * Windows notifications for new messages and invites while Nectar runs
@@ -26,48 +34,49 @@ import kotlinx.coroutines.launch
  */
 class DesktopNotifier(
     private val scope: CoroutineScope,
-    private val controller: SessionController,
-    dataDir: File,
+    private val accounts: Accounts,
+    private val profiles: ProfileSwitcher,
+    private val dataDir: File,
 ) {
     @Volatile var windowFocused: Boolean = false
         set(value) {
             field = value
             // Looking at Nectar counts as having seen what popped up.
-            if (value) pendingRoom = null
+            if (value) pendingChat = null
         }
-    @Volatile var visibleRoomIds: Set<String> = emptySet()
+    @Volatile var visibleChats: Set<ChatKey> = emptySet()
 
     /** False when Windows has no notification area, so pop-ups can't show at all. */
     val supported: Boolean = runCatching { SystemTray.isSupported() }.getOrDefault(false)
 
     private var tray: TrayState? = null
     private val seen = LinkedHashSet<String>()
-    private val watermarkFile = File(dataDir, "notified-until")
+    private val watermarks = ConcurrentHashMap<String, Long>()
 
     /** The chat of the latest pop-up not yet looked at; a click on the tray opens it. */
-    @Volatile private var pendingRoom: String? = null
+    @Volatile private var pendingChat: ChatKey? = null
 
-    private val _openRequests = MutableStateFlow<String?>(null)
+    private val _openRequests = MutableStateFlow<OpenChat?>(null)
     /** A chat to open because its notification was clicked; the UI calls [consumeOpenRequest]. */
-    val openRequests: StateFlow<String?> = _openRequests.asStateFlow()
+    val openRequests: StateFlow<OpenChat?> = _openRequests.asStateFlow()
 
     fun attach(trayState: TrayState) {
         tray = trayState
         scope.launch {
-            var watching: MatrixPush? = null
-            controller.push.collect { push ->
-                if (push != null && push !== watching) {
-                    watching = push
-                    watch(push)
-                }
-                if (controller.state.value is AppState.LoggedOut) synchronized(seen) { seen.clear() }
+            accounts.forEach { slot -> slot.controller.push.filterNotNull().collect { watch(slot, it) } }
+        }
+        scope.launch {
+            accounts.signedOut.collect { gone ->
+                watermarks.remove(gone.slotId)
+                watermarkFile(gone.slotId).delete()
+                pendingChat?.let { if (it.accountId == gone.userId) pendingChat = null }
             }
         }
     }
 
-    private suspend fun watch(push: MatrixPush) {
+    private suspend fun watch(slot: AccountSlot, push: MatrixPush) {
         val now = System.currentTimeMillis()
-        val since = maxOf(readWatermark(), now - LOOKBACK_MS)
+        val since = maxOf(readWatermark(slot.id), now - LOOKBACK_MS)
         var newest = since
         runCatching {
             push.watchSync { notification, timestamp ->
@@ -76,13 +85,13 @@ class DesktopNotifier(
                 synchronized(this) {
                     if (ts > newest) {
                         newest = ts
-                        writeWatermark(ts)
+                        writeWatermark(slot.id, ts)
                     }
                 }
                 // Reading the room's tag is a store read: keep it off the SDK's callback thread.
                 scope.launch {
                     val low = runCatching { push.isLowPriority(notification.roomId) }.getOrNull() == true
-                    show(notification, lowPriority = low)
+                    show(ChatKey(push.userId, notification.roomId), notification, lowPriority = low)
                 }
             }
         }
@@ -94,14 +103,17 @@ class DesktopNotifier(
      * chat that last notified is the one worth opening.
      */
     fun onTrayAction() {
-        pendingRoom?.let { _openRequests.value = it }
-        pendingRoom = null
+        pendingChat?.let(::openChat)
+        pendingChat = null
     }
 
     /** Opens a chat in the window, as if its notification was clicked. */
-    fun openRoom(roomId: String) {
-        _openRequests.value = roomId
+    fun openChat(chat: ChatKey) {
+        opening?.cancel()
+        opening = scope.launch { _openRequests.value = OpenChat(chat, profiles.reveal(chat)) }
     }
+
+    private var opening: Job? = null
 
     fun consumeOpenRequest() {
         _openRequests.value = null
@@ -126,16 +138,16 @@ class DesktopNotifier(
         tray?.sendNotification(Notification(title, body, Notification.Type.None))
     }
 
-    private fun show(notification: PushNotification, lowPriority: Boolean) {
+    private suspend fun show(chat: ChatKey, notification: PushNotification, lowPriority: Boolean) {
         val tray = tray ?: return
         // The chat is on screen: the message is already visible.
-        if (windowFocused && notification.roomId in visibleRoomIds) return
+        if (windowFocused && chat in visibleChats) return
         // Windows plays its sound for every tray pop-up and can't be told not
         // to, so low-priority chats (silent on Android) stay unread in the list
         // without popping up.
         if (lowPriority && notification !is PushNotification.Invite) return
         synchronized(seen) {
-            if (!seen.add(notification.eventId)) return
+            if (!seen.add(chat.accountId + notification.eventId)) return
             if (seen.size > 500) seen.remove(seen.first())
         }
         val (title, body) = when (notification) {
@@ -152,15 +164,20 @@ class DesktopNotifier(
             is PushNotification.Fallback -> "Nectar" to "New message"
             is PushNotification.Call -> return
         }
-        pendingRoom = notification.roomId
-        tray.sendNotification(Notification(title, body, Notification.Type.None))
+        val profile = profiles.labelFor(chat)
+        pendingChat = chat
+        tray.sendNotification(Notification(if (profile == null) title else "$title · $profile", body, Notification.Type.None))
     }
 
-    private fun readWatermark(): Long =
-        runCatching { watermarkFile.readText().trim().toLong() }.getOrDefault(0L)
+    private fun watermarkFile(slotId: String) =
+        File(dataDir, if (slotId == Accounts.FIRST) "notified-until" else "notified-until-$slotId")
 
-    private fun writeWatermark(ts: Long) {
-        runCatching { watermarkFile.writeText(ts.toString()) }
+    private fun readWatermark(slotId: String): Long =
+        watermarks[slotId] ?: runCatching { watermarkFile(slotId).readText().trim().toLong() }.getOrDefault(0L)
+
+    private fun writeWatermark(slotId: String, ts: Long) {
+        watermarks[slotId] = ts
+        runCatching { watermarkFile(slotId).writeText(ts.toString()) }
     }
 
     private companion object {

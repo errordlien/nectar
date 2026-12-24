@@ -43,10 +43,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.honeycomb.BridgeLoginSession
 import app.nectar.core.matrix.honeycomb.BridgeWhoami
 import app.nectar.core.matrix.honeycomb.CookieCollector
-import app.nectar.core.matrix.honeycomb.Honeycomb
 import app.nectar.core.matrix.honeycomb.HoneycombBridge
 import app.nectar.core.matrix.honeycomb.LoginState
 import app.nectar.core.matrix.honeycomb.LoginStep
@@ -69,7 +69,14 @@ private data class BridgeRow(val bridge: HoneycombBridge, val whoami: BridgeWhoa
  * read cookies from).
  */
 @Composable
-fun BridgesDialog(honeycomb: Honeycomb, onDismiss: () -> Unit) {
+fun BridgesDialog(session: MatrixSession, onDismiss: () -> Unit) {
+    val honeycomb = session.honeycomb
+    val profiles by session.profiles.view.collectAsState()
+    val accountName = session.account.profile.collectAsState().value.name
+    /** The accounts a bridge had when a login on it began, to spot the new one. */
+    var before by remember { mutableStateOf<Pair<String, Set<String>>?>(null) }
+    /** Just connected: which profiles should show it? */
+    var assign by remember { mutableStateOf<Pair<String, String>?>(null) }
     val scope = rememberCoroutineScope()
     var rows by remember { mutableStateOf<List<BridgeRow>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -88,7 +95,37 @@ fun BridgesDialog(honeycomb: Honeycomb, onDismiss: () -> Unit) {
                     }
                 }.awaitAll()
             }
-        }.onSuccess { rows = it }.onFailure { error = it.message ?: "Couldn't reach Honeycomb" }
+        }.onSuccess { list ->
+            rows = list
+            before?.let { (bridge, had) ->
+                before = null
+                val row = list.firstOrNull { it.bridge.id == bridge }
+                val new = row?.whoami?.accounts.orEmpty().firstOrNull { it.sourceKey != null && it.sourceKey !in had }
+                if (new != null) {
+                    if (session.profiles.view.value.set.profiles.size > 1) assign = new.sourceKey!! to "${row!!.bridge.title} ${new.name}"
+                    scope.launch { session.profiles.refreshSources() }
+                }
+            }
+        }.onFailure { error = it.message ?: "Couldn't reach Honeycomb" }
+    }
+
+    assign?.let { (source, label) ->
+        val here = profiles.profile
+        AlertDialog(
+            onDismissRequest = { assign = null },
+            title = { Text("Which profiles should show it?") },
+            text = { Text("$label is connected. You can change this later under Profiles.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    assign = null
+                    scope.launch {
+                        runCatching { session.profiles.showOnlyIn(source, setOf(here.id)) }.onFailure { error = "Couldn't save the profile: ${it.message}" }
+                    }
+                }) { Text("Only ${here.name.ifBlank { accountName }}") }
+            },
+            dismissButton = { TextButton(onClick = { assign = null }) { Text("Every profile") } },
+        )
+        return
     }
 
     val active = login
@@ -134,6 +171,7 @@ fun BridgesDialog(honeycomb: Honeycomb, onDismiss: () -> Unit) {
                         val flows = row.whoami?.flows.orEmpty()
                         if (flows.isNotEmpty()) {
                             Button(onClick = {
+                                before = row.bridge.id to row.whoami?.accounts.orEmpty().mapNotNullTo(HashSet()) { it.sourceKey }
                                 login = BridgeLoginSession(honeycomb, row.bridge, flows, scope) { _ ->
                                     login = null
                                     reload++
