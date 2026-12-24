@@ -101,6 +101,7 @@ class MessageNotifier(
             whenMillis = message.timestampMillis,
             person = sender,
             lowPriority = lowPriority,
+            profile = profile,
         )
     }
 

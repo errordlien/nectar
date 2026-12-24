@@ -481,14 +481,14 @@ class PushManager(
         withContext(Dispatchers.Main) { show(notification, accountId, lowPriority, profile) }
     }
 
+    private suspend fun profileLabel(accountId: String, roomId: String): String? =
+        withTimeoutOrNull(LOW_PRIORITY_LOOKUP_MS) { profileOf(ChatKey(accountId, roomId)) }
+
     /**
      * Whether [roomId] is a low-priority chat, whose notifications go to the
      * silent section. Asks the session's store when it's ready (and remembers
      * the answer), otherwise uses what was last remembered.
      */
-    private suspend fun profileLabel(accountId: String, roomId: String): String? =
-        withTimeoutOrNull(LOW_PRIORITY_LOOKUP_MS) { profileOf(ChatKey(accountId, roomId)) }
-
     private suspend fun isLowPriority(push: MatrixPush?, roomId: String): Boolean {
         val known = push?.let { withTimeoutOrNull(LOW_PRIORITY_LOOKUP_MS) { it.isLowPriority(roomId) } }
         if (known != null) {
