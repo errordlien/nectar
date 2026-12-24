@@ -64,6 +64,7 @@ import androidx.compose.runtime.produceState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.core.matrix.AppState
 import app.nectar.core.matrix.MatrixSession
+import app.nectar.lock.AppLockSettings
 import app.nectar.prefs.AppPrefs
 import app.nectar.prefs.ThemeMode
 import app.nectar.ui.components.SectionHeader
@@ -284,6 +285,7 @@ fun SettingsScreen(
                     prefs.previewsInEncryptedChats,
                 ) { v -> prefsStore.update { it.copy(previewsInEncryptedChats = v) } }
             }
+            AppLockSettings(prefsStore)
             SwitchRow(
                 Icons.Outlined.Screenshot,
                 "Screen security",

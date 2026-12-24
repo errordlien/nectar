@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -32,6 +33,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -40,6 +43,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import app.nectar.core.matrix.honeycomb.CookieCollector
 import app.nectar.core.matrix.honeycomb.CookieField
 import app.nectar.core.matrix.honeycomb.CookieSource
+import app.nectar.NectarApplication
+import app.nectar.lock.LockCurtain
+import app.nectar.lock.LockScreen
+import app.nectar.lock.LockableActivity
+import app.nectar.lock.ScreenPrivacy
 import app.nectar.ui.NectarTheme
 import org.json.JSONArray
 import org.json.JSONObject
@@ -55,7 +63,7 @@ import org.json.JSONObject
  *
  * Returns the step's field values once every required one is filled.
  */
-class WebSignInActivity : ComponentActivity() {
+class WebSignInActivity : ComponentActivity(), LockableActivity {
 
     private lateinit var collector: CookieCollector
     private lateinit var stepUrl: String
@@ -80,8 +88,12 @@ class WebSignInActivity : ComponentActivity() {
             // the bridge in as whoever used them last.
             forgetSites()
         }
+        val lock = (application as NectarApplication).appLock
+        val curtain = LockCurtain(lock)
         setContent {
             NectarTheme {
+                val locked by lock.locked.collectAsState()
+                ScreenPrivacy()
                 Scaffold(
                     topBar = {
                         TopAppBar(
@@ -98,11 +110,20 @@ class WebSignInActivity : ComponentActivity() {
                 ) { padding ->
                     Column(Modifier.padding(padding).fillMaxSize()) {
                         if (pageProgress in 1..99) LinearProgressIndicator({ pageProgress / 100f }, Modifier.fillMaxWidth())
-                        AndroidView(factory = ::createWebView, modifier = Modifier.fillMaxSize())
+                        AndroidView(
+                            factory = ::createWebView,
+                            modifier = Modifier.fillMaxSize(),
+                            // Out of reach of the keyboard and screen readers too, not just covered.
+                            update = { it.visibility = if (locked) View.INVISIBLE else View.VISIBLE },
+                        )
                     }
                 }
+                // Over the page, not instead of it: taking the page away would lose a half-done sign-in.
+                if (locked) LockScreen(lock)
+                SideEffect { curtain.lockScreenShown = locked }
             }
         }
+        curtain.attach(findViewById(android.R.id.content))
     }
 
     @SuppressLint("SetJavaScriptEnabled")

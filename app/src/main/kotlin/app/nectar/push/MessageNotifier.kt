@@ -33,8 +33,15 @@ import app.nectar.core.matrix.push.PushNotification
  * Each one carries a Reply action (inline in the shade, by voice in Android
  * Auto) and an invisible Mark-as-read action that only Android Auto shows.
  * Both are what Android Auto needs to read the chat aloud in the car.
+ *
+ * With [hideContent] on, a room's notification is only a count of new messages,
+ * without the actions: nobody should answer a message they can't see.
  */
-class MessageNotifier(private val context: Context) {
+class MessageNotifier(
+    private val context: Context,
+    /** The app lock's option to leave out who wrote and what (see [hideShown]). */
+    private val hideContent: () -> Boolean,
+) {
 
     private val manager = NotificationManagerCompat.from(context)
 
@@ -97,20 +104,28 @@ class MessageNotifier(private val context: Context) {
     fun showInvite(invite: PushNotification.Invite) {
         if (!manager.areNotificationsEnabled()) return
         if (!firstTime(invite.eventId)) return
-        val text = if (invite.isDirect) {
+        val text = if (hideContent()) {
+            HIDDEN_INVITE
+        } else if (invite.isDirect) {
             "${invite.inviterName} wants to chat"
         } else {
             "${invite.inviterName} invited you to ${invite.roomName}"
         }
+        postInvite(invite.roomId, text, silent = false)
+    }
+
+    @SuppressLint("MissingPermission") // Callers check areNotificationsEnabled().
+    private fun postInvite(roomId: String, text: String, silent: Boolean) {
         val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(app.nectar.R.drawable.ic_stat_nectar)
             .setContentTitle("Invitation")
             .setContentText(text)
             .setCategory(NotificationCompat.CATEGORY_SOCIAL)
             .setAutoCancel(true)
-            .setContentIntent(openRoom(invite.roomId))
+            .setSilent(silent)
+            .setContentIntent(openRoom(roomId))
             .build()
-        manager.notify(inviteTag(invite.roomId), ID, notification)
+        manager.notify(inviteTag(roomId), ID, notification)
     }
 
     /**
@@ -132,7 +147,7 @@ class MessageNotifier(private val context: Context) {
         val placeholder = NotificationCompat.MessagingStyle.Message("Open Nectar to read it", now, PLACEHOLDER_SENDER)
         placeholder.extras.putString(EXTRA_PLACEHOLDER_FOR, eventId)
         style.addMessage(placeholder)
-        post(roomId, existing, style, shownIds, noisy = true, whenMillis = now, person = null, lowPriority = lowPriority)
+        post(roomId, existing, style, shownIds, noisy = true, whenMillis = now, person = null, lowPriority = lowPriority, unrecorded = 1)
     }
 
     /**
@@ -162,6 +177,36 @@ class MessageNotifier(private val context: Context) {
         val now = System.currentTimeMillis()
         style.addMessage(NotificationCompat.MessagingStyle.Message("Your reply wasn't sent. Open Nectar to try again.", now, NECTAR_SENDER))
         post(roomId, existing, style, shownIds, noisy = true, whenMillis = now, person = null)
+    }
+
+    /** Takes names and text out of the notifications already in the shade, without a sound. They stay until dismissed. */
+    fun hideShown() {
+        if (!manager.areNotificationsEnabled()) return
+        for (shown in manager.activeNotifications) {
+            val tag = shown.tag ?: continue
+            val notification = shown.notification
+            if (tag.startsWith(INVITE_PREFIX)) {
+                val text = notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+                if (text != HIDDEN_INVITE) postInvite(tag.removePrefix(INVITE_PREFIX), HIDDEN_INVITE, silent = true)
+            } else if (tag.startsWith(MESSAGE_PREFIX) && !notification.extras.getBoolean(EXTRA_HIDDEN)) {
+                post(
+                    roomId = tag.removePrefix(MESSAGE_PREFIX),
+                    existing = notification,
+                    style = roomStyle(notification, ownUserId = ""),
+                    eventIds = notification.extras.getStringArrayList(EXTRA_EVENT_IDS).orEmpty(),
+                    noisy = false,
+                    whenMillis = notification.`when`,
+                    person = null,
+                )
+            }
+        }
+    }
+
+    /** All a hidden notification says. */
+    private fun hiddenStyle(count: Int): NotificationCompat.MessagingStyle {
+        val text = if (count > 1) "$count new messages" else "New message"
+        return NotificationCompat.MessagingStyle(Person.Builder().setName("You").build())
+            .addMessage(NotificationCompat.MessagingStyle.Message(text, System.currentTimeMillis(), NECTAR_SENDER))
     }
 
     private fun activeRoomNotification(roomId: String): Notification? {
@@ -194,7 +239,10 @@ class MessageNotifier(private val context: Context) {
         whenMillis: Long,
         person: Person?,
         lowPriority: Boolean = false,
+        /** New messages that aren't in [eventIds], for the count when content is hidden. */
+        unrecorded: Int = 0,
     ) {
+        val hidden = hideContent()
         // Android keeps at most this many; older ones roll off only past it.
         while (style.messages.size > MAX_MESSAGES) style.messages.removeAt(0)
         // A quiet message never moves a loud notification to the silent section,
@@ -207,7 +255,7 @@ class MessageNotifier(private val context: Context) {
         val silent = lowPriority || !noisy
         val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(app.nectar.R.drawable.ic_stat_nectar)
-            .setStyle(style)
+            .setStyle(if (hidden) hiddenStyle(eventIds.size + unrecorded) else style)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setWhen(whenMillis)
             .setShowWhen(true)
@@ -217,10 +265,19 @@ class MessageNotifier(private val context: Context) {
             .setOnlyAlertOnce(false)
             .setSilent(silent)
             .setContentIntent(openRoom(roomId))
-            .addAction(replyAction(roomId))
-            .addInvisibleAction(markReadAction(roomId))
-            .apply { person?.let(::addPerson) }
-            .addExtras(Bundle().apply { putStringArrayList(EXTRA_EVENT_IDS, ArrayList(eventIds.takeLast(MAX_IDS))) })
+            .apply {
+                if (!hidden) {
+                    addAction(replyAction(roomId))
+                    addInvisibleAction(markReadAction(roomId))
+                    person?.let(::addPerson)
+                }
+            }
+            .addExtras(
+                Bundle().apply {
+                    putStringArrayList(EXTRA_EVENT_IDS, ArrayList(eventIds.takeLast(MAX_IDS)))
+                    putBoolean(EXTRA_HIDDEN, hidden)
+                },
+            )
             .build()
         manager.notify(messageTag(roomId), ID, notification)
     }
@@ -324,6 +381,8 @@ class MessageNotifier(private val context: Context) {
         const val MESSAGE_PREFIX = "msg:"
         const val INVITE_PREFIX = "invite:"
         const val EXTRA_EVENT_IDS = "app.nectar.EVENT_IDS"
+        const val EXTRA_HIDDEN = "app.nectar.HIDDEN"
+        const val HIDDEN_INVITE = "Someone invited you to a chat"
         const val EXTRA_PLACEHOLDER_FOR = "app.nectar.PLACEHOLDER_FOR"
 
         /** Android's own cap on messages kept in one conversation notification. */
