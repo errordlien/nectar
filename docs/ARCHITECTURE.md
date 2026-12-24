@@ -512,8 +512,11 @@ can open it.
   screenshots as well.
 - Call screens aren't `LockableActivity`, so calls ring, can be answered and hand off to other
   apps while locked. They show who's calling, never messages.
-- "Hide messages in notifications" replaces names and text with a count. It's separate and off by
-  default because Reply and Android Auto need the text.
+- By default, while locked, message notifications show whose chat it is and a count, not the text, and
+  drop Reply and Mark as read. That includes ones already in the shade when it locks, so it
+  also locks on time in the background. The text doesn't come back after unlocking.
+  "Message text in notifications" can also always show it, locked or not, or always hide it.
+  Android Auto needs the text and Reply, so it can't read out hidden ones.
 
 A new activity that shows chats or accounts must implement `LockableActivity` and show the lock.
 

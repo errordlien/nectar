@@ -35,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -195,7 +196,7 @@ class NectarApplication : Application() {
         )
         matrixCalls = MatrixCallController(appScope, sessionController)
         callNotifier = CallNotifier(this, appScope, isInCall = { matrixCalls.current.value?.roomId == it })
-        messageNotifier = MessageNotifier(this, hideContent = { prefs.state.value.hidesMessagesInNotifications })
+        messageNotifier = MessageNotifier(this, hideContent = { prefs.state.value.hidesNotificationText(appLock.isClosed) })
         bridgeAlerts = BridgeAlertNotifier(this)
         pushManager = PushManager(
             context = this,
@@ -224,10 +225,11 @@ class NectarApplication : Application() {
             }
         }
         appScope.launch {
-            // Just turned on: what's already in the shade shouldn't go on showing messages.
-            prefs.state.map { it.hidesMessagesInNotifications }.distinctUntilChanged().filter { it }.collect {
-                messageNotifier.hideShown()
-            }
+            // Just locked, or just turned on: what's already in the shade shouldn't go on showing messages.
+            combine(prefs.state, appLock.locked) { p, locked -> p.hidesNotificationText(locked) }
+                .distinctUntilChanged().filter { it }.collect {
+                    messageNotifier.hideShown()
+                }
         }
         appScope.launch {
             sessionController.state.collect { appLock.signedOut = it is AppState.LoggedOut }
@@ -259,10 +261,24 @@ class NectarApplication : Application() {
         }
     }
 
+    private var lockTimer: Job? = null
+
+    /** Locks on time in the background, so the notifications already in the shade lose their text then. */
+    private suspend fun lockWhenDue() {
+        while (true) {
+            val wait = appLock.lockDueIn ?: return
+            if (wait <= 0) return appLock.lockIfDue()
+            // In short steps: delay() stands still while the phone sleeps.
+            delay(wait.coerceAtMost(30_000))
+        }
+    }
+
     private fun watchLockableScreens() = registerActivityLifecycleCallbacks(
         object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
-                if (activity is LockableActivity) appLock.onStarted()
+                if (activity !is LockableActivity) return
+                lockTimer?.cancel()
+                appLock.onStarted()
             }
 
             override fun onActivityResumed(activity: Activity) {
@@ -270,7 +286,10 @@ class NectarApplication : Application() {
             }
 
             override fun onActivityStopped(activity: Activity) {
-                if (activity is LockableActivity) appLock.onStopped(activity.isChangingConfigurations)
+                if (activity !is LockableActivity) return
+                appLock.onStopped(activity.isChangingConfigurations)
+                lockTimer?.cancel()
+                lockTimer = appScope.launch { lockWhenDue() }
             }
 
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

@@ -10,6 +10,13 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeMode { System, Light, Dark }
 
+/** Whether message notifications say what the message is. */
+enum class NotificationText(val label: String) {
+    HideWhileLocked("Hide while Nectar is locked"),
+    AlwaysShow("Always show"),
+    AlwaysHide("Always hide"),
+}
+
 /** App-wide, per-device settings. Not synced: they're about this phone. */
 data class Prefs(
     val theme: ThemeMode = ThemeMode.System,
@@ -18,8 +25,8 @@ data class Prefs(
     /** Ask for the phone's fingerprint, face or PIN to open Nectar. */
     val appLock: Boolean = false,
     val lockAfter: LockAfter = LockAfter.Immediately,
-    /** With [appLock]: message notifications don't say who wrote or what. */
-    val hideNotificationContent: Boolean = false,
+    /** Without [appLock], Nectar is never locked, so the default shows the text. */
+    val notificationText: NotificationText = NotificationText.HideWhileLocked,
     /** Tell others when you've read their messages (public receipts). Off = private receipts. */
     val sendReadReceipts: Boolean = true,
     val sendTypingNotifications: Boolean = true,
@@ -35,7 +42,11 @@ data class Prefs(
     /** Language to translate messages to; null follows the phone's. */
     val translateTo: String? = null,
 ) {
-    val hidesMessagesInNotifications: Boolean get() = appLock && hideNotificationContent
+    fun hidesNotificationText(locked: Boolean): Boolean = when (notificationText) {
+        NotificationText.HideWhileLocked -> locked
+        NotificationText.AlwaysShow -> false
+        NotificationText.AlwaysHide -> true
+    }
 }
 
 class AppPrefs private constructor(private val sp: SharedPreferences) {
@@ -49,7 +60,7 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
             .putBoolean(SCREEN_SECURITY, next.screenSecurity)
             .putBoolean(APP_LOCK, next.appLock)
             .putString(LOCK_AFTER, next.lockAfter.name)
-            .putBoolean(HIDE_NOTIFICATION_CONTENT, next.hideNotificationContent)
+            .putString(NOTIFICATION_TEXT, next.notificationText.name)
             .putBoolean(READ_RECEIPTS, next.sendReadReceipts)
             .putBoolean(TYPING, next.sendTypingNotifications)
             .putBoolean(LINK_PREVIEWS, next.showLinkPreviews)
@@ -67,7 +78,8 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
         screenSecurity = sp.getBoolean(SCREEN_SECURITY, false),
         appLock = sp.getBoolean(APP_LOCK, false),
         lockAfter = runCatching { LockAfter.valueOf(sp.getString(LOCK_AFTER, null) ?: "") }.getOrDefault(LockAfter.Immediately),
-        hideNotificationContent = sp.getBoolean(HIDE_NOTIFICATION_CONTENT, false),
+        notificationText = runCatching { NotificationText.valueOf(sp.getString(NOTIFICATION_TEXT, null) ?: "") }
+            .getOrDefault(NotificationText.HideWhileLocked),
         sendReadReceipts = sp.getBoolean(READ_RECEIPTS, true),
         sendTypingNotifications = sp.getBoolean(TYPING, true),
         showLinkPreviews = sp.getBoolean(LINK_PREVIEWS, true),
@@ -84,7 +96,7 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
         private const val SCREEN_SECURITY = "screen_security"
         private const val APP_LOCK = "app_lock"
         private const val LOCK_AFTER = "app_lock_after"
-        private const val HIDE_NOTIFICATION_CONTENT = "hide_notification_content"
+        private const val NOTIFICATION_TEXT = "notification_text"
         private const val READ_RECEIPTS = "send_read_receipts"
         private const val TYPING = "send_typing"
         private const val LINK_PREVIEWS = "link_previews"
