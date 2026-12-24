@@ -1,11 +1,15 @@
 package app.nectar.core.matrix.profiles
 
 import app.nectar.core.matrix.contacts.Network
+import app.nectar.core.matrix.rooms.RoomListState
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -53,13 +57,27 @@ class ProfilesTest {
     }
 
     @Test
+    fun `just signed in, waits for the account's own profiles before changing them`() = runBlocking {
+        val profiles = profiles()
+        val rooms = MutableStateFlow(RoomListState(emptyList(), loaded = false))
+        profiles.start(rooms)
+        val adding = async(Dispatchers.Default) { profiles.add("Club", 2) }
+        delay(100)
+        assertTrue(written.isEmpty())
+        store = ProfileSet().add(Profile("work", "Work")).encode()
+        rooms.value = RoomListState(emptyList(), loaded = true)
+        withTimeout(5_000) { adding.await() }
+        assertEquals(listOf("", "Work", "Club"), ProfileSet.decode(written.last()).profiles.map { it.name })
+    }
+
+    @Test
     fun `remembers this device's profile, and hides the right chats from the start`() = runBlocking {
         val before = profiles()
         val work = before.add("Work", 1)
         before.setShown("bot|1", work.id, false)
         assertTrue(before.refreshSources())
         before.select(work.id)
-        withTimeout(5_000) { while (!file.exists() || work.id !in org.json.JSONObject(file.readText()).optString("active")) kotlinx.coroutines.delay(10) }
+        withTimeout(5_000) { while (!file.exists() || work.id !in org.json.JSONObject(file.readText()).optString("active")) delay(10) }
 
         val view = profiles().view.value
         assertEquals("Work", view.profile.name)

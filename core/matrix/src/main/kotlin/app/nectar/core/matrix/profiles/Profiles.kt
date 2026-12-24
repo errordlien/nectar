@@ -3,6 +3,7 @@ package app.nectar.core.matrix.profiles
 import app.nectar.core.matrix.rooms.RoomListState
 import app.nectar.core.matrix.rooms.RoomSummary
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
@@ -17,12 +18,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /** Which chats the active profile shows. */
@@ -85,12 +88,16 @@ class Profiles internal constructor(
     val available: StateFlow<List<ChatSource>> = combine(sources, known) { sources, rooms -> (sources ?: ChatSources()).list(rooms.values, ownUserId) }
         .stateIn(scope, SharingStarted.Eagerly, (sources.value ?: ChatSources()).list(emptyList(), ownUserId))
 
+    /** Null until [start]. */
+    @Volatile private var allRooms: StateFlow<RoomListState>? = null
+
     private val checked: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val lookAgain = Channel<Unit>(Channel.CONFLATED)
 
     /** [rooms] are the account's chats, whatever the active profile shows. */
     @OptIn(FlowPreview::class)
     internal fun start(rooms: StateFlow<RoomListState>) {
+        allRooms = rooms
         scope.launch {
             while (true) {
                 reload()
@@ -162,6 +169,10 @@ class Profiles internal constructor(
 
     /** Builds on the latest synced copy, so a change made on another device isn't lost. Throws if the server refuses. */
     private suspend fun update(change: (ProfileSet) -> ProfileSet) {
+        // Just signed in, the store is empty until the first sync: writing then would wipe the profiles the account has.
+        allRooms?.let { rooms ->
+            withTimeoutOrNull(FIRST_SYNC_MS) { rooms.first { it.loaded } } ?: throw IOException("Nectar is still syncing. Try again in a moment.")
+        }
         writeLock.withLock {
             val stored = readAccountData(ProfileSet.EVENT_TYPE)
             val current = effective(stored)
@@ -206,6 +217,7 @@ class Profiles internal constructor(
     } }
 
     private companion object {
+        const val FIRST_SYNC_MS = 15_000L
         const val REFRESH_MS = 30_000L
         const val SOURCES_REFRESH_MS = 15 * 60_000L
         const val SETTLE_MS = 1_500L
