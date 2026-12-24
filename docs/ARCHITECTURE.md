@@ -420,6 +420,7 @@ must be able to reach the gateway URL.
 - **`Profiles`**: one per `MatrixSession`. Which profile is active is this device's own choice, kept in the session's folder with the last known sources, so a cold or offline start hides the right chats at once.
 - `RoomListRepository.state`/`favourites`, `ContactDirectory`, `MessageSearch` and `MatrixSession.scheduled` only give what the active profile shows, so screens don't filter for themselves. `everyProfile` is the unfiltered list. Hiding happens on our side, so the whole chat list is loaded for a profile that hides something.
 - Notifications and calls arrive for every profile.
+- `ProfileSwitcher` joins the profiles of all accounts into the list both apps show, opens a chat in a profile that has it (`reveal`), and names the profile in notifications. Android: `ui/profiles/`; Windows: `ui/Profiles.kt` and the button on the rail. Signed-in screens sit in `key(slot, profile)`, so no state crosses over.
 - A group that two accounts on the same bridge are both in is one Matrix room, so it shows in both their profiles.
 
 ## Sharing into Nectar ("Share via")

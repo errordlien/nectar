@@ -20,6 +20,8 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import app.nectar.core.matrix.accounts.Accounts
+import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.core.matrix.contacts.ChatListGrouping
 import app.nectar.core.matrix.contacts.ChatListOrdering
 import app.nectar.core.matrix.contacts.Network
@@ -36,6 +38,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -49,6 +52,8 @@ import app.nectar.core.matrix.SessionController
 import app.nectar.core.matrix.contacts.ChatListItem
 import app.nectar.core.matrix.search.MessageTarget
 import app.nectar.core.matrix.timeline.TimelineEntry
+import app.nectar.core.matrix.profiles.ProfileSwitcher
+import app.nectar.desktop.OpenChat
 import java.io.File
 import kotlinx.coroutines.delay
 import app.nectar.core.matrix.security.DeviceTrust
@@ -56,40 +61,56 @@ import app.nectar.core.matrix.security.VerificationStep
 
 @Composable
 fun NectarDesktopApp(
-    controller: SessionController,
+    accounts: Accounts,
+    profiles: ProfileSwitcher,
     shortcuts: ShortcutRouter,
-    onVisibleRoomsChanged: (Set<String>) -> Unit,
-    openRoomRequests: StateFlow<String?>,
-    onOpenRoomHandled: () -> Unit,
+    onVisibleChatsChanged: (Set<ChatKey>) -> Unit,
+    openRequests: StateFlow<OpenChat?>,
+    onOpenRequestHandled: () -> Unit,
+    onOpenChat: (ChatKey) -> Unit,
     notificationsSupported: Boolean,
     onTestNotification: () -> Boolean,
 ) {
-    val state by controller.state.collectAsState()
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.fillMaxSize()) {
-            UpdateBanner()
-            Box(Modifier.weight(1f)) {
-                when (val s = state) {
-                    AppState.Loading -> Centered { CircularProgressIndicator() }
-                    is AppState.LoggedOut -> LoginScreen(s, controller)
-                    is AppState.LoggedIn -> {
-                        val session by controller.session.collectAsState()
-                        val current = session
-                        if (current == null) {
-                            Centered {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    CircularProgressIndicator()
-                                    Spacer(Modifier.height(16.dp))
-                                    Text("Connecting to ${s.homeserver}…")
+    val slot by accounts.current.collectAsState()
+    // Nothing on screen may carry over from one account to another.
+    key(slot.id) {
+        val controller = slot.controller
+        val state by controller.state.collectAsState()
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize()) {
+                UpdateBanner()
+                Box(Modifier.weight(1f)) {
+                    when (val s = state) {
+                        AppState.Loading -> Centered { CircularProgressIndicator() }
+                        is AppState.LoggedOut -> LoginScreen(
+                            s,
+                            controller,
+                            title = profiles.pendingName(slot.id)?.let { "Sign in for $it" } ?: "Sign in to Nectar",
+                            onLeave = if (accounts.canCancelAdd()) profiles::cancelAdd else null,
+                        )
+                        is AppState.LoggedIn -> {
+                            val session by controller.session.collectAsState()
+                            val current = session
+                            if (current == null) {
+                                Centered {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        CircularProgressIndicator()
+                                        Spacer(Modifier.height(16.dp))
+                                        Text("Connecting to ${s.homeserver}…")
+                                    }
+                                }
+                            } else {
+                                val profile = current.profiles.view.collectAsState().value.profile
+                                // Nor from one profile to another.
+                                key(profile.id) {
+                                    SignedIn(
+                                        s, current, profile.id, controller, profiles, shortcuts, onVisibleChatsChanged,
+                                        openRequests, onOpenRequestHandled, onOpenChat, notificationsSupported, onTestNotification,
+                                    )
                                 }
                             }
-                        } else {
-                            SignedIn(
-                                s, current, controller, shortcuts, onVisibleRoomsChanged,
-                                openRoomRequests, onOpenRoomHandled, notificationsSupported, onTestNotification,
-                            )
+                            LogoutWarning(s, controller)
                         }
-                        LogoutWarning(s, controller)
                     }
                 }
             }
@@ -110,11 +131,14 @@ class ShortcutRouter {
 private fun SignedIn(
     state: AppState.LoggedIn,
     session: MatrixSession,
+    profileId: String,
     controller: SessionController,
+    profiles: ProfileSwitcher,
     shortcuts: ShortcutRouter,
-    onVisibleRoomsChanged: (Set<String>) -> Unit,
-    openRoomRequests: StateFlow<String?>,
-    onOpenRoomHandled: () -> Unit,
+    onVisibleChatsChanged: (Set<ChatKey>) -> Unit,
+    openRequests: StateFlow<OpenChat?>,
+    onOpenRequestHandled: () -> Unit,
+    onOpenChat: (ChatKey) -> Unit,
     notificationsSupported: Boolean,
     onTestNotification: () -> Boolean,
 ) {
@@ -133,6 +157,11 @@ private fun SignedIn(
     var showSettings by remember { mutableStateOf(false) }
     var showUpdates by remember { mutableStateOf(false) }
     var showBridges by remember { mutableStateOf(false) }
+    val profileEntries by profiles.entries.collectAsState(emptyList())
+    var showProfiles by remember { mutableStateOf(false) }
+    var addingProfile by remember { mutableStateOf(false) }
+    /** The profile being changed. */
+    var editingProfile by remember { mutableStateOf<String?>(null) }
     // Only servers that run Honeycomb get the Bridges menu item.
     val honeycomb by produceState<String?>(null, session) { value = session.honeycomb.discover() }
     /** The message whose Forward was clicked, while its chat picker is open. */
@@ -143,7 +172,7 @@ private fun SignedIn(
     // Ask once per run, like Android's "Confirm it's you"; "Later" hides it.
     LaunchedEffect(security.needsVerification) { if (security.needsVerification) showConfirm = true }
     LaunchedEffect(showConfirm) { if (showConfirm) session.security.refreshOtherDevices() }
-    LaunchedEffect(selected == null) { if (selected == null) onVisibleRoomsChanged(emptySet()) }
+    LaunchedEffect(selected == null) { if (selected == null) onVisibleChatsChanged(emptySet()) }
 
     val model = remember(session) { ChatListModel() }
     val rooms by session.rooms.state.collectAsState()
@@ -199,13 +228,16 @@ private fun SignedIn(
     }
 
     // A clicked notification opens its chat, even on another network's tab.
-    val openRequest by openRoomRequests.collectAsState()
+    val openRequest by openRequests.collectAsState()
     LaunchedEffect(openRequest, grouped) {
-        val roomId = openRequest ?: return@LaunchedEffect
+        val request = openRequest ?: return@LaunchedEffect
+        // For another account or profile: its own screen takes it.
+        if (request.chat.accountId != session.userId || (request.profileId ?: profileId) != profileId) return@LaunchedEffect
+        val roomId = request.chat.roomId
         val item = grouped.firstOrNull { g -> g.rooms.any { it.roomId == roomId } } ?: return@LaunchedEffect
         if (model.network != null && model.network !in ChatListOrdering.networks(item, session.userId)) pickNetwork(null)
         open(item)
-        onOpenRoomHandled()
+        onOpenRequestHandled()
     }
 
     DisposableEffect(shortcuts) {
@@ -243,6 +275,10 @@ private fun SignedIn(
         SecurityBanner(session, onVerify = { showConfirm = true })
         Row(Modifier.fillMaxSize()) {
             NetworkRail(
+                profiles = profileEntries,
+                onSelectProfile = profiles::select,
+                onManageProfiles = { showProfiles = true },
+                onAddProfile = { addingProfile = true },
                 networks = networks,
                 selected = model.network,
                 counts = counts,
@@ -283,7 +319,7 @@ private fun SignedIn(
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 // The live row, so linking/unlinking or new rooms show up while it's open.
                 val item = selected?.let { s -> grouped.firstOrNull { it.key == s.key } ?: s }
-                CallElsewhereBar(shownRooms = item?.rooms.orEmpty().mapTo(HashSet()) { it.roomId }, onReturn = { openFound(it) })
+                CallElsewhereBar(session.userId, shownRooms = item?.rooms.orEmpty().mapTo(HashSet()) { it.roomId }, onReturn = onOpenChat)
                 if (item == null) {
                     Centered {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -306,7 +342,7 @@ private fun SignedIn(
                             item,
                             target = target,
                             onLeaveTarget = { target = null },
-                            onRoomsChanged = onVisibleRoomsChanged,
+                            onRoomsChanged = { rooms -> onVisibleChatsChanged(rooms.mapTo(HashSet()) { ChatKey(session.userId, it) }) },
                             panel = panel,
                             onPanelChange = { panel = it },
                             onOpenMessage = { target = it },
@@ -373,7 +409,38 @@ private fun SignedIn(
     }
     if (showSettings) SendingSettingsDialog(onDismiss = { showSettings = false })
     if (showUpdates) UpdatesDialog(onDismiss = { showUpdates = false })
-    if (showBridges) BridgesDialog(session.honeycomb, onDismiss = { showBridges = false })
+    if (showBridges) BridgesDialog(session, onDismiss = { showBridges = false })
+    if (showProfiles) {
+        ProfilesDialog(
+            // Another account's profiles can be changed once it's on screen.
+            entries = profileEntries.filter { it.userId == session.userId },
+            onEdit = {
+                showProfiles = false
+                editingProfile = it.profile.id
+            },
+            onAdd = {
+                showProfiles = false
+                addingProfile = true
+            },
+            onDismiss = { showProfiles = false },
+        )
+    }
+    if (addingProfile) {
+        AddProfileDialog(
+            session = session,
+            firstColor = profileEntries.size,
+            onNewLogin = { name, color ->
+                addingProfile = false
+                profiles.addWithNewAccount(name, color)
+            },
+            onAdded = {
+                addingProfile = false
+                editingProfile = it
+            },
+            onDismiss = { addingProfile = false },
+        )
+    }
+    editingProfile?.let { id -> ProfileDialog(session, id, onDismiss = { editingProfile = null }) }
     if (showScheduled) ScheduledDialog(session, onDismiss = { showScheduled = false })
     if (showConfirm && security.device != DeviceTrust.Verified && verifyStep is VerificationStep.Idle && !showRecovery) {
         ConfirmIdentityDialog(

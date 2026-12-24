@@ -11,7 +11,19 @@ data class Profile(
     val name: String,
     /** Which of the app's profile colours it has. */
     val color: Int = 0,
-)
+) {
+    companion object {
+        /** What [color] picks from: name and RGB, dark enough for white letters. The order is stored, so only add at the end. */
+        val COLORS: List<Pair<String, Long>> = listOf(
+            "Amber" to 0xFF8A5100,
+            "Blue" to 0xFF1F5FA8,
+            "Green" to 0xFF2E6B3A,
+            "Purple" to 0xFF6A4A9C,
+            "Red" to 0xFFA63A3A,
+            "Teal" to 0xFF00696D,
+        )
+    }
+}
 
 /**
  * The profiles of one Matrix account, and which of them show which chats.

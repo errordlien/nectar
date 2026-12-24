@@ -2,6 +2,7 @@ package app.nectar.desktop
 
 import app.nectar.core.matrix.SessionStore
 import app.nectar.core.matrix.StoredSession
+import app.nectar.core.matrix.accounts.Accounts
 import com.sun.jna.platform.win32.Crypt32Util
 import java.io.File
 import java.nio.file.Files
@@ -15,9 +16,13 @@ import java.nio.file.attribute.PosixFilePermissions
  * source on Linux or macOS) it's stored readable only by the user; that's for
  * development, not a supported platform.
  */
-class DesktopSessionStore(private val dataDir: File) : SessionStore {
+class DesktopSessionStore(
+    private val dataDir: File,
+    /** The account's slot; see [Accounts]. */
+    slotId: String = Accounts.FIRST,
+) : SessionStore {
 
-    private val file = File(dataDir, if (isWindows) "session.dpapi" else "session.json")
+    private val file = File(dataDir, if (slotId == Accounts.FIRST) "session$SUFFIX" else "$PREFIX$slotId$SUFFIX")
 
     @Synchronized
     override fun load(): StoredSession? {
@@ -55,5 +60,19 @@ class DesktopSessionStore(private val dataDir: File) : SessionStore {
     @Synchronized
     override fun clear() {
         file.delete()
+    }
+
+    companion object {
+        private const val PREFIX = "session-"
+        private val SUFFIX = if (isWindows) ".dpapi" else ".json"
+
+        /** Slots with a saved session, the first account and then the others in the order they were added. */
+        fun savedSlots(dataDir: File): List<String> {
+            val names = dataDir.list().orEmpty()
+            val others = names.filter { it.startsWith(PREFIX) && it.endsWith(SUFFIX) }
+                .map { it.removePrefix(PREFIX).removeSuffix(SUFFIX) }
+                .sorted()
+            return listOfNotNull(Accounts.FIRST.takeIf { "session$SUFFIX" in names }) + others
+        }
     }
 }

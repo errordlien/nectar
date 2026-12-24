@@ -178,7 +178,7 @@ fun ScheduleDialog(onDismiss: () -> Unit, onSchedule: (Long) -> Unit) {
 @Composable
 fun ScheduledDialog(session: MatrixSession, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val messages by session.scheduler.messages.collectAsState()
+    val messages by session.scheduled.collectAsState(emptyList())
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,

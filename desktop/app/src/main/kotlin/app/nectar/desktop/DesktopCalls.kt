@@ -1,6 +1,7 @@
 package app.nectar.desktop
 
 import app.nectar.core.matrix.MatrixSession
+import app.nectar.core.matrix.accounts.Accounts
 import app.nectar.core.matrix.calls.CallNetwork
 import app.nectar.core.matrix.calls.CallPage
 import app.nectar.core.matrix.calls.CallPhase
@@ -35,13 +36,17 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** The call this PC is in. */
 data class DesktopCall(
     val roomId: String,
+    /** The account that's in it. */
+    val accountId: String,
     val roomName: String = "",
     val joined: Boolean = false,
     /** The call page, to show inside Nectar's window once it's there. */
     val view: CallWebView? = null,
     /** This PC can't show it inside Nectar, so it's in a browser window. */
     val inBrowser: Boolean = false,
-)
+) {
+    fun isFor(accountId: String, roomId: String) = this.accountId == accountId && this.roomId == roomId
+}
 
 /** Something the user should be told about a call that didn't start. */
 sealed interface CallProblem {
@@ -50,7 +55,7 @@ sealed interface CallProblem {
     data class Message(override val roomId: String, val text: String) : CallProblem
 
     /** Members can't join calls in this group, and you may change that. */
-    data class NeedsPermission(override val roomId: String, val video: Boolean) : CallProblem
+    data class NeedsPermission(override val roomId: String, val accountId: String, val video: Boolean) : CallProblem
 }
 
 /**
@@ -63,7 +68,7 @@ sealed interface CallProblem {
  */
 class DesktopCalls(
     private val scope: CoroutineScope,
-    private val sessions: StateFlow<MatrixSession?>,
+    private val accounts: Accounts,
     cacheDir: File,
 ) {
     private val viewDir = File(cacheDir, "call-view")
@@ -88,27 +93,29 @@ class DesktopCalls(
 
     init {
         scope.launch {
-            sessions.collectLatest { session ->
-                // Signed out or switched account: nothing of the old one may go on.
-                stopRinging()
-                hangUp()
-                session?.calls?.signals?.collect(::onSignal)
+            accounts.forEach { slot -> slot.session.collectLatest { it?.calls?.signals?.collect(::onSignal) } }
+        }
+        scope.launch {
+            // Nothing of an account that's gone may go on.
+            accounts.signedOut.collect { gone ->
+                if (_ringing.value?.accountId == gone.userId) stopRinging()
+                if (_current.value?.accountId == gone.userId) hangUp()
             }
         }
     }
 
-    /** Starts the call in [roomId], or joins the one going on. */
-    fun start(roomId: String, video: Boolean, dark: Boolean) {
-        val session = sessions.value ?: return
+    /** Starts the call in [roomId], or joins the one going on, as the account on screen or [accountId]. */
+    fun start(roomId: String, video: Boolean, dark: Boolean, accountId: String? = accounts.current.value.userId) {
+        val session = sessionOf(accountId) ?: return
         synchronized(lock) {
             if (call?.isActive == true) {
-                if (_current.value?.roomId != roomId) {
+                if (_current.value?.isFor(session.userId, roomId) != true) {
                     _problem.value = CallProblem.Message(roomId, "You're already in a call. Hang up first.")
                 }
                 return
             }
             _problem.value = null
-            _current.value = DesktopCall(roomId)
+            _current.value = DesktopCall(roomId, session.userId)
             call = scope.launch(Dispatchers.IO) {
                 try {
                     runCall(session, roomId, video, dark)
@@ -124,6 +131,8 @@ class DesktopCalls(
         }
     }
 
+    private fun sessionOf(accountId: String?): MatrixSession? = accountId?.let(accounts::find)?.session?.value
+
     fun hangUp() {
         synchronized(lock) {
             val session = live
@@ -137,12 +146,12 @@ class DesktopCalls(
 
     /** Opens the group's calls to every member, then calls. */
     fun allowAndStart(problem: CallProblem.NeedsPermission, dark: Boolean) {
-        val session = sessions.value ?: return
+        val session = sessionOf(problem.accountId) ?: return
         _problem.value = null
         scope.launch {
             try {
                 session.matrixCalls.allowCalls(problem.roomId)
-                start(problem.roomId, problem.video, dark)
+                start(problem.roomId, problem.video, dark, problem.accountId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -156,17 +165,17 @@ class DesktopCalls(
         scope.launch {
             // Answering ends the call you're in, if it's another one.
             val previous = synchronized(lock) { call }
-            if (previous?.isActive == true && _current.value?.roomId != ring.roomId) {
+            if (previous?.isActive == true && _current.value?.isFor(ring.accountId, ring.roomId) != true) {
                 hangUp()
                 previous.join()
             }
-            start(ring.roomId, video, dark)
+            start(ring.roomId, video, dark, ring.accountId)
         }
     }
 
     fun decline(ring: CallSignal) {
         stopRinging()
-        val session = sessions.value ?: return
+        val session = sessionOf(ring.accountId) ?: return
         scope.launch {
             try {
                 session.matrixCalls.decline(ring)
@@ -182,7 +191,7 @@ class DesktopCalls(
         when (session.matrixCalls.readiness(roomId)) {
             CallReadiness.Ready -> Unit
             CallReadiness.CanAllow -> {
-                _problem.value = CallProblem.NeedsPermission(roomId, video)
+                _problem.value = CallProblem.NeedsPermission(roomId, session.userId, video)
                 return
             }
             CallReadiness.NotSetUp -> error("your homeserver has no calling (LiveKit) set up yet.")
@@ -312,7 +321,7 @@ class DesktopCalls(
         if (signal.network != CallNetwork.Matrix) return
         when (signal.phase) {
             CallPhase.Ringing -> {
-                if (_current.value?.roomId == signal.roomId) return
+                if (_current.value?.isFor(signal.accountId, signal.roomId) == true) return
                 val ringFor = ((signal.expiresAtMillis ?: Long.MAX_VALUE) - System.currentTimeMillis()).coerceIn(0, RING_MS)
                 if (ringFor == 0L) return
                 _ringing.value = signal
@@ -323,7 +332,7 @@ class DesktopCalls(
                 }
             }
             CallPhase.Ended, CallPhase.HandledElsewhere, CallPhase.Missed ->
-                if (_ringing.value?.roomId == signal.roomId) stopRinging()
+                if (_ringing.value?.let { it.roomId == signal.roomId && it.accountId == signal.accountId } == true) stopRinging()
         }
     }
 

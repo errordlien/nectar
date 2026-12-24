@@ -53,6 +53,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import app.nectar.core.matrix.contacts.Network
+import app.nectar.core.matrix.profiles.ProfileEntry
 
 /** Unread chats on one network (or all), for the rail's badges. */
 data class RailCount(val unread: Int, val mentions: Int)
@@ -65,6 +66,10 @@ data class RailCount(val unread: Int, val mentions: Int)
  */
 @Composable
 fun NetworkRail(
+    profiles: List<ProfileEntry>,
+    onSelectProfile: (ProfileEntry) -> Unit,
+    onManageProfiles: () -> Unit,
+    onAddProfile: () -> Unit,
     networks: List<Network>,
     selected: Network?,
     counts: Map<Network?, RailCount>,
@@ -88,6 +93,8 @@ fun NetworkRail(
         modifier.width(72.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerHighest),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        // One profile has nothing to switch to; Settings has the way to add another.
+        if (profiles.size > 1) ProfileButton(profiles, onSelectProfile, onManageProfiles, onAddProfile)
         val scroll = rememberScrollState()
         Box(Modifier.weight(1f).fillMaxWidth()) {
             Column(
@@ -135,6 +142,7 @@ fun NetworkRail(
             Box {
                 ToolButton(Icons.Default.Settings, "Settings", onClick = { menu = true })
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Profiles") }, onClick = { menu = false; onManageProfiles() })
                     DropdownMenuItem(text = { Text("Verify this PC") }, onClick = { menu = false; onVerify() })
                     onEncryptStorage?.let { encrypt ->
                         DropdownMenuItem(text = { Text("Encrypt messages on this PC") }, onClick = { menu = false; encrypt() })

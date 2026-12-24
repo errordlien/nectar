@@ -42,7 +42,13 @@ import app.nectar.core.matrix.LoginStep
 import app.nectar.core.matrix.SessionController
 
 @Composable
-fun LoginScreen(state: AppState.LoggedOut, controller: SessionController) {
+fun LoginScreen(
+    state: AppState.LoggedOut,
+    controller: SessionController,
+    title: String = "Sign in to Nectar",
+    /** Back to the accounts already signed in; null when there are none. */
+    onLeave: (() -> Unit)? = null,
+) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Surface(
             tonalElevation = 2.dp,
@@ -56,7 +62,7 @@ fun LoginScreen(state: AppState.LoggedOut, controller: SessionController) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(painterResource("nectar.png"), contentDescription = null, modifier = Modifier.size(40.dp))
                     Spacer(Modifier.width(12.dp))
-                    Text("Sign in to Nectar", style = MaterialTheme.typography.headlineSmall)
+                    Text(title, style = MaterialTheme.typography.headlineSmall)
                 }
                 when (val step = state.step) {
                     LoginStep.ChooseServer -> ServerStep(state.busy, controller)
@@ -66,6 +72,7 @@ fun LoginScreen(state: AppState.LoggedOut, controller: SessionController) {
                 state.error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 }
+                if (onLeave != null) TextButton(onClick = onLeave) { Text("Go back without signing in") }
             }
         }
     }
