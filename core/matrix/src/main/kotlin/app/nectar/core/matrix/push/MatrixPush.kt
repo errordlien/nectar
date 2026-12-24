@@ -1,6 +1,7 @@
 package app.nectar.core.matrix.push
 
 import app.nectar.core.matrix.calls.NotificationCalls
+import app.nectar.core.matrix.honeycomb.BridgeAlert
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
@@ -228,6 +229,7 @@ class MatrixPush(
                     timestampMillis = timelineEvent.timestamp().toLong(),
                     isNoisy = item.isNoisy ?: true,
                     mentionsMe = item.hasMention ?: false,
+                    bridgeAlert = BridgeAlert.parse(item.rawEvent, senderId, userId),
                 )
             }
         }

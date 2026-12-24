@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity(), LockableActivity {
         if (savedInstanceState == null) {
             handleOauthRedirect(intent)
             handleOpenRoom(intent)
+            handleOpenBridges(intent)
             handleShare(intent)
             askForNotifications()
         }
@@ -68,6 +69,7 @@ class MainActivity : ComponentActivity(), LockableActivity {
         super.onNewIntent(intent)
         handleOauthRedirect(intent)
         handleOpenRoom(intent)
+        handleOpenBridges(intent)
         handleShare(intent)
     }
 
@@ -87,6 +89,19 @@ class MainActivity : ComponentActivity(), LockableActivity {
         if (intent?.action != ACTION_OPEN_ROOM) return
         val roomId = intent.getStringExtra(EXTRA_ROOM_ID) ?: return
         (application as NectarApplication).requestOpenRoom(roomId)
+        setIntent(Intent(this, MainActivity::class.java))
+    }
+
+    /** A tapped bridge alert: open the bridges, ready to sign in again. */
+    private fun handleOpenBridges(intent: Intent?) {
+        if (intent?.action != ACTION_OPEN_BRIDGES) return
+        // Reopened from the recent apps: Android delivers the old tap again.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val app = application as NectarApplication
+        intent.getStringExtra(EXTRA_ALERT_TAG)?.let(app.bridgeAlerts::clear)
+        val bridge = intent.getStringExtra(EXTRA_BRIDGE_ID)
+        // As for a share: the app lock only decides once this screen has started.
+        lifecycleScope.launch { withStarted { app.requestBridges(bridge) } }
         setIntent(Intent(this, MainActivity::class.java))
     }
 
@@ -119,5 +134,8 @@ class MainActivity : ComponentActivity(), LockableActivity {
     companion object {
         const val ACTION_OPEN_ROOM = "app.nectar.action.OPEN_ROOM"
         const val EXTRA_ROOM_ID = "app.nectar.extra.ROOM_ID"
+        const val ACTION_OPEN_BRIDGES = "app.nectar.action.OPEN_BRIDGES"
+        const val EXTRA_BRIDGE_ID = "app.nectar.extra.BRIDGE_ID"
+        const val EXTRA_ALERT_TAG = "app.nectar.extra.ALERT_TAG"
     }
 }

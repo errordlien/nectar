@@ -1,6 +1,7 @@
 package app.nectar.core.matrix.push
 
 import app.nectar.core.matrix.calls.CallSignal
+import app.nectar.core.matrix.honeycomb.BridgeAlert
 
 /** What a push turned out to be, once the event was fetched and decrypted. */
 sealed interface PushNotification {
@@ -28,6 +29,8 @@ sealed interface PushNotification {
         /** False when push rules say "notify silently". */
         val isNoisy: Boolean,
         val mentionsMe: Boolean,
+        /** Set when this is Honeycomb reporting a problem with a bridge. */
+        val bridgeAlert: BridgeAlert? = null,
     ) : PushNotification
 
     data class Invite(

@@ -171,6 +171,8 @@ set up. To do it by hand, follow Element Call's
 
 If your server runs [Honeycomb](https://github.com/errordlien/Honeycomb), open **Settings > Bridges** (on Windows, **Bridges** in the menu) to connect your other chat apps. WhatsApp and Signal show a QR code or a pairing code. Messenger, Instagram and LinkedIn open their own sign-in page inside Nectar on Android, and Nectar hands the login to your server once you're in. On Windows, sign in in your browser and paste a "Copy as cURL" of one of the site's requests.
 
+If a bridge signs you out or stops working, Honeycomb sends you a message and your phone shows a notification. **Sign in again** on it goes straight to that bridge's login. It has its own **Bridge problems** category in Android's notification settings. Windows shows the message without the button.
+
 ## Licence
 
 AGPL-3.0. See [LICENSE](LICENSE). The apps include
