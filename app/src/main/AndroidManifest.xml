@@ -11,10 +11,16 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- Matrix calls: camera, sound routing (speaker, earpiece, Bluetooth), turning the
          screen off at your ear, and carrying on behind other apps. The camera is asked
-         for the first time you turn it on; screen sharing asks every time. -->
+         for the first time you turn it on, or take a photo in a chat; screen sharing asks every time. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <!-- Your latest photos next to the camera when attaching. Optional; asked from that sheet.
+         Location in photos stays hidden from Nectar without ACCESS_MEDIA_LOCATION (Android 10+). -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />

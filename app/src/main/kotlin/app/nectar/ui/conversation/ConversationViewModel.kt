@@ -30,6 +30,7 @@ import app.nectar.translation.AutoTranslateRooms
 import app.nectar.translation.ChatTranslations
 import app.nectar.translation.Languages
 import app.nectar.translation.MessageTranslator
+import app.nectar.ui.media.ImageOrientation
 import app.nectar.ui.media.downloadToCache
 import app.nectar.core.matrix.timeline.TimelineEntry
 import app.nectar.core.matrix.timeline.MergedTimeline
@@ -783,11 +784,27 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         val room = roomId ?: return
         val id = UUID.randomUUID().toString()
         permission?.let { heldPermissions[id] = it }
+        addPending(room, id) { copyForUpload(uri, declaredType) }
+    }
+
+    /** Puts a photo or video just taken from this chat (see [rememberCamera]) in the message box, where it waits for Send. */
+    fun attachCaptured(file: File, type: String) {
+        val room = roomId ?: return
+        addPending(room, UUID.randomUUID().toString()) {
+            pruneOldUploads(CameraFiles.dir(app))
+            if (file.length() == 0L) error("The file is gone")
+            if (type.startsWith("image/")) CameraFiles.removeLocation(file)
+            describe(file, type)
+        }
+    }
+
+    /** Shows a placeholder in [room]'s message box until [prepare] has the file ready. */
+    private fun addPending(room: String, id: String, prepare: () -> PendingAttachment) {
         updatePending(room) { it + PendingAttachment(id) }
         viewModelScope.launch {
             try {
-                val copied = withContext(Dispatchers.IO) { copyForUpload(uri, declaredType) }.copy(id = id)
-                updatePending(room) { list -> list.map { if (it.id == id) copied else it } }
+                val ready = withContext(Dispatchers.IO) { prepare() }.copy(id = id)
+                updatePending(room) { list -> list.map { if (it.id == id) ready else it } }
             } catch (e: Exception) {
                 updatePending(room) { list -> list.filter { it.id != id } }
                 if (e is CancellationException) throw e
@@ -879,6 +896,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
                 BitmapFactory.decodeFile(file.path, bounds)
                 width = bounds.outWidth.takeIf { it > 0 }
                 height = bounds.outHeight.takeIf { it > 0 }
+                if (ImageOrientation.isSideways(ImageOrientation.read(bounds, file))) width = height.also { height = width }
                 // Keyboards may say just "image/*", or "image/webp.wasticker" for a sticker.
                 if (declaredType.endsWith("/*") || declaredType.endsWith(".wasticker")) mimetype = bounds.outMimeType ?: declaredType
             }
@@ -888,6 +906,8 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
                     retriever.setDataSource(file.path)
                     width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
                     height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+                    val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                    if (rotation % 180 != 0) width = height.also { height = width }
                 } catch (_: Exception) {
                     // Dimensions are optional; send without them.
                 } finally {

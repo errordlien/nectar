@@ -1,6 +1,8 @@
 package app.nectar.ui.media
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.ExifInterface
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,6 +24,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.nectar.core.matrix.media.MediaLoader
 import app.nectar.core.matrix.media.MediaRef
@@ -69,25 +72,44 @@ fun rememberMatrixBitmap(ref: MediaRef?, widthPx: Int, heightPx: Int): ImageBitm
     return state.value
 }
 
-/** Decodes [bytes] at the smallest size that still fills [reqWidth] x [reqHeight]. */
-private fun decodeSampled(bytes: ByteArray, reqWidth: Int, reqHeight: Int): ImageBitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds, reqWidth, reqHeight) }
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
-}
+/** Decodes [bytes] the right way up, at the smallest size that still fills [reqWidth] x [reqHeight]. */
+private fun decodeSampled(bytes: ByteArray, reqWidth: Int, reqHeight: Int): ImageBitmap? =
+    decodeUpright({ ExifInterface(bytes.inputStream()) }, { sampleSize(it, reqWidth, reqHeight) }) {
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it)
+    }
 
 /** Like the other [decodeSampled], without reading the whole file into memory. */
-internal fun decodeSampled(file: File, reqWidth: Int, reqHeight: Int): ImageBitmap? {
+internal fun decodeSampled(file: File, reqWidth: Int, reqHeight: Int): ImageBitmap? =
+    decodeUpright({ ExifInterface(file.path) }, { sampleSize(it, reqWidth, reqHeight) }) { BitmapFactory.decodeFile(file.path, it) }
+
+/** The whole picture for zooming into, only shrunk if it's more than Android can draw. */
+internal fun decodeLarge(file: File): ImageBitmap? =
+    decodeUpright({ ExifInterface(file.path) }, { size ->
+        var sample = 1
+        while (size.width.toLong() * size.height / (sample * sample) > MAX_PIXELS) sample *= 2
+        sample
+    }) { BitmapFactory.decodeFile(file.path, it) }
+
+/** Android refuses to draw bitmaps over about 100 MB, at 4 bytes a pixel. */
+private const val MAX_PIXELS = 24_000_000L
+
+private fun decodeUpright(
+    exif: () -> ExifInterface,
+    /** How much to shrink a picture of this size, given the right way up. */
+    sample: (IntSize) -> Int,
+    decode: (BitmapFactory.Options) -> Bitmap?,
+): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(file.path, bounds)
-    val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds, reqWidth, reqHeight) }
-    return BitmapFactory.decodeFile(file.path, options)?.asImageBitmap()
+    decode(bounds)
+    val orientation = ImageOrientation.read(bounds, exif)
+    val size = if (ImageOrientation.isSideways(orientation)) IntSize(bounds.outHeight, bounds.outWidth) else IntSize(bounds.outWidth, bounds.outHeight)
+    val bitmap = decode(BitmapFactory.Options().apply { inSampleSize = sample(size) }) ?: return null
+    return ImageOrientation.upright(bitmap, orientation).asImageBitmap()
 }
 
-private fun sampleSize(bounds: BitmapFactory.Options, reqWidth: Int, reqHeight: Int): Int {
+private fun sampleSize(size: IntSize, reqWidth: Int, reqHeight: Int): Int {
     var sample = 1
-    while (bounds.outWidth / (sample * 2) >= reqWidth && bounds.outHeight / (sample * 2) >= reqHeight) {
+    while (size.width / (sample * 2) >= reqWidth && size.height / (sample * 2) >= reqHeight) {
         sample *= 2
     }
     return sample

@@ -2,4 +2,6 @@
 <!-- Attachments downloaded to share or open in another app (see ConversationViewModel.downloadToCache). -->
 <paths>
     <cache-path name="shared" path="shared/" />
+    <!-- Where the camera app saves what you take from a chat (see CameraCapture). -->
+    <cache-path name="camera" path="camera/" />
 </paths>
