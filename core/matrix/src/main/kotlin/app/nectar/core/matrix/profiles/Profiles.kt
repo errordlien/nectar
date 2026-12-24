@@ -4,6 +4,8 @@ import app.nectar.core.matrix.rooms.RoomListState
 import app.nectar.core.matrix.rooms.RoomSummary
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
@@ -216,8 +218,15 @@ class Profiles internal constructor(
         val text = json.toString()
         if (text == lastSaved) return@withContext
         // Losing it only means asking again at the next start.
-        if (runCatching { file?.writeText(text) }.isSuccess) lastSaved = text
+        if (runCatching { file?.let { replace(it, text) } }.isSuccess) lastSaved = text
     } }
+
+    /** In one step: closed halfway through, Nectar would find half a file and forget which profile was open. */
+    private fun replace(file: File, text: String) {
+        val tmp = File(file.path + ".tmp")
+        tmp.writeText(text)
+        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    }
 
     private companion object {
         const val FIRST_SYNC_MS = 15_000L
