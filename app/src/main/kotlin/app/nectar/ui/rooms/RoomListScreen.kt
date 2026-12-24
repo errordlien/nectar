@@ -78,6 +78,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,6 +94,7 @@ import app.nectar.core.matrix.contacts.ChatListSort
 import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.rooms.NotificationLevel
 import app.nectar.core.matrix.rooms.RoomFilter
+import app.nectar.core.matrix.profiles.ProfileEntry
 import app.nectar.core.matrix.rooms.RoomSummary
 import app.nectar.core.matrix.search.MessageTarget
 import app.nectar.push.LowPriorityRooms
@@ -108,6 +111,7 @@ import app.nectar.ui.contacts.SuggestionsSheet
 import app.nectar.ui.contacts.networksLabel
 import app.nectar.ui.formatListTimestamp
 import app.nectar.ui.media.Avatar
+import app.nectar.ui.profiles.ProfileDot
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
@@ -125,7 +129,9 @@ fun RoomListScreen(
     onOpenMessage: (MessageTarget) -> Unit,
     onOpenDetails: (roomId: String) -> Unit,
     onStartChat: () -> Unit,
-    onOpenSettings: () -> Unit,
+    /** The profile on screen, when there are several to tell apart. */
+    profile: ProfileEntry?,
+    onOpenProfiles: () -> Unit,
     onOpenNotifications: () -> Unit,
 ) {
     val pushStatus by (LocalContext.current.applicationContext as NectarApplication)
@@ -133,7 +139,7 @@ fun RoomListScreen(
     val rooms = session.rooms
     val contacts = session.contacts
     val state by rooms.state.collectAsStateWithLifecycle()
-    val profile by session.account.profile.collectAsStateWithLifecycle()
+    val account by session.account.profile.collectAsStateWithLifecycle()
     // Favourites have their own row now, so an old saved "Favourites" filter falls back to All.
     var filter by rememberSaveable { mutableStateOf(RoomFilter.All) }
     if (filter == RoomFilter.Favourites) filter = RoomFilter.All
@@ -251,11 +257,11 @@ fun RoomListScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onOpenSettings) {
-                        Avatar(profile.name, profile.avatarUrl, size = 32.dp)
+                    IconButton(onClick = onOpenProfiles, modifier = Modifier.semantics { contentDescription = "Switch profile" }) {
+                        if (profile != null) ProfileDot(profile.title, profile.profile.color, size = 32.dp) else Avatar(account.name, account.avatarUrl, size = 32.dp)
                     }
                 },
-                title = { Text("Chats", fontWeight = FontWeight.SemiBold) },
+                title = { Text(profile?.title ?: "Chats", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             )
         },
         floatingActionButton = {

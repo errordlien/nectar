@@ -1,6 +1,7 @@
 package app.nectar.ui
 
 import android.app.Application
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -81,6 +82,7 @@ import app.nectar.core.matrix.search.ChatSection
 import app.nectar.core.matrix.search.MessageTarget
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.core.matrix.timeline.TimelineEntry
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -88,6 +90,9 @@ import kotlinx.coroutines.launch
 import app.nectar.ui.media.LocalMediaLoader
 import app.nectar.ui.components.isWideWindow
 import app.nectar.ui.profile.UserProfileSheet
+import app.nectar.ui.profiles.AddProfileDialog
+import app.nectar.ui.profiles.ProfileScreen
+import app.nectar.ui.profiles.ProfileSwitcherSheet
 import app.nectar.ui.push.NotificationsDialog
 import app.nectar.ui.security.LocalSecurityActions
 import app.nectar.ui.room.RoomDetailsScreen
@@ -113,7 +118,7 @@ private enum class Tab(val label: String, val icon: ImageVector, val selectedIco
  * at a found message), `details:<id>`, `search:<id>|<section>` (searching one
  * chat; no section means you're about to type), `scheduled:<id>`, `start`, `share`
  * (picking a chat for something shared from another app), `bridges`
- * (bridge logins through Honeycomb).
+ * (bridge logins through Honeycomb), `profile:<id>`.
  */
 private object Route {
     fun room(id: String) = "room:$id"
@@ -131,6 +136,7 @@ private object Route {
     const val START = "start"
     const val SHARE = "share"
     const val BRIDGES = "bridges"
+    fun profile(id: String) = "profile:$id"
 }
 
 /**
@@ -216,7 +222,7 @@ fun SignedInRoot(
     }
     LaunchedEffect(session) {
         val nectar = app as NectarApplication
-        nectar.requestsFor(session.userId).collect { request ->
+        nectar.requestsFor(session.userId, session.profiles.view.value.profile.id).collect { request ->
             when (request) {
                 is RoomRequest -> openRoom(request.chat.roomId)
                 is BridgesRequest -> {
@@ -289,6 +295,53 @@ fun SignedInRoot(
         NotificationsDialog((app as NectarApplication).pushManager, onDismiss = { showNotifications = false })
     }
 
+    val switcher = (app as NectarApplication).profiles
+    val entries by switcher.entries.collectAsStateWithLifecycle(emptyList())
+    var showProfiles by rememberSaveable { mutableStateOf(false) }
+    var addingProfile by rememberSaveable { mutableStateOf(false) }
+    if (showProfiles) {
+        ProfileSwitcherSheet(
+            entries,
+            onSelect = {
+                showProfiles = false
+                if (!it.isCurrent) switcher.select(it)
+            },
+            onEdit = {
+                showProfiles = false
+                push(Route.profile(it.profile.id))
+            },
+            onAdd = {
+                showProfiles = false
+                addingProfile = true
+            },
+            onDismiss = { showProfiles = false },
+        )
+    }
+    if (addingProfile) {
+        AddProfileDialog(
+            userId = session.userId,
+            firstColor = entries.size,
+            onAdd = { name, color, newLogin ->
+                addingProfile = false
+                if (newLogin) {
+                    switcher.addWithNewAccount(name, color)
+                } else {
+                    shareScope.launch {
+                        try {
+                            // Straight to choosing its bridges.
+                            push(Route.profile(session.profiles.add(name, color).id))
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Toast.makeText(app, "Couldn't add the profile: ${e.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            },
+            onDismiss = { addingProfile = false },
+        )
+    }
+
     CompositionLocalProvider(LocalMediaLoader provides session.media) {
         val top = stack.lastOrNull()
         if (top != null) {
@@ -298,9 +351,9 @@ fun SignedInRoot(
                     val calls = (app as NectarApplication).matrixCalls
                     val rooms by session.rooms.state.collectAsStateWithLifecycle()
                     val contacts by session.contacts.state.collectAsStateWithLifecycle()
-                    val entries by conversations.entries.collectAsStateWithLifecycle()
-                    val matrixRoom = remember(openRoomId, rooms, contacts, entries) {
-                        openRoomId?.let { ChatCalls.matrixRoom(session, it, entries) }
+                    val timeline by conversations.entries.collectAsStateWithLifecycle()
+                    val matrixRoom = remember(openRoomId, rooms, contacts, timeline) {
+                        openRoomId?.let { ChatCalls.matrixRoom(session, it, timeline) }
                 }
                 ConversationScreen(
                     conversations,
@@ -341,10 +394,11 @@ fun SignedInRoot(
                     // On top of the search, so back returns to it.
                     ChatSearchScreen(it, onBack = ::pop, onOpenMessage = { target -> push(Route.message(target)) })
                 }
-                top.startsWith("scheduled:") -> ScheduledScreen(session.scheduler, roomId = top.removePrefix("scheduled:"), onBack = ::pop)
+                top.startsWith("scheduled:") -> ScheduledScreen(session, roomId = top.removePrefix("scheduled:"), onBack = ::pop)
+                top.startsWith("profile:") -> ProfileScreen(session, top.removePrefix("profile:"), onBack = ::pop)
                 top == Route.START -> StartChatScreen(session, onBack = ::pop, onOpenRoom = ::openRoom)
                 top == Route.BRIDGES -> BridgesScreen(
-                    session.honeycomb,
+                    session,
                     onBack = ::pop,
                     request = bridgesRequest,
                     onRequestTaken = { bridgesRequest = null },
@@ -380,7 +434,7 @@ fun SignedInRoot(
             return@CompositionLocalProvider
         }
 
-        val scheduledCount = session.scheduler.messages.collectAsStateWithLifecycle().value.size
+        val scheduledCount = session.scheduled.collectAsStateWithLifecycle(emptyList()).value.size
         val suggestions = session.contacts.state.collectAsStateWithLifecycle().value.suggestions.size
         val badgeCount: (Tab) -> Int = { t ->
             when (t) {
@@ -402,17 +456,19 @@ fun SignedInRoot(
                         onOpenMessage = ::openMessage,
                         onOpenDetails = { push(Route.details(it)) },
                         onStartChat = { push(Route.START) },
-                        onOpenSettings = { tab = Tab.Settings },
+                        profile = entries.firstOrNull { it.isCurrent }.takeIf { entries.size > 1 },
+                        onOpenProfiles = { showProfiles = true },
                         onOpenNotifications = { showNotifications = true },
                     )
                 }
                 Tab.Contacts -> ContactsScreen(session.contacts, onOpenRoom = ::openRoom)
-                Tab.Scheduled -> ScheduledScreen(session.scheduler, roomId = null, onBack = null)
+                Tab.Scheduled -> ScheduledScreen(session, roomId = null, onBack = null)
                 Tab.Settings -> SettingsScreen(
                     account = state,
                     session = session,
                     onOpenNotifications = { showNotifications = true },
                     onOpenSecurity = LocalSecurityActions.current?.openSettings,
+                    onOpenProfiles = { showProfiles = true },
                     onOpenBridges = { push(Route.BRIDGES) },
                     onLogout = { onLogout(false) },
                 )

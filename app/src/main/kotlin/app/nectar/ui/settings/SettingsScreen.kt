@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.SwitchAccount
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -88,6 +89,7 @@ fun SettingsScreen(
     onOpenNotifications: () -> Unit,
     /** Null until the encryption settings screen is available. */
     onOpenSecurity: (() -> Unit)?,
+    onOpenProfiles: () -> Unit,
     /** Bridge logins, shown when the server runs Honeycomb. */
     onOpenBridges: () -> Unit,
     onLogout: () -> Unit,
@@ -237,6 +239,12 @@ fun SettingsScreen(
             HorizontalDivider()
 
             SectionHeader("Account")
+            SettingsRow(
+                Icons.Outlined.SwitchAccount,
+                "Profiles",
+                "Switch, add or change profiles, and pick the bridges each one shows",
+                onClick = onOpenProfiles,
+            )
             SettingsRow(Icons.Outlined.Notifications, "Notifications", "Push via Google, or a UnifiedPush app", onClick = onOpenNotifications)
             SettingsRow(
                 Icons.Outlined.Security,

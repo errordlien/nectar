@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity(), LockableActivity {
                 accounts.forEach { slot -> slot.controller.browserRequests.collect { openInBrowser(it, slot.controller) } }
             }
             NectarTheme {
-                LockGate(lock, curtain) { NectarApp(accounts) }
+                LockGate(lock, curtain) { NectarApp(accounts, (application as NectarApplication).profiles) }
             }
         }
         curtain.attach(findViewById(android.R.id.content))
