@@ -43,6 +43,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import app.nectar.NectarApplication
 import app.nectar.core.matrix.MatrixSession
+import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.core.matrix.calls.CallReadiness
 import app.nectar.core.matrix.calls.MatrixCallSession
 import app.nectar.prefs.AppPrefs
@@ -56,10 +57,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 /**
@@ -80,7 +79,7 @@ class MatrixCallActivity : ComponentActivity(), CallWebView.Listener {
     private val controller get() = app.matrixCalls
 
     private var screen by mutableStateOf<Screen>(Screen.Connecting)
-    private lateinit var roomId: String
+    private lateinit var chat: ChatKey
     private var video = false
 
     private var running: Job? = null
@@ -101,10 +100,10 @@ class MatrixCallActivity : ComponentActivity(), CallWebView.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val room = intent.getStringExtra(EXTRA_ROOM_ID)
+        val room = intent.getStringExtra(EXTRA_CHAT)?.let(ChatKey::parse)
         // Recreated after Android killed the app: that call is over.
         if (room == null || savedInstanceState != null) return finish()
-        roomId = room
+        chat = room
         video = intent.getBooleanExtra(EXTRA_VIDEO, false)
         audio = CallAudio(this) { devices -> page?.control("setAvailableAudioDevices($devices)") }
         showOverLockScreen()
@@ -123,13 +122,13 @@ class MatrixCallActivity : ComponentActivity(), CallWebView.Listener {
     /** Tapping "return to call", or calling someone else while in a call. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val room = intent.getStringExtra(EXTRA_ROOM_ID) ?: return
-        if (room == roomId) {
+        val room = intent.getStringExtra(EXTRA_CHAT)?.let(ChatKey::parse) ?: return
+        if (room == chat) {
             if (running?.isActive != true) start()
             return
         }
         val previous = running
-        roomId = room
+        chat = room
         video = intent.getBooleanExtra(EXTRA_VIDEO, false)
         // Answering or placing another call ends this one.
         lifecycleScope.launch {
@@ -141,11 +140,11 @@ class MatrixCallActivity : ComponentActivity(), CallWebView.Listener {
 
     private fun start(allowFirst: Boolean = false) {
         screen = Screen.Connecting
-        val room = roomId
+        val room = chat
         running = lifecycleScope.launch {
             try {
                 val finished = runCall(room, allowFirst)
-                if (finished && roomId == room) finishAndRemoveTask()
+                if (finished && chat == room) finishAndRemoveTask()
             } catch (e: TimeoutCancellationException) {
                 screen = Screen.Problem("Nectar couldn't connect to your homeserver. Check your connection and try again.")
             } catch (e: CancellationException) {
@@ -157,15 +156,16 @@ class MatrixCallActivity : ComponentActivity(), CallWebView.Listener {
     }
 
     /** Returns true when a call took place and ended, false when [screen] explains why not. */
-    private suspend fun runCall(roomId: String, allowFirst: Boolean): Boolean {
+    private suspend fun runCall(chat: ChatKey, allowFirst: Boolean): Boolean {
         if (!CallWebView.isSupported()) {
             screen = Screen.Problem("Calls need a newer Android System WebView. Update it in the Play Store, then try again.")
             return false
         }
         // Answered from a push, the app may still be starting.
-        val matrix = withTimeout(SESSION_WAIT_MS) { app.sessionController.session.filterNotNull().first() }
-        if (allowFirst) matrix.matrixCalls.allowCalls(roomId)
-        when (matrix.matrixCalls.readiness(roomId)) {
+        val matrix = app.accounts.awaitSession(chat.accountId, SESSION_WAIT_MS)
+            ?: return problem("Nectar couldn't connect to your homeserver. Check your connection and try again.")
+        if (allowFirst) matrix.matrixCalls.allowCalls(chat.roomId)
+        when (matrix.matrixCalls.readiness(chat.roomId)) {
             CallReadiness.Ready -> Unit
             CallReadiness.CanAllow -> {
                 screen = Screen.AskToAllow
@@ -179,7 +179,7 @@ class MatrixCallActivity : ComponentActivity(), CallWebView.Listener {
         if (!has(Manifest.permission.RECORD_AUDIO)) {
             return problem("Nectar needs the microphone for calls. Allow it in Android's settings for Nectar, then try again.")
         }
-        call(matrix, roomId)
+        call(matrix, chat)
         return true
     }
 
@@ -188,9 +188,9 @@ class MatrixCallActivity : ComponentActivity(), CallWebView.Listener {
         return false
     }
 
-    private suspend fun call(matrix: MatrixSession, roomId: String) {
+    private suspend fun call(matrix: MatrixSession, chat: ChatKey) {
         val finished = CompletableDeferred<Unit>()
-        val session = matrix.matrixCalls.open(roomId, video, CallWebView.PAGE_URL, isDark(), Locale.getDefault().toLanguageTag())
+        val session = matrix.matrixCalls.open(chat.roomId, video, CallWebView.PAGE_URL, isDark(), Locale.getDefault().toLanguageTag())
         val page = CallWebView(this, this)
         this.session = session
         this.page = page
@@ -202,9 +202,9 @@ class MatrixCallActivity : ComponentActivity(), CallWebView.Listener {
                 finished.complete(Unit)
             }
         }
-        controller.update(ActiveCall(roomId, session.roomName))
+        controller.update(ActiveCall(chat, session.roomName))
         try {
-            MatrixCallService.run(this, ActiveCall(roomId, session.roomName), sharing = false)
+            MatrixCallService.run(this, ActiveCall(chat, session.roomName), sharing = false)
             audio.start()
             coroutineScope {
                 launch { session.run() }
@@ -224,7 +224,7 @@ class MatrixCallActivity : ComponentActivity(), CallWebView.Listener {
                 }
                 // Signing out ends the call with the account.
                 launch {
-                    app.sessionController.session.first { it !== matrix }
+                    app.accounts.signedOut.first { it.userId == matrix.userId }
                     finished.complete(Unit)
                 }
                 screen = Screen.Call(page)
@@ -464,7 +464,7 @@ class MatrixCallActivity : ComponentActivity(), CallWebView.Listener {
     }
 
     companion object {
-        internal const val EXTRA_ROOM_ID = "roomId"
+        internal const val EXTRA_CHAT = "chat"
         internal const val EXTRA_VIDEO = "video"
 
         private const val SESSION_WAIT_MS = 20_000L

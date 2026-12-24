@@ -6,8 +6,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import app.nectar.BuildConfig
-import app.nectar.core.matrix.SessionController
 import app.nectar.calls.CallNotifier
+import app.nectar.core.matrix.accounts.AccountSlot
+import app.nectar.core.matrix.accounts.Accounts
+import app.nectar.core.matrix.accounts.ChatKey
+import app.nectar.core.matrix.accounts.SignedOutAccount
 import app.nectar.core.matrix.honeycomb.BridgeAlert
 import app.nectar.core.matrix.push.MatrixPush
 import app.nectar.core.matrix.push.MessageRule
@@ -86,16 +89,20 @@ data class PushCheck(
  * Either way the homeserver later pushes `{room_id, event_id}` through the
  * gateway; we fetch and decrypt that event with the SDK and show it (or ring,
  * for calls).
+ *
+ * Every signed-in account registers its own pusher with its own homeserver,
+ * all to the same token or endpoint. Each pusher carries its [AccountSlot]'s
+ * id, which comes back with every push and says whose event to fetch.
  */
 class PushManager(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val sessions: SessionController,
+    private val accounts: Accounts,
     private val calls: CallNotifier,
     private val messages: MessageNotifier,
     private val bridgeAlerts: BridgeAlertNotifier,
-    /** True for rooms on screen right now (one chat, or a linked contact's merged chat), which shouldn't notify. */
-    private val isRoomVisible: (String) -> Boolean,
+    /** True for chats on screen right now (one chat, or a linked contact's merged chat), which shouldn't notify. */
+    private val isChatVisible: (ChatKey) -> Boolean,
 ) {
     private val prefs = context.getSharedPreferences("push", Context.MODE_PRIVATE)
     private val mutex = Mutex()
@@ -128,8 +135,14 @@ class PushManager(
         _transport.value = transport
     }
 
-    /** Called once the account's session is up (sign-in, or app start). */
-    fun onSignedIn() {
+    /** Accounts whose homeserver didn't take the registration, by slot, and why. */
+    private val refused = LinkedHashMap<String, String>()
+
+    /** A setting kept for each account. The first account's keep the names they had before there were others. */
+    private fun key(name: String, slotId: String) = if (slotId == Accounts.FIRST) name else "$name:$slotId"
+
+    /** Called once an account's session is up (sign-in, or app start). */
+    fun onSignedIn(slot: AccountSlot) {
         if (prefs.getBoolean(KEY_OFF, false)) {
             _status.value = PushStatus.Off
             return
@@ -139,7 +152,7 @@ class PushManager(
             // Moving over from a UnifiedPush app: let it drop our subscription.
             if (UnifiedPush.getAckDistributor(context) != null) runCatching { UnifiedPush.unregister(context) }
             // Re-register every start, which repairs a pusher the server dropped.
-            registerGoogle()
+            registerGoogle(slot)
             return
         }
         GooglePush.setEnabled(false)
@@ -161,13 +174,21 @@ class PushManager(
         }
     }
 
-    /** Signed out: the server dropped our pushers with the device; drop the registration too. */
-    fun onSignedOut() {
+    /** Signed out: the server dropped that account's pusher with the device; the last one takes the registration with it. */
+    fun onSignedOut(gone: SignedOutAccount) {
+        val id = gone.slotId
+        prefs.edit()
+            .remove(key(KEY_ENDPOINT, id)).remove(key(KEY_GATEWAY, id)).remove(key(KEY_APP_ID, id)).remove(key(KEY_SYNC_SEEN, id))
+            .apply()
+        refused.remove(id)
+        messages.clearAccount(gone.userId)
+        bridgeAlerts.clearAccount(gone.userId)
+        if (accounts.slots.value.any { it.userId != null }) {
+            updateActive()
+            return
+        }
         runCatching { UnifiedPush.unregister(context) }
         GooglePush.setEnabled(false)
-        prefs.edit().remove(KEY_ENDPOINT).remove(KEY_GATEWAY).remove(KEY_APP_ID).apply()
-        messages.clearAll()
-        bridgeAlerts.clearAll()
         LowPriorityRooms.clear(context)
         _status.value = PushStatus.Idle
     }
@@ -210,7 +231,7 @@ class PushManager(
         _status.value = PushStatus.Off
         scope.launch {
             mutex.withLock {
-                removeCurrentPusher()
+                removePushers()
                 runCatching { UnifiedPush.unregister(context) }
                 GooglePush.setEnabled(false)
                 GooglePush.deleteToken()
@@ -220,12 +241,14 @@ class PushManager(
 
     /**
      * The gateway Google push goes through: the user's own setting, else the
-     * build's default, else the homeserver's `/_matrix/push/v1/notify`.
+     * build's default, else the first account's homeserver's `/_matrix/push/v1/notify`.
      */
     fun googleGateway(): String? =
         prefs.getString(KEY_FCM_GATEWAY, null)?.ifBlank { null }
             ?: BuildConfig.FCM_GATEWAY.ifBlank { null }
-            ?: sessions.push.value?.homeserverUrl?.let(PushGateway::forHomeserver)
+            // One gateway for every account: only yours can send through this build's
+            // Firebase project, and any homeserver can push through it.
+            ?: accounts.slots.value.firstNotNullOfOrNull { it.controller.push.value }?.homeserverUrl?.let(PushGateway::forHomeserver)
 
     /** True if the user set their own gateway for Google push. */
     val googleGatewayIsCustom: Boolean get() = !prefs.getString(KEY_FCM_GATEWAY, null).isNullOrBlank()
@@ -250,7 +273,7 @@ class PushManager(
 
     fun onNewFcmToken(token: String) {
         if (prefs.getBoolean(KEY_OFF, false) || _transport.value != PushTransport.GOOGLE) return
-        scope.launch { registerWithHomeserver(token, MatrixPush.APP_ID_FCM, GooglePush.LABEL) { googleGateway() } }
+        scope.launch { register(token, MatrixPush.APP_ID_FCM, GooglePush.LABEL) { googleGateway() } }
     }
 
     /**
@@ -274,7 +297,7 @@ class PushManager(
 
     /** Switches the account's ordinary-message rule to notify with a sound (see [app.nectar.core.matrix.push.MessageRule]). */
     suspend fun makeMessagesInstant(): Boolean {
-        val push = sessions.push.value ?: return false
+        val push = accounts.current.value.controller.push.value ?: return false
         return try {
             push.makeMessageRuleLoud()
             true
@@ -285,7 +308,8 @@ class PushManager(
         }
     }
 
-    private fun registerGoogle() {
+    /** For [only] one account, or all of them. */
+    private fun registerGoogle(only: AccountSlot? = null) {
         _status.value = PushStatus.Registering(GooglePush.LABEL)
         GooglePush.setEnabled(true)
         scope.launch {
@@ -300,7 +324,7 @@ class PushManager(
                 )
                 return@launch
             }
-            registerWithHomeserver(token, MatrixPush.APP_ID_FCM, GooglePush.LABEL) { googleGateway() }
+            register(token, MatrixPush.APP_ID_FCM, GooglePush.LABEL, only) { googleGateway() }
         }
     }
 
@@ -310,52 +334,68 @@ class PushManager(
         if (_transport.value != PushTransport.UNIFIED_PUSH) return
         val distributor = UnifiedPush.getAckDistributor(context)
         scope.launch {
-            registerWithHomeserver(endpoint, MatrixPush.APP_ID, label(distributor)) { discoverGateway(endpoint) }
+            register(endpoint, MatrixPush.APP_ID, label(distributor)) { discoverGateway(endpoint) }
         }
     }
 
     /**
-     * `set_pusher` for [pushkey], replacing whichever pusher this phone had
-     * before (another endpoint, or the other push service).
+     * `set_pusher` for [pushkey] on every account's homeserver (or [only]
+     * one's), replacing whichever pusher this phone had there before (another
+     * endpoint, or the other push service).
      */
-    private suspend fun registerWithHomeserver(
+    private suspend fun register(
         pushkey: String,
         appId: String,
         label: String,
+        only: AccountSlot? = null,
         gatewayFor: suspend () -> String?,
     ) {
         mutex.withLock {
             if (prefs.getBoolean(KEY_OFF, false)) return
-            val push = sessions.awaitPush() ?: return
-            try {
-                val gateway = gatewayFor() ?: run {
-                    _status.value = PushStatus.Failed(
-                        label,
-                        "Nectar doesn't know where your push gateway is. Set it under Gateway below.",
-                    )
-                    return
-                }
-                push.registerPusher(pushkey, gateway, deviceName(), Locale.getDefault().toLanguageTag(), appId)
-                val oldKey = prefs.getString(KEY_ENDPOINT, null)
-                val oldApp = prefs.getString(KEY_APP_ID, null) ?: MatrixPush.APP_ID
-                if (oldKey != null && (oldKey != pushkey || oldApp != appId)) {
-                    runCatching { push.removePusher(oldKey, oldApp) }
-                }
-                prefs.edit()
-                    .putString(KEY_ENDPOINT, pushkey)
-                    .putString(KEY_GATEWAY, gateway)
-                    .putString(KEY_APP_ID, appId)
-                    .apply()
-                _status.value = PushStatus.Active(label, gateway)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
+            // The gateway can depend on the first account, so it has to be up.
+            accounts.slots.value.firstOrNull()?.controller?.awaitPush()
+            val slots = (only?.let(::listOf) ?: accounts.slots.value)
+                .mapNotNull { slot -> slot.controller.awaitPush()?.let { slot to it } }
+            if (slots.isEmpty()) return
+            val gateway = gatewayFor() ?: run {
                 _status.value = PushStatus.Failed(
                     label,
-                    "Your homeserver didn't accept the push registration: ${e.message ?: e}",
+                    "Nectar doesn't know where your push gateway is. Set it under Gateway below.",
                 )
+                return
             }
+            for ((slot, push) in slots) {
+                try {
+                    push.registerPusher(pushkey, gateway, deviceName(), Locale.getDefault().toLanguageTag(), appId, slot.id)
+                    val oldKey = prefs.getString(key(KEY_ENDPOINT, slot.id), null)
+                    val oldApp = prefs.getString(key(KEY_APP_ID, slot.id), null) ?: MatrixPush.APP_ID
+                    if (oldKey != null && (oldKey != pushkey || oldApp != appId)) {
+                        runCatching { push.removePusher(oldKey, oldApp) }
+                    }
+                    prefs.edit()
+                        .putString(key(KEY_ENDPOINT, slot.id), pushkey)
+                        .putString(key(KEY_GATEWAY, slot.id), gateway)
+                        .putString(key(KEY_APP_ID, slot.id), appId)
+                        .apply()
+                    refused.remove(slot.id)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    refused[slot.id] = "The homeserver of ${push.userId} didn't accept the push registration: ${e.message ?: e}"
+                }
+            }
+            active = PushStatus.Active(label, gateway)
+            updateActive()
         }
+    }
+
+    /** What [status] is while every account's homeserver knows this phone. */
+    private var active: PushStatus.Active? = null
+
+    private fun updateActive() {
+        val working = active ?: return
+        if (prefs.getBoolean(KEY_OFF, false)) return
+        _status.value = refused.values.firstOrNull()?.let { PushStatus.Failed(working.distributor, it) } ?: working
     }
 
     fun onRegistrationFailed(reason: FailedReason) {
@@ -376,7 +416,7 @@ class PushManager(
         if (_transport.value != PushTransport.UNIFIED_PUSH) return
         scope.launch {
             mutex.withLock {
-                removeCurrentPusher()
+                removePushers()
                 if (!prefs.getBoolean(KEY_OFF, false)) refreshIdleStatus()
             }
         }
@@ -404,13 +444,19 @@ class PushManager(
         if (payload.isBadgeOnly) return
         val roomId = payload.roomId ?: return
         if (eventId == null) return
-        PushFetchWorker.enqueue(context, roomId, eventId)
+        // From an account that's no longer signed in, whose homeserver couldn't be told.
+        if (payload.slotId != null && accounts.slot(payload.slotId) == null) return
+        PushFetchWorker.enqueue(context, payload.slotId, roomId, eventId)
     }
 
-    /** Fetches a pushed event and shows it; called by [PushFetchWorker]. */
-    suspend fun fetchAndShow(roomId: String, eventId: String) {
+    /**
+     * Fetches a pushed event and shows it; called by [PushFetchWorker].
+     * [slotId] is null for a push from before pushers said whose they are.
+     */
+    suspend fun fetchAndShow(slotId: String?, roomId: String, eventId: String) {
+        val slot = (if (slotId != null) accounts.slot(slotId) else accounts.whoHas(roomId)) ?: return
         // A cold start restores the session and sets up sync first, which can be slow.
-        val push = sessions.awaitPush(COLD_START_WAIT_MS)
+        val push = slot.controller.awaitPush(COLD_START_WAIT_MS)
         val notification = if (push == null) {
             PushNotification.Fallback(roomId, eventId)
         } else {
@@ -428,7 +474,7 @@ class PushManager(
         }
         notification ?: return
         val lowPriority = isLowPriority(push, notification.roomId)
-        withContext(Dispatchers.Main) { show(notification, push?.userId, lowPriority) }
+        withContext(Dispatchers.Main) { show(notification, push?.userId ?: slot.userId.orEmpty(), lowPriority) }
     }
 
     /**
@@ -452,9 +498,10 @@ class PushManager(
      * runs. Called once per session. Events from before the last one seen are
      * skipped so a fresh start doesn't replay old chats.
      */
-    fun watchSync(push: MatrixPush) {
+    fun watchSync(slot: AccountSlot, push: MatrixPush) {
         val now = System.currentTimeMillis()
-        val since = maxOf(prefs.getLong(KEY_SYNC_SEEN, 0L), now - SYNC_LOOKBACK_MS)
+        val seenKey = key(KEY_SYNC_SEEN, slot.id)
+        val since = maxOf(prefs.getLong(seenKey, 0L), now - SYNC_LOOKBACK_MS)
         var newest = since
         scope.launch {
             runCatching {
@@ -464,7 +511,7 @@ class PushManager(
                     synchronized(this@PushManager) {
                         if (ts > newest) {
                             newest = ts
-                            prefs.edit().putLong(KEY_SYNC_SEEN, ts).apply()
+                            prefs.edit().putLong(seenKey, ts).apply()
                         }
                     }
                     // Looking up the room's tag is a store read, so it runs off the SDK's callback thread.
@@ -474,23 +521,24 @@ class PushManager(
         }
     }
 
-    private fun show(notification: PushNotification, ownUserId: String?, lowPriority: Boolean) {
+    private fun show(notification: PushNotification, accountId: String, lowPriority: Boolean) {
+        val chat = ChatKey(accountId, notification.roomId)
         val alert = (notification as? PushNotification.Message)?.bridgeAlert
         if (alert != null) {
-            messages.shownElsewhere(notification.roomId, notification.eventId)
+            messages.shownElsewhere(chat, notification.eventId)
             // The end of a problem still updates its notification when the chat is open.
-            if (!isRoomVisible(notification.roomId) || alert.problem == BridgeAlert.Problem.Connected) {
-                bridgeAlerts.show(notification, alert, lowPriority)
+            if (!isChatVisible(chat) || alert.problem == BridgeAlert.Problem.Connected) {
+                bridgeAlerts.show(notification, accountId, alert, lowPriority)
             }
             return
         }
         // Calls ring even in the open chat; messages there are already on screen.
-        if (notification !is PushNotification.Call && isRoomVisible(notification.roomId)) return
+        if (notification !is PushNotification.Call && isChatVisible(chat)) return
         when (notification) {
             is PushNotification.Call -> calls.onSignal(notification.signal)
-            is PushNotification.Message -> messages.show(notification, ownUserId ?: "", lowPriority)
-            is PushNotification.Invite -> messages.showInvite(notification)
-            is PushNotification.Fallback -> messages.showFallback(notification.roomId, notification.eventId, lowPriority)
+            is PushNotification.Message -> messages.show(notification, accountId, lowPriority)
+            is PushNotification.Invite -> messages.showInvite(notification, accountId)
+            is PushNotification.Fallback -> messages.showFallback(chat, notification.eventId, lowPriority)
         }
     }
 
@@ -501,7 +549,7 @@ class PushManager(
 
     /**
      * Checks every link from homeserver to notification shade, in order, and
-     * says which one is broken. Sends a real test push through the gateway.
+     * says which one is broken, for the account on screen. Sends a real test push through the gateway.
      */
     suspend fun runChecks(): List<PushCheck> {
         val checks = mutableListOf<PushCheck>()
@@ -546,9 +594,10 @@ class PushManager(
         }
 
         val status = _status.value
-        val endpoint = prefs.getString(KEY_ENDPOINT, null)
-        val gateway = prefs.getString(KEY_GATEWAY, null)
-        val appId = prefs.getString(KEY_APP_ID, null) ?: MatrixPush.APP_ID
+        val slot = accounts.current.value
+        val endpoint = prefs.getString(key(KEY_ENDPOINT, slot.id), null)
+        val gateway = prefs.getString(key(KEY_GATEWAY, slot.id), null)
+        val appId = prefs.getString(key(KEY_APP_ID, slot.id), null) ?: MatrixPush.APP_ID
         val connectedTitle = if (google) "Google push connected" else "Push app connected"
         if (status !is PushStatus.Active || endpoint == null || gateway == null) {
             checks += PushCheck(
@@ -572,7 +621,7 @@ class PushManager(
             if (google) "Token ${shorten(endpoint)}" else "${status.distributor}, endpoint ${shorten(endpoint)}",
         )
 
-        val push = sessions.push.value
+        val push = slot.controller.push.value
         if (push != null) {
             checks += try {
                 val mine = push.pushers().filter { it.appId == appId }
@@ -778,12 +827,16 @@ class PushManager(
         }
     }
 
-    /** Called with [mutex] held. */
-    private suspend fun removeCurrentPusher() {
-        val endpoint = prefs.getString(KEY_ENDPOINT, null) ?: return
-        val appId = prefs.getString(KEY_APP_ID, null) ?: MatrixPush.APP_ID
-        sessions.push.value?.let { push -> runCatching { push.removePusher(endpoint, appId) } }
-        prefs.edit().remove(KEY_ENDPOINT).remove(KEY_GATEWAY).remove(KEY_APP_ID).apply()
+    /** Every account's. Called with [mutex] held. */
+    private suspend fun removePushers() {
+        active = null
+        refused.clear()
+        for (slot in accounts.slots.value) {
+            val endpoint = prefs.getString(key(KEY_ENDPOINT, slot.id), null) ?: continue
+            val appId = prefs.getString(key(KEY_APP_ID, slot.id), null) ?: MatrixPush.APP_ID
+            slot.controller.push.value?.let { push -> runCatching { push.removePusher(endpoint, appId) } }
+            prefs.edit().remove(key(KEY_ENDPOINT, slot.id)).remove(key(KEY_GATEWAY, slot.id)).remove(key(KEY_APP_ID, slot.id)).apply()
+        }
     }
 
     /** The push server's own Matrix gateway if it has one, else UnifiedPush's public one. */

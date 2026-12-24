@@ -72,9 +72,10 @@ sealed interface AppState {
 }
 
 /**
- * Process-wide owner of the active Matrix client and its sync service. Lives in
- * the application object (not a ViewModel) so there's exactly one client per
- * process, whatever happens to activities.
+ * Owner of one account's Matrix client and its sync service. Lives in the
+ * application object (not a ViewModel) so there's exactly one client per
+ * account, whatever happens to activities. [app.nectar.core.matrix.accounts.Accounts]
+ * holds one of these for each account.
  *
  * Discovery, login (password or OAuth), restore and logout run one at a time
  * under [mutex], so a logout can't interleave with sync start-up or with a
@@ -86,6 +87,8 @@ class SessionController(
     private val scope: CoroutineScope,
     private val scheduledDir: File,
     private val deviceScheduler: DeviceScheduler,
+    /** False for an account that's already signed in elsewhere in Nectar: two copies would fight over its messages. */
+    private val mayUse: (userId: String) -> Boolean = { true },
 ) {
     private val _state = MutableStateFlow<AppState>(AppState.Loading)
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -185,10 +188,7 @@ class SessionController(
             mutex.withLock {
                 val login = pending ?: return@withLock restartLogin()
                 runCatching { sessionManager.loginWithPassword(login, username, password) }
-                    .onSuccess {
-                        pending = null
-                        startSession(it)
-                    }
+                    .onSuccess { signedIn(it) }
                     .onFailure { _state.value = current.copy(busy = false, error = it.userMessage()) }
             }
         }
@@ -277,10 +277,7 @@ class SessionController(
                         sessionManager.finishOauth(login, callbackUrl)
                     }
                 }
-                    .onSuccess {
-                        pending = null
-                        startSession(it)
-                    }
+                    .onSuccess { signedIn(it) }
                     .onFailure {
                         _state.value = if (it is StaleOauthCallbackException) {
                             // Leftover tab from a replaced attempt: keep waiting for the current one.
@@ -315,6 +312,26 @@ class SessionController(
 
     private fun loggedOutIdle(): AppState.LoggedOut? =
         (_state.value as? AppState.LoggedOut)?.takeUnless { it.busy }
+
+    /** Leaves the sign-in screen for good: throws away whatever sign-in was under way. */
+    fun abandonLogin() {
+        if (_state.value !is AppState.LoggedOut) return
+        scope.launch {
+            mutex.withLock {
+                pending?.let { sessionManager.abandon(it) }
+                pending = null
+            }
+        }
+    }
+
+    /** Called with [mutex] held, after a login (not a restore). */
+    private suspend fun signedIn(client: Client) {
+        pending = null
+        val userId = client.userId()
+        if (mayUse(userId)) return startSession(client)
+        sessionManager.logout(client)
+        _state.value = AppState.LoggedOut(error = "You're already signed in as $userId in Nectar. Sign in with a different account.")
+    }
 
     /** Called with [mutex] held, when the pending login vanished unexpectedly. */
     private fun restartLogin() {

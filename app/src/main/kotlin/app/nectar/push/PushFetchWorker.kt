@@ -32,7 +32,7 @@ class PushFetchWorker(context: Context, params: WorkerParameters) : CoroutineWor
     override suspend fun doWork(): Result {
         val roomId = inputData.getString(KEY_ROOM_ID) ?: return Result.failure()
         val eventId = inputData.getString(KEY_EVENT_ID) ?: return Result.failure()
-        (applicationContext as NectarApplication).pushManager.fetchAndShow(roomId, eventId)
+        (applicationContext as NectarApplication).pushManager.fetchAndShow(inputData.getString(KEY_SLOT_ID), roomId, eventId)
         return Result.success()
     }
 
@@ -56,16 +56,17 @@ class PushFetchWorker(context: Context, params: WorkerParameters) : CoroutineWor
     companion object {
         private const val KEY_ROOM_ID = "room_id"
         private const val KEY_EVENT_ID = "event_id"
+        private const val KEY_SLOT_ID = "slot_id"
         private const val CHANNEL = "push_fetch"
         private const val NOTIFICATION_ID = 4242
 
-        /** Queues the fetch for one pushed event. A repeat push for the same event is ignored. */
-        fun enqueue(context: Context, roomId: String, eventId: String) {
+        /** Queues the fetch of one pushed event for one account. A repeat push for the same event is ignored. */
+        fun enqueue(context: Context, slotId: String?, roomId: String, eventId: String) {
             val request = OneTimeWorkRequestBuilder<PushFetchWorker>()
-                .setInputData(workDataOf(KEY_ROOM_ID to roomId, KEY_EVENT_ID to eventId))
+                .setInputData(workDataOf(KEY_SLOT_ID to slotId, KEY_ROOM_ID to roomId, KEY_EVENT_ID to eventId))
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .build()
-            WorkManager.getInstance(context).enqueueUniqueWork("push:$eventId", ExistingWorkPolicy.KEEP, request)
+            WorkManager.getInstance(context).enqueueUniqueWork("push:${slotId.orEmpty()}:$eventId", ExistingWorkPolicy.KEEP, request)
         }
     }
 }

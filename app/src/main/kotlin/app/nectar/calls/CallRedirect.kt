@@ -3,6 +3,7 @@ package app.nectar.calls
 import android.content.Context
 import android.content.Intent
 import androidx.core.net.toUri
+import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.core.matrix.calls.CallNetwork
 import app.nectar.core.matrix.calls.CallPhase
 import app.nectar.core.matrix.calls.CallSignal
@@ -27,8 +28,8 @@ sealed interface RedirectTarget {
     data class External(override val label: String, val intent: Intent) : RedirectTarget
 
     /** Joins (or starts) the Matrix call in this room, in Nectar. Works over the lock screen. */
-    data class MatrixCall(override val label: String, val roomId: String, val video: Boolean) : RedirectTarget {
-        fun intent(context: Context): Intent = MatrixCallController.intent(context, roomId, video)
+    data class MatrixCall(override val label: String, val roomId: String, val video: Boolean, val accountId: String) : RedirectTarget {
+        fun intent(context: Context): Intent = MatrixCallController.intent(context, ChatKey(accountId, roomId), video)
     }
 
     /** Opens the conversation in Nectar. */
@@ -52,8 +53,8 @@ fun interface MatrixCallBack {
 
 class CallRedirector(
     private val matrixCallBack: MatrixCallBack = MatrixCallBack.None,
-    /** Merged contacts, for the caller's phone number and name; null before sign-in. */
-    private val contacts: () -> ContactsState? = { null },
+    /** An account's merged contacts, for the caller's phone number and name; null before sign-in. */
+    private val contacts: (accountId: String) -> ContactsState? = { null },
     private val quickReplyText: String = "Can't talk right now, I'll call you back.",
 ) {
 
@@ -61,9 +62,9 @@ class CallRedirector(
     fun targetsFor(context: Context, call: CallSignal): List<RedirectTarget> = buildList {
         if (call.network == CallNetwork.Matrix) {
             val ringing = call.phase == CallPhase.Ringing
-            add(RedirectTarget.MatrixCall(if (ringing) "Answer" else "Call back", call.roomId, call.isVideo))
+            add(RedirectTarget.MatrixCall(if (ringing) "Answer" else "Call back", call.roomId, call.isVideo, call.accountId))
             if (call.isVideo) {
-                add(RedirectTarget.MatrixCall(if (ringing) "Answer without video" else "Voice call", call.roomId, video = false))
+                add(RedirectTarget.MatrixCall(if (ringing) "Answer without video" else "Voice call", call.roomId, video = false, accountId = call.accountId))
             }
         }
         nativeAppTarget(context, call)?.let(::add)
@@ -80,7 +81,7 @@ class CallRedirector(
     private fun nativeAppTarget(context: Context, call: CallSignal): RedirectTarget? {
         val network = call.network.toNetwork() ?: return null
         // The bridge only knows the ghost; contact merging may know their number.
-        val person = contacts()?.personForUser(call.callerId)
+        val person = contacts(call.accountId)?.personForUser(call.callerId)
         val identity = person?.identities?.firstOrNull { it.userId == call.callerId }
         val phone = call.phoneNumber ?: NativeLinks.phoneNumber(call.callerId, network, identity?.identifiers.orEmpty())
         val name = identity?.displayName ?: call.callerName.ifBlank { null }
@@ -124,7 +125,7 @@ class CallRedirector(
 
     private fun phoneNumber(call: CallSignal): String? {
         if (call.phoneNumber != null) return call.phoneNumber
-        val identity = contacts()?.personForUser(call.callerId)?.identities?.firstOrNull { it.userId == call.callerId }
+        val identity = contacts(call.accountId)?.personForUser(call.callerId)?.identities?.firstOrNull { it.userId == call.callerId }
         return identity?.let { NativeLinks.phoneNumber(it.userId, it.network, it.identifiers) }
     }
 

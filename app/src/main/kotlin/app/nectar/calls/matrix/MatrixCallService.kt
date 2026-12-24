@@ -17,6 +17,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import app.nectar.NectarApplication
 import app.nectar.R
+import app.nectar.core.matrix.accounts.ChatKey
 import kotlinx.coroutines.CompletableDeferred
 
 /**
@@ -33,11 +34,11 @@ class MatrixCallService : Service() {
             controller.hangUp()
             return START_NOT_STICKY
         }
-        val roomId = intent?.getStringExtra(EXTRA_ROOM_ID)
+        val chat = ChatKey.parse(intent?.getStringExtra(EXTRA_CHAT).orEmpty())
         val name = intent?.getStringExtra(EXTRA_NAME).orEmpty()
         val sharing = intent?.getBooleanExtra(EXTRA_SHARING, false) == true
         try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(roomId.orEmpty(), name, sharing), types(sharing))
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(chat, name, sharing), types(sharing))
             ready?.complete(Unit)
         } catch (e: RuntimeException) {
             // Android refuses (say, the app slipped into the background first).
@@ -63,7 +64,7 @@ class MatrixCallService : Service() {
         return types
     }
 
-    private fun notification(roomId: String, name: String, sharing: Boolean) = run {
+    private fun notification(chat: ChatKey, name: String, sharing: Boolean) = run {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Ongoing calls", NotificationManager.IMPORTANCE_LOW).apply {
                 description = "Shown while you're in a Matrix call."
@@ -72,7 +73,7 @@ class MatrixCallService : Service() {
         val open = PendingIntent.getActivity(
             this,
             0,
-            MatrixCallController.intent(this, roomId, video = false),
+            MatrixCallController.intent(this, chat, video = false),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val hangUp = PendingIntent.getService(
@@ -97,7 +98,7 @@ class MatrixCallService : Service() {
         private const val CHANNEL = "calls_ongoing"
         private const val NOTIFICATION_ID = 0x7ca11
         private const val ACTION_HANG_UP = "app.nectar.calls.HANG_UP"
-        private const val EXTRA_ROOM_ID = "roomId"
+        private const val EXTRA_CHAT = "chat"
         private const val EXTRA_NAME = "name"
         private const val EXTRA_SHARING = "sharing"
 
@@ -114,7 +115,7 @@ class MatrixCallService : Service() {
             ContextCompat.startForegroundService(
                 context,
                 Intent(context, MatrixCallService::class.java)
-                    .putExtra(EXTRA_ROOM_ID, call.roomId)
+                    .putExtra(EXTRA_CHAT, call.chat.tag)
                     .putExtra(EXTRA_NAME, call.roomName)
                     .putExtra(EXTRA_SHARING, sharing),
             )

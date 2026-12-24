@@ -216,6 +216,9 @@ class MatrixSession private constructor(
         return room.id().also { room.destroy() }
     }
 
+    /** Whether this account is in [roomId], or invited to it. */
+    fun hasRoom(roomId: String): Boolean = runCatching { client.getRoom(roomId)?.use { true } }.getOrNull() == true
+
     /** Whether [roomId] is end-to-end encrypted. True as well when that can't be told. */
     suspend fun isEncrypted(roomId: String): Boolean = try {
         rooms.room(roomId).use { it.latestEncryptionState() } != EncryptionState.NOT_ENCRYPTED

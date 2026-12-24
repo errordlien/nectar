@@ -347,6 +347,7 @@ fun RoomDetailsScreen(
                             name = person?.name ?: d.name,
                             avatarUrl = person?.avatarUrl ?: d.avatarUrl,
                             network = network,
+                            accountId = session.userId,
                         )
                         runner.run("Couldn't add to home screen") {
                             if (!ChatShortcuts.pin(context, session.media, target)) {

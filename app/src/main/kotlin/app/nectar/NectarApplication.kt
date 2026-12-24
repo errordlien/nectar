@@ -15,8 +15,10 @@ import app.nectar.core.matrix.KeystoreSessionStore
 import app.nectar.core.matrix.MatrixPlatform
 import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.core.matrix.SessionController
+import app.nectar.core.matrix.accounts.AccountSlot
+import app.nectar.core.matrix.accounts.Accounts
+import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.core.matrix.net.PostQuantumTls
-import app.nectar.core.matrix.push.MatrixPush
 import app.nectar.lock.AppLock
 import app.nectar.lock.LockableActivity
 import app.nectar.prefs.AppPrefs
@@ -34,23 +36,34 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 /**
- * Settings > Bridges was asked for from outside the UI. [signInTo] is a bridge
- * id. Not a data class: tapping the same alert again is a new request.
+ * Something outside the UI (a notification, a shortcut, a share) wants a
+ * screen of [accountId] opened. Waits until that account is the one on screen.
+ * Not data classes: tapping the same notification again is a new request.
  */
-class BridgesRequest(val signInTo: String?)
+sealed interface OpenRequest {
+    /** Null for whichever account is on screen. */
+    val accountId: String?
+}
+
+class RoomRequest(val chat: ChatKey) : OpenRequest {
+    override val accountId get() = chat.accountId
+}
+
+/** Settings > Bridges. [signInTo] is a bridge id to start signing in to. */
+class BridgesRequest(override val accountId: String?, val signInTo: String?) : OpenRequest
+
+class ShareRequest(override val accountId: String?, val share: IncomingShare) : OpenRequest
 
 class NectarApplication : Application() {
 
@@ -58,7 +71,8 @@ class NectarApplication : Application() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     // Manual DI for now; swap for Metro/Hilt once there's more than one graph node.
-    lateinit var sessionController: SessionController
+    /** Every signed-in account; all of them stay connected. */
+    lateinit var accounts: Accounts
         private set
 
     /** On-device fallback for send-later (WorkManager + exact alarms). */
@@ -72,14 +86,19 @@ class NectarApplication : Application() {
     /** Rings for Matrix calls, and for bridged ones, which it hands off (call redirect). */
     lateinit var callNotifier: CallNotifier
         private set
-    private fun contactsState() =
-        if (::sessionController.isInitialized) sessionController.session.value?.contacts?.state?.value else null
+
+    private fun contactsState(accountId: String) =
+        if (::accounts.isInitialized) accounts.find(accountId)?.session?.value?.contacts?.state?.value else null
 
     val callRedirector = CallRedirector(
         // A bridged caller merged with a Matrix account can be called back there.
         matrixCallBack = ContactsCallBack(::contactsState),
         contacts = ::contactsState,
     )
+
+    /** True for an account that isn't signed in any more: an old notification. False while accounts are still starting. */
+    fun isSignedOut(accountId: String): Boolean =
+        accounts.find(accountId) == null && accounts.slots.value.none { it.state.value is AppState.Loading }
 
     /** Chat notifications from push. */
     lateinit var messageNotifier: MessageNotifier
@@ -89,9 +108,9 @@ class NectarApplication : Application() {
     lateinit var bridgeAlerts: BridgeAlertNotifier
         private set
 
-    private fun clearNotifications(roomId: String) {
-        messageNotifier.clearRoom(roomId)
-        bridgeAlerts.clearRoom(roomId)
+    private fun clearNotifications(chat: ChatKey) {
+        messageNotifier.clearRoom(chat)
+        bridgeAlerts.clearRoom(chat)
     }
 
     /** Push registration (Google or UnifiedPush) and push handling. */
@@ -104,7 +123,7 @@ class NectarApplication : Application() {
 
     /** The conversation on screen while the app is resumed, so it doesn't notify. */
     @Volatile
-    var visibleRoomId: String? = null
+    var visibleChat: ChatKey? = null
         set(value) {
             // Coming back locked, the chat resumes for a moment before the lock screen takes its place.
             field = value.takeUnless { appLock.locked.value }
@@ -113,57 +132,60 @@ class NectarApplication : Application() {
 
     /** The other rooms merged into the visible conversation (a linked contact's other networks). */
     @Volatile
-    var visibleLinkedRoomIds: Set<String> = emptySet()
+    var visibleLinkedChats: Set<ChatKey> = emptySet()
         set(value) {
             field = if (appLock.locked.value) emptySet() else value
             field.forEach { clearNotifications(it) }
         }
 
-    private val _roomRequests = Channel<String>(Channel.CONFLATED)
+    private val _requests = MutableStateFlow<OpenRequest?>(null)
 
-    /** Rooms something outside the UI (e.g. the call screen) wants opened. */
-    val roomRequests: Flow<String> = _roomRequests.receiveAsFlow()
+    /** What [accountId]'s screens have been asked to open. Say so with [requestTaken] once it's open. */
+    fun requestsFor(accountId: String): Flow<OpenRequest> =
+        _requests.filterNotNull().filter { it.accountId == null || it.accountId == accountId }
 
-    fun requestOpenRoom(roomId: String) {
-        _roomRequests.trySend(roomId)
+    fun requestTaken(request: OpenRequest) {
+        _requests.compareAndSet(request, null)
     }
 
-    private val _bridgeRequests = Channel<BridgesRequest>(Channel.CONFLATED)
+    private var pendingRequest: Job? = null
 
-    /** Tapped bridge alerts, waiting for the signed-in UI to open the bridges. */
-    val bridgeRequests: Flow<BridgesRequest> = _bridgeRequests.receiveAsFlow()
+    /** Puts the request's account on screen, then the request. The newest one wins. */
+    private fun request(make: suspend () -> OpenRequest?) {
+        pendingRequest?.cancel()
+        pendingRequest = appScope.launch {
+            val request = make() ?: return@launch
+            request.accountId?.let { id -> accounts.await(id)?.let { accounts.select(it.id) } }
+            // A share nobody will pick up any more leaves its copies behind.
+            (_requests.value as? ShareRequest)?.share?.discard()
+            _requests.value = request
+        }
+    }
 
-    private var pendingBridges: Job? = null
+    /** Opens a chat. Without [accountId], in whichever account has it. */
+    fun requestOpenRoom(roomId: String, accountId: String?) = request {
+        val account = accountId?.ifEmpty { null } ?: accounts.whoHas(roomId)?.userId
+        account?.let { RoomRequest(ChatKey(it, roomId)) }
+    }
 
     /**
      * Opens the bridges, and starts signing in to [signInTo] if it's not null.
      * Waits for the app lock, as a share does: a sign-in started behind it would be lost.
      */
-    fun requestBridges(signInTo: String?) {
-        pendingBridges?.cancel()
-        pendingBridges = appScope.launch {
-            appLock.locked.first { !it }
-            _bridgeRequests.trySend(BridgesRequest(signInTo))
-        }
+    fun requestBridges(signInTo: String?, accountId: String?) = request {
+        appLock.locked.first { !it }
+        BridgesRequest(accountId, signInTo)
     }
 
-    private val _shareRequests = Channel<IncomingShare>(Channel.CONFLATED)
-
-    /** Things shared into Nectar from other apps ("Share via"), waiting for a chat. */
-    val shareRequests: Flow<IncomingShare> = _shareRequests.receiveAsFlow()
-
-    private var pendingShare: Job? = null
-
     /**
+     * Something shared into Nectar from another app ("Share via").
      * Waits for the app lock. What's behind the lock screen is about to leave the screen,
      * and would take the share with it: a share's files are only remembered, not saved.
      */
-    fun requestShare(share: IncomingShare) {
-        pendingShare?.cancel()
-        pendingShare = appScope.launch {
-            appLock.locked.first { !it }
-            _shareRequests.trySend(share)
-        }
+    fun requestShare(share: IncomingShare) = request {
+        appLock.locked.first { !it }
+        // Without a chat picked in the share sheet, the account on screen offers its own.
+        ShareRequest(share.roomId?.let { accounts.whoHas(it)?.userId }, share)
     }
 
     override fun onCreate() {
@@ -180,45 +202,50 @@ class NectarApplication : Application() {
         watchLockableScreens()
         GooglePush.init(this)
         deviceScheduler = WorkDeviceScheduler(this)
-        sessionController = SessionController(
-            sessionManager = MatrixSessionManager(
-                filesDir = filesDir,
-                cacheDir = cacheDir,
-                oauthConfiguration = OAuthClient.configuration,
-                ssoRedirectUri = OAuthClient.SSO_REDIRECT_URI,
-                sessionStore = KeystoreSessionStore(this),
-                deviceName = "Nectar Android",
-            ),
+        val saved = getSharedPreferences("accounts", MODE_PRIVATE)
+        accounts = Accounts(
             scope = appScope,
-            scheduledDir = File(filesDir, "scheduled"),
-            deviceScheduler = deviceScheduler,
-        )
-        matrixCalls = MatrixCallController(appScope, sessionController)
-        callNotifier = CallNotifier(this, appScope, isInCall = { matrixCalls.current.value?.roomId == it })
+            saved = KeystoreSessionStore.savedSlots(this),
+            lastCurrent = saved.getString(KEY_CURRENT_ACCOUNT, null),
+            rememberCurrent = { saved.edit().putString(KEY_CURRENT_ACCOUNT, it).apply() },
+        ) { slotId, mayUse ->
+            val controller = SessionController(
+                sessionManager = MatrixSessionManager(
+                    filesDir = filesDir,
+                    cacheDir = cacheDir,
+                    oauthConfiguration = OAuthClient.configuration,
+                    ssoRedirectUri = OAuthClient.SSO_REDIRECT_URI,
+                    sessionStore = KeystoreSessionStore(this, slotId),
+                    deviceName = "Nectar Android",
+                ),
+                scope = appScope,
+                scheduledDir = File(filesDir, "scheduled"),
+                deviceScheduler = deviceScheduler,
+                mayUse = mayUse,
+            )
+            AccountSlot(slotId, controller)
+        }
+        matrixCalls = MatrixCallController(appScope, accounts)
+        callNotifier = CallNotifier(this, appScope, isInCall = { matrixCalls.current.value?.chat == it })
         messageNotifier = MessageNotifier(this, hideContent = { prefs.state.value.hidesMessagesInNotifications })
         bridgeAlerts = BridgeAlertNotifier(this)
         pushManager = PushManager(
             context = this,
             scope = appScope,
-            sessions = sessionController,
+            accounts = accounts,
             calls = callNotifier,
             messages = messageNotifier,
             bridgeAlerts = bridgeAlerts,
-            isRoomVisible = { it == visibleRoomId || it in visibleLinkedRoomIds },
+            isChatVisible = { it == visibleChat || it in visibleLinkedChats },
         )
         appScope.launch {
-            var signedInAs: String? = null
-            sessionController.session.collectLatest { session ->
-                // Sign-out or a new account: nothing of the old one may keep ringing.
-                // Not on a cold start, though: a push may already be ringing for this account.
-                if (signedInAs != null && signedInAs != session?.userId) callNotifier.reset()
-                signedInAs = session?.userId
-                session?.calls?.signals?.collect { callNotifier.onSignal(it) }
+            accounts.forEach { slot ->
+                slot.session.collectLatest { session -> session?.calls?.signals?.collect { callNotifier.onSignal(it) } }
             }
         }
         appScope.launch {
             // Joined from the chat rather than the notification: stop ringing all the same.
-            matrixCalls.current.map { it?.roomId }.distinctUntilChanged().filterNotNull().collect {
+            matrixCalls.current.map { it?.chat }.distinctUntilChanged().filterNotNull().collect {
                 callNotifier.handled(it)
                 callNotifier.clearMissed(it)
             }
@@ -230,30 +257,24 @@ class NectarApplication : Application() {
             }
         }
         appScope.launch {
-            sessionController.state.collect { appLock.signedOut = it is AppState.LoggedOut }
+            accounts.anySignedIn.collect { appLock.signedOut = it == false }
         }
         appScope.launch {
-            // The app icon's long-press menu shouldn't keep a signed-out account's chats.
-            sessionController.state.collect {
-                if (it is AppState.LoggedOut) {
-                    ChatShortcuts.clearRecent(this@NectarApplication)
-                    ShareHistory.get(this@NectarApplication).clear()
-                    AutoTranslateRooms.clear(this@NectarApplication)
-                }
+            accounts.signedOut.collect { gone ->
+                // Nothing of it may keep ringing or showing. The app icon's long-press menu
+                // and the share sheet fill up again from the accounts that are left.
+                callNotifier.forget(gone.userId)
+                pushManager.onSignedOut(gone)
+                ChatShortcuts.clearRecent(this@NectarApplication)
+                ShareHistory.get(this@NectarApplication).clear()
+                if (accounts.slots.value.none { it.userId != null }) AutoTranslateRooms.clear(this@NectarApplication)
             }
         }
         appScope.launch {
-            var registeredFor: MatrixPush? = null
-            combine(sessionController.push, sessionController.state) { push, state ->
-                push to (state is AppState.LoggedOut)
-            }.collect { (push, loggedOut) ->
-                if (push != null && push !== registeredFor) {
-                    registeredFor = push
-                    pushManager.onSignedIn()
-                    pushManager.watchSync(push)
-                } else if (loggedOut && registeredFor != null) {
-                    registeredFor = null
-                    pushManager.onSignedOut()
+            accounts.forEach { slot ->
+                slot.controller.push.filterNotNull().collect { push ->
+                    pushManager.onSignedIn(slot)
+                    pushManager.watchSync(slot, push)
                 }
             }
         }
@@ -279,4 +300,8 @@ class NectarApplication : Application() {
             override fun onActivityDestroyed(activity: Activity) = Unit
         },
     )
+
+    private companion object {
+        const val KEY_CURRENT_ACCOUNT = "current"
+    }
 }

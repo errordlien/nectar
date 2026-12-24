@@ -14,7 +14,7 @@ class CallActionReceiver : BroadcastReceiver() {
         val call = CallExtras.get(intent) ?: return
         if (intent.action != ACTION_DISMISS) return
         val app = context.applicationContext as NectarApplication
-        app.callNotifier.handled(call.roomId)
+        app.callNotifier.handled(call.chat)
         if (call.canDecline) {
             // Telling the caller takes a moment, and Nectar may only be awake for this.
             val pending = goAsync()

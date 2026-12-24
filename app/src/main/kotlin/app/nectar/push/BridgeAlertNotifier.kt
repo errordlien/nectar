@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import app.nectar.MainActivity
 import app.nectar.R
+import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.core.matrix.honeycomb.BridgeAlert
 import app.nectar.core.matrix.honeycomb.BridgeAlert.Problem
 import app.nectar.core.matrix.push.PushNotification
@@ -40,9 +41,9 @@ class BridgeAlertNotifier(private val context: Context) {
 
     @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
     @Synchronized
-    fun show(message: PushNotification.Message, alert: BridgeAlert, lowPriority: Boolean) {
+    fun show(message: PushNotification.Message, accountId: String, alert: BridgeAlert, lowPriority: Boolean) {
         if (!manager.areNotificationsEnabled()) return
-        val tag = "$PREFIX${alert.bridgeId}:${alert.loginId}"
+        val tag = "${accountPrefix(accountId)}${alert.bridgeId}:${alert.loginId}"
         if (message.timestampMillis <= newest.getLong(tag, 0L)) return
         newest.edit().putLong(tag, message.timestampMillis).apply()
         val showing = manager.activeNotifications.any { it.tag == tag }
@@ -62,13 +63,13 @@ class BridgeAlertNotifier(private val context: Context) {
             .setShowWhen(true)
             .setAutoCancel(true)
             .setSilent(lowPriority || alert.problem == Problem.Connected)
-            .setContentIntent(openBridges(tag, alert.bridgeId.takeIf { signIn }))
+            .setContentIntent(openBridges(accountId, tag, alert.bridgeId.takeIf { signIn }))
             .addExtras(
                 Bundle().apply {
-                    putString(EXTRA_ROOM_ID, message.roomId)
+                    putString(EXTRA_CHAT, ChatKey(accountId, message.roomId).tag)
                 },
             )
-        if (signIn) builder.addAction(0, "Sign in again", openBridges(tag, alert.bridgeId))
+        if (signIn) builder.addAction(0, "Sign in again", openBridges(accountId, tag, alert.bridgeId))
         manager.notify(tag, ID, builder.build())
     }
 
@@ -79,28 +80,30 @@ class BridgeAlertNotifier(private val context: Context) {
     }
 
     /** The chat the alerts came in was opened: they've been seen. */
-    fun clearRoom(roomId: String) = clearWhere { it == roomId }
+    fun clearRoom(chat: ChatKey) = clearWhere { it == chat.tag }
 
-    /** Signed out. */
-    fun clearAll() {
-        clearWhere { true }
-        newest.edit().clear().apply()
+    /** [accountId] signed out. */
+    fun clearAccount(accountId: String) {
+        clearWhere { it != null && ChatKey.parse(it).accountId == accountId }
+        val prefix = accountPrefix(accountId)
+        newest.edit().apply { newest.all.keys.filter { it.startsWith(prefix) }.forEach(::remove) }.apply()
     }
 
-    private fun clearWhere(room: (String?) -> Boolean) {
+    private fun clearWhere(chat: (String?) -> Boolean) {
         manager.activeNotifications
-            .filter { it.tag?.startsWith(PREFIX) == true && room(it.notification.extras.getString(EXTRA_ROOM_ID)) }
+            .filter { it.tag?.startsWith(PREFIX) == true && chat(it.notification.extras.getString(EXTRA_CHAT)) }
             .forEach { manager.cancel(it.tag, it.id) }
     }
 
     /** Opens Settings > Bridges, and starts signing in to [signInTo] when there is one. */
-    private fun openBridges(tag: String, signInTo: String?): PendingIntent = PendingIntent.getActivity(
+    private fun openBridges(accountId: String, tag: String, signInTo: String?): PendingIntent = PendingIntent.getActivity(
         context,
         tag.hashCode(),
         Intent(context, MainActivity::class.java)
             .setAction(MainActivity.ACTION_OPEN_BRIDGES)
             .putExtra(MainActivity.EXTRA_BRIDGE_ID, signInTo)
             .putExtra(MainActivity.EXTRA_ALERT_TAG, tag)
+            .putExtra(MainActivity.EXTRA_ACCOUNT_ID, accountId)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
@@ -109,7 +112,9 @@ class BridgeAlertNotifier(private val context: Context) {
         private const val CHANNEL = "bridge_alerts"
         private const val ID = 1
         private const val PREFIX = "bridge:"
-        private const val EXTRA_ROOM_ID = "app.nectar.ROOM_ID"
+        private const val EXTRA_CHAT = "app.nectar.CHAT"
+
+        private fun accountPrefix(accountId: String) = "$PREFIX$accountId|"
 
         fun titleOf(alert: BridgeAlert): String = when (alert.problem) {
             Problem.SignedOut -> "${alert.title} signed you out"

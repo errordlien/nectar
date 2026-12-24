@@ -56,10 +56,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.nectar.RoomRequest
+import app.nectar.ShareRequest
 import app.nectar.core.matrix.AppState
 import app.nectar.BridgesRequest
 import app.nectar.NectarApplication
 import app.nectar.core.matrix.MatrixSession
+import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.prefs.AppPrefs
 import app.nectar.calls.ChatCalls
 import app.nectar.calls.matrix.MatrixCallController
@@ -195,23 +198,10 @@ fun SignedInRoot(
     // The conversation stays open while its details are on top of it.
     val openRoute = stack.lastOrNull { it.startsWith("room:") }
     val openRoomId = openRoute?.let(Route::roomId)
-    val conversations = viewModel { ConversationViewModel(app) }
-    LaunchedEffect(Unit) {
-        (app as NectarApplication).roomRequests.collect { openRoom(it) }
-    }
+    val conversations = viewModel(key = "conversations:${state.userId}") { ConversationViewModel(app) }
     /** A tapped bridge alert, while the bridges it opened are on screen. */
     var bridgesRequest by remember { mutableStateOf<BridgesRequest?>(null) }
     LaunchedEffect(stack) { if (Route.BRIDGES !in stack) bridgesRequest = null }
-    LaunchedEffect(Unit) {
-        (app as NectarApplication).bridgeRequests.collect {
-            sharing?.discard()
-            sharing = null
-            forwarding = null
-            bridgesRequest = it
-            stack = listOf(Route.BRIDGES)
-        }
-    }
-
     // "Share via" Nectar: straight into the chat picked in Android's share
     // sheet, else our own picker first.
     val shareScope = rememberCoroutineScope()
@@ -224,18 +214,33 @@ fun SignedInRoot(
         shareScope.launch { DirectShare.publish(app, session, prefs.mergeContactsInChatList, force = true) }
         openRoom(roomId)
     }
-    LaunchedEffect(Unit) {
-        (app as NectarApplication).shareRequests.collect { share ->
-            // Our own shortcut picked in the share sheet: that chat, no picker.
-            val direct = share.roomId
-            if (direct != null) {
-                deliverShare(direct, share)
-            } else {
-                sharing?.takeIf { it !== share }?.discard()
-                sharing = share
-                forwarding = null
-                stack = listOf(Route.SHARE)
+    LaunchedEffect(session) {
+        val nectar = app as NectarApplication
+        nectar.requestsFor(session.userId).collect { request ->
+            when (request) {
+                is RoomRequest -> openRoom(request.chat.roomId)
+                is BridgesRequest -> {
+                    sharing?.discard()
+                    sharing = null
+                    forwarding = null
+                    bridgesRequest = request
+                    stack = listOf(Route.BRIDGES)
+                }
+                is ShareRequest -> {
+                    val share = request.share
+                    // Our own shortcut picked in the share sheet: that chat, no picker.
+                    val direct = share.roomId
+                    if (direct != null) {
+                        deliverShare(direct, share)
+                    } else {
+                        sharing?.takeIf { it !== share }?.discard()
+                        sharing = share
+                        forwarding = null
+                        stack = listOf(Route.SHARE)
+                    }
+                }
             }
+            nectar.requestTaken(request)
         }
     }
     // Keep the share sheet's Direct Share row current once the chat list has loaded.
@@ -245,13 +250,13 @@ fun SignedInRoot(
         DirectShare.publish(app, session, prefs.mergeContactsInChatList)
     }
     LifecycleResumeEffect(openRoomId) {
-        (app as NectarApplication).visibleRoomId = openRoomId
-        onPauseOrDispose { (app as NectarApplication).visibleRoomId = null }
+        (app as NectarApplication).visibleChat = openRoomId?.let { ChatKey(session.userId, it) }
+        onPauseOrDispose { (app as NectarApplication).visibleChat = null }
     }
     val linkedRoomIds by conversations.openRoomIds.collectAsStateWithLifecycle()
     LifecycleResumeEffect(linkedRoomIds) {
-        (app as NectarApplication).visibleLinkedRoomIds = linkedRoomIds.toSet()
-        onPauseOrDispose { (app as NectarApplication).visibleLinkedRoomIds = emptySet() }
+        (app as NectarApplication).visibleLinkedChats = linkedRoomIds.mapTo(HashSet()) { ChatKey(session.userId, it) }
+        onPauseOrDispose { (app as NectarApplication).visibleLinkedChats = emptySet() }
     }
     LaunchedEffect(session, openRoute) {
         if (openRoute != null) {
@@ -308,9 +313,9 @@ fun SignedInRoot(
                         openRoomId?.let { ChatCalls.options(app, session, it, conversations.entries.value) } ?: emptyList()
                     },
                     onVideoCall = matrixRoom?.let { room ->
-                        { context.startActivity(MatrixCallController.intent(context, room, video = true)) }
+                        { context.startActivity(MatrixCallController.intent(context, ChatKey(session.userId, room), video = true)) }
                     },
-                    callBanner = { matrixRoom?.let { CallBanner(session.matrixCalls, calls, it) } },
+                    callBanner = { matrixRoom?.let { CallBanner(session.matrixCalls, calls, ChatKey(session.userId, it)) } },
                     onForward = { entry ->
                         // Same picker as "Share via"; back returns to this chat.
                         sharing?.discard()

@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withStarted
+import app.nectar.core.matrix.SessionController
 import app.nectar.lock.LockCurtain
 import app.nectar.lock.LockGate
 import app.nectar.lock.LockableActivity
@@ -25,7 +26,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity(), LockableActivity {
 
-    private val controller get() = (application as NectarApplication).sessionController
+    private val accounts get() = (application as NectarApplication).accounts
 
     // Calls and message notifications need it (Android 13+). Denying is fine; nothing will notify.
     private val notificationPermission =
@@ -46,10 +47,10 @@ class MainActivity : ComponentActivity(), LockableActivity {
         val curtain = LockCurtain(lock)
         setContent {
             LaunchedEffect(Unit) {
-                controller.browserRequests.collect { openInBrowser(it) }
+                accounts.forEach { slot -> slot.controller.browserRequests.collect { openInBrowser(it, slot.controller) } }
             }
             NectarTheme {
-                LockGate(lock, curtain) { NectarApp(controller) }
+                LockGate(lock, curtain) { NectarApp(accounts) }
             }
         }
         curtain.attach(findViewById(android.R.id.content))
@@ -88,7 +89,7 @@ class MainActivity : ComponentActivity(), LockableActivity {
     private fun handleOpenRoom(intent: Intent?) {
         if (intent?.action != ACTION_OPEN_ROOM) return
         val roomId = intent.getStringExtra(EXTRA_ROOM_ID) ?: return
-        (application as NectarApplication).requestOpenRoom(roomId)
+        (application as NectarApplication).requestOpenRoom(roomId, intent.getStringExtra(EXTRA_ACCOUNT_ID))
         setIntent(Intent(this, MainActivity::class.java))
     }
 
@@ -100,15 +101,17 @@ class MainActivity : ComponentActivity(), LockableActivity {
         val app = application as NectarApplication
         intent.getStringExtra(EXTRA_ALERT_TAG)?.let(app.bridgeAlerts::clear)
         val bridge = intent.getStringExtra(EXTRA_BRIDGE_ID)
+        val account = intent.getStringExtra(EXTRA_ACCOUNT_ID)
         // As for a share: the app lock only decides once this screen has started.
-        lifecycleScope.launch { withStarted { app.requestBridges(bridge) } }
+        lifecycleScope.launch { withStarted { app.requestBridges(bridge, account) } }
         setIntent(Intent(this, MainActivity::class.java))
     }
 
     private fun handleOauthRedirect(intent: Intent?) {
         val uri = intent?.dataString
         if (intent?.action == Intent.ACTION_VIEW && OAuthClient.isCallback(uri)) {
-            controller.onBrowserCallback(uri!!)
+            // Only the sign-in screen on show can have sent the browser there.
+            accounts.current.value.controller.onBrowserCallback(uri!!)
             // Don't hand the one-time code back to anything that reads getIntent() later.
             setIntent(Intent(this, MainActivity::class.java))
         }
@@ -120,7 +123,7 @@ class MainActivity : ComponentActivity(), LockableActivity {
         notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    private fun openInBrowser(url: String) {
+    private fun openInBrowser(url: String, controller: SessionController) {
         try {
             CustomTabsIntent.Builder()
                 .setShowTitle(true)
@@ -134,6 +137,9 @@ class MainActivity : ComponentActivity(), LockableActivity {
     companion object {
         const val ACTION_OPEN_ROOM = "app.nectar.action.OPEN_ROOM"
         const val EXTRA_ROOM_ID = "app.nectar.extra.ROOM_ID"
+
+        /** Whose chat (or bridge) it is: a Matrix user id. Without it, any account that has it. */
+        const val EXTRA_ACCOUNT_ID = "app.nectar.extra.ACCOUNT_ID"
         const val ACTION_OPEN_BRIDGES = "app.nectar.action.OPEN_BRIDGES"
         const val EXTRA_BRIDGE_ID = "app.nectar.extra.BRIDGE_ID"
         const val EXTRA_ALERT_TAG = "app.nectar.extra.ALERT_TAG"

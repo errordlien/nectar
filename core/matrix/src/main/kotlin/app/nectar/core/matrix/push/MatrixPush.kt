@@ -56,16 +56,19 @@ class MatrixPush(
         deviceName: String,
         lang: String,
         appId: String = APP_ID,
+        /** Comes back with every push, to tell this device's accounts apart. Google sees it, so it must not say whose it is. */
+        slotId: String? = null,
     ) {
         client.setPusher(
             identifiers = PusherIdentifiers(pushkey = pushkey, appId = appId),
-            kind = PusherKind.Http(HttpPusherData(url = gatewayUrl, format = PushFormat.EVENT_ID_ONLY, defaultPayload = null)),
+            kind = PusherKind.Http(HttpPusherData(url = gatewayUrl, format = PushFormat.EVENT_ID_ONLY, defaultPayload = slotId?.let { JSONObject().put(PushPayload.KEY_SLOT, it).toString() })),
             appDisplayName = APP_NAME,
             deviceDisplayName = deviceName,
             profileTag = null,
             lang = lang,
-            // false: replace any pusher another account registered with this endpoint.
-            append = false,
+            // Several accounts on this phone share the endpoint; false would remove the
+            // others' pushers. Signing out removes an account's own.
+            append = true,
         )
     }
 

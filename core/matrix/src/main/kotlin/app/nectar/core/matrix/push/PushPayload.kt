@@ -14,10 +14,15 @@ data class PushPayload(
     val eventId: String?,
     /** Unread count across all rooms, if the server sent one. */
     val unread: Int?,
+    /** Which of this device's accounts it's for; null from a pusher registered before there could be several. */
+    val slotId: String? = null,
 ) {
     val isBadgeOnly: Boolean get() = roomId == null || eventId == null
 
     companion object {
+        /** Our own field in the pusher's default payload. */
+        internal const val KEY_SLOT = "nectar_account"
+
         /**
          * Parses the gateway's body: the push gateway API's
          * `{"notification": {...}}` envelope, or the bare notification object
@@ -37,7 +42,11 @@ data class PushPayload(
                 ?.optInt("unread", -1)
                 ?.takeIf { it >= 0 }
             if (roomId == null && eventId == null && unread == null) return null
-            return PushPayload(roomId, eventId, unread)
+            // The pusher's data, which holds our default payload, comes with each device.
+            val slotId = notification.optJSONArray("devices")?.optJSONObject(0)
+                ?.optJSONObject("data")?.optJSONObject("default_payload")
+                ?.optString(KEY_SLOT)?.ifBlank { null }
+            return PushPayload(roomId, eventId, unread, slotId)
         }
 
         /**
@@ -50,7 +59,7 @@ data class PushPayload(
             val eventId = data["event_id"]?.ifBlank { null }
             val unread = data["unread"]?.trim()?.toIntOrNull()?.takeIf { it >= 0 }
             if (roomId == null && eventId == null && unread == null) return null
-            return PushPayload(roomId, eventId, unread)
+            return PushPayload(roomId, eventId, unread, data[KEY_SLOT]?.ifBlank { null })
         }
     }
 }

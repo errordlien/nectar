@@ -49,6 +49,7 @@ object DirectShare {
                 name = s.item.name,
                 avatarUrl = s.item.avatarUrl,
                 network = s.item.network(s.roomId) ?: Network.forRoom(room, session.userId),
+                accountId = session.userId,
             )
         }
         ChatShortcuts.publishShareTargets(context, session.media, targets)

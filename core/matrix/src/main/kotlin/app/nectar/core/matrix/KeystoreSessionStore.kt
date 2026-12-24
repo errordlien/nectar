@@ -3,6 +3,7 @@ package app.nectar.core.matrix
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import app.nectar.core.matrix.accounts.Accounts
 import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -17,9 +18,13 @@ import javax.crypto.spec.GCMParameterSpec
  * File layout: [12-byte IV][ciphertext+tag]. Stored in noBackupFilesDir so
  * access tokens never leave the device via Auto Backup.
  */
-class KeystoreSessionStore(context: Context) : SessionStore {
+class KeystoreSessionStore(
+    context: Context,
+    /** The account's slot; see [Accounts]. */
+    slotId: String = Accounts.FIRST,
+) : SessionStore {
 
-    private val file = File(context.noBackupFilesDir, "session.bin")
+    private val file = File(context.noBackupFilesDir, if (slotId == Accounts.FIRST) FIRST_FILE else "$PREFIX$slotId$SUFFIX")
 
     @Synchronized
     override fun load(): StoredSession? {
@@ -70,11 +75,23 @@ class KeystoreSessionStore(context: Context) : SessionStore {
         return generator.generateKey()
     }
 
-    private companion object {
-        const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        const val KEY_ALIAS = "nectar_session_key"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
-        const val IV_LENGTH = 12
-        const val TAG_BITS = 128
+    companion object {
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val KEY_ALIAS = "nectar_session_key"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val IV_LENGTH = 12
+        private const val TAG_BITS = 128
+        private const val FIRST_FILE = "session.bin"
+        private const val PREFIX = "session-"
+        private const val SUFFIX = ".bin"
+
+        /** Slots with a saved session, the first account and then the others in the order they were added. */
+        fun savedSlots(context: Context): List<String> {
+            val names = context.noBackupFilesDir.list().orEmpty()
+            val others = names.filter { it.startsWith(PREFIX) && it.endsWith(SUFFIX) }
+                .map { it.removePrefix(PREFIX).removeSuffix(SUFFIX) }
+                .sorted()
+            return listOfNotNull(Accounts.FIRST.takeIf { FIRST_FILE in names }) + others
+        }
     }
 }

@@ -9,6 +9,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import app.nectar.core.matrix.accounts.ChatKey
 
 /**
  * Reply and mark-as-read from a message notification: inline in the phone's
@@ -20,6 +21,7 @@ class MessageActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val roomId = intent.getStringExtra(EXTRA_ROOM_ID) ?: return
+        val accountId = intent.getStringExtra(EXTRA_ACCOUNT_ID).orEmpty()
         val data = when (intent.action) {
             ACTION_REPLY -> {
                 val text = RemoteInput.getResultsFromIntent(intent)
@@ -31,12 +33,14 @@ class MessageActionReceiver : BroadcastReceiver() {
                 workDataOf(
                     MessageActionWorker.KEY_ACTION to MessageActionWorker.REPLY,
                     MessageActionWorker.KEY_ROOM_ID to roomId,
+                    MessageActionWorker.KEY_ACCOUNT_ID to accountId,
                     MessageActionWorker.KEY_TEXT to text,
                 )
             }
             ACTION_MARK_READ -> workDataOf(
                 MessageActionWorker.KEY_ACTION to MessageActionWorker.MARK_READ,
                 MessageActionWorker.KEY_ROOM_ID to roomId,
+                MessageActionWorker.KEY_ACCOUNT_ID to accountId,
             )
             else -> return
         }
@@ -47,7 +51,7 @@ class MessageActionReceiver : BroadcastReceiver() {
         // Replies each get their own job (two quick replies are two messages); mark-as-read collapses.
         if (intent.action == ACTION_MARK_READ) {
             WorkManager.getInstance(context)
-                .enqueueUniqueWork("mark-read:$roomId", ExistingWorkPolicy.REPLACE, request)
+                .enqueueUniqueWork("mark-read:${ChatKey(accountId, roomId).tag}", ExistingWorkPolicy.REPLACE, request)
         } else {
             WorkManager.getInstance(context).enqueue(request)
         }
@@ -57,6 +61,7 @@ class MessageActionReceiver : BroadcastReceiver() {
         const val ACTION_REPLY = "app.nectar.action.REPLY"
         const val ACTION_MARK_READ = "app.nectar.action.MARK_READ"
         const val EXTRA_ROOM_ID = "app.nectar.extra.ROOM_ID"
+        const val EXTRA_ACCOUNT_ID = "app.nectar.extra.ACCOUNT_ID"
         const val KEY_REPLY_TEXT = "app.nectar.REPLY_TEXT"
     }
 }
