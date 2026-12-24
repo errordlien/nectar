@@ -20,6 +20,7 @@ import app.nectar.core.matrix.push.MatrixPush
 import app.nectar.lock.AppLock
 import app.nectar.lock.LockableActivity
 import app.nectar.prefs.AppPrefs
+import app.nectar.push.BridgeAlertNotifier
 import app.nectar.push.GooglePush
 import app.nectar.push.MessageNotifier
 import app.nectar.push.PushManager
@@ -44,6 +45,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+
+/**
+ * Settings > Bridges was asked for from outside the UI. [signInTo] is a bridge
+ * id. Not a data class: tapping the same alert again is a new request.
+ */
+class BridgesRequest(val signInTo: String?)
 
 class NectarApplication : Application() {
 
@@ -78,6 +85,15 @@ class NectarApplication : Application() {
     lateinit var messageNotifier: MessageNotifier
         private set
 
+    /** Notifications for bridges that signed you out or stopped. */
+    lateinit var bridgeAlerts: BridgeAlertNotifier
+        private set
+
+    private fun clearNotifications(roomId: String) {
+        messageNotifier.clearRoom(roomId)
+        bridgeAlerts.clearRoom(roomId)
+    }
+
     /** Push registration (Google or UnifiedPush) and push handling. */
     lateinit var pushManager: PushManager
         private set
@@ -92,7 +108,7 @@ class NectarApplication : Application() {
         set(value) {
             // Coming back locked, the chat resumes for a moment before the lock screen takes its place.
             field = value.takeUnless { appLock.locked.value }
-            field?.let { messageNotifier.clearRoom(it) }
+            field?.let { clearNotifications(it) }
         }
 
     /** The other rooms merged into the visible conversation (a linked contact's other networks). */
@@ -100,7 +116,7 @@ class NectarApplication : Application() {
     var visibleLinkedRoomIds: Set<String> = emptySet()
         set(value) {
             field = if (appLock.locked.value) emptySet() else value
-            field.forEach { messageNotifier.clearRoom(it) }
+            field.forEach { clearNotifications(it) }
         }
 
     private val _roomRequests = Channel<String>(Channel.CONFLATED)
@@ -110,6 +126,16 @@ class NectarApplication : Application() {
 
     fun requestOpenRoom(roomId: String) {
         _roomRequests.trySend(roomId)
+    }
+
+    private val _bridgeRequests = Channel<BridgesRequest>(Channel.CONFLATED)
+
+    /** Tapped bridge alerts, waiting for the signed-in UI to open the bridges. */
+    val bridgeRequests: Flow<BridgesRequest> = _bridgeRequests.receiveAsFlow()
+
+    /** Opens the bridges, and starts signing in to [signInTo] if it's not null. */
+    fun requestBridges(signInTo: String?) {
+        _bridgeRequests.trySend(BridgesRequest(signInTo))
     }
 
     private val _shareRequests = Channel<IncomingShare>(Channel.CONFLATED)
@@ -161,12 +187,14 @@ class NectarApplication : Application() {
         matrixCalls = MatrixCallController(appScope, sessionController)
         callNotifier = CallNotifier(this, appScope, isInCall = { matrixCalls.current.value?.roomId == it })
         messageNotifier = MessageNotifier(this, hideContent = { prefs.state.value.hidesMessagesInNotifications })
+        bridgeAlerts = BridgeAlertNotifier(this)
         pushManager = PushManager(
             context = this,
             scope = appScope,
             sessions = sessionController,
             calls = callNotifier,
             messages = messageNotifier,
+            bridgeAlerts = bridgeAlerts,
             isRoomVisible = { it == visibleRoomId || it in visibleLinkedRoomIds },
         )
         appScope.launch {

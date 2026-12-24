@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,16 +57,19 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.nectar.BridgesRequest
 import app.nectar.core.matrix.honeycomb.BridgeLoginSession
 import app.nectar.core.matrix.honeycomb.BridgeWhoami
 import app.nectar.core.matrix.honeycomb.CookieCollector
 import app.nectar.core.matrix.honeycomb.Honeycomb
 import app.nectar.core.matrix.honeycomb.HoneycombBridge
+import app.nectar.core.matrix.honeycomb.LoginFlow
 import app.nectar.core.matrix.honeycomb.LoginState
 import app.nectar.core.matrix.honeycomb.LoginStep
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -79,10 +83,13 @@ private data class BridgeRow(val bridge: HoneycombBridge, val whoami: BridgeWhoa
  * server offers, the accounts connected to each, and logins without
  * leaving Nectar. Cookie logins (Messenger, Instagram, LinkedIn) open the
  * network's own sign-in page in [WebSignInActivity].
+ *
+ * [request] comes from a tapped bridge alert, and can name a bridge to start
+ * signing in to right away. [onRequestTaken] says it's been dealt with.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BridgesScreen(honeycomb: Honeycomb, onBack: () -> Unit) {
+fun BridgesScreen(honeycomb: Honeycomb, onBack: () -> Unit, request: BridgesRequest? = null, onRequestTaken: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var rows by remember { mutableStateOf<List<BridgeRow>?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -90,6 +97,25 @@ fun BridgesScreen(honeycomb: Honeycomb, onBack: () -> Unit) {
     var login by remember { mutableStateOf<BridgeLoginSession?>(null) }
     var confirmLogout by remember { mutableStateOf<Pair<HoneycombBridge, String>?>(null) }
 
+    fun connect(row: BridgeRow, flows: List<LoginFlow>) {
+        login = BridgeLoginSession(honeycomb, row.bridge, flows, scope) { _ ->
+            login = null
+            reload++
+        }
+    }
+
+    // The screen may already be open, with what it knew before the alert.
+    val currentRequest by rememberUpdatedState(request)
+    LaunchedEffect(request) {
+        val signInTo = request?.signInTo
+        val open = login
+        when {
+            request == null -> {}
+            open != null && (signInTo == null || open.bridge.id == signInTo) -> onRequestTaken()
+            open != null -> open.cancel() // which loads the list again
+            rows != null || loadError != null -> reload++
+        }
+    }
     LaunchedEffect(reload) {
         loadError = null
         try {
@@ -102,6 +128,18 @@ fun BridgesScreen(honeycomb: Honeycomb, onBack: () -> Unit) {
                     }
                 }.awaitAll()
             }
+            currentRequest?.signInTo?.let { wanted ->
+                val row = rows?.firstOrNull { it.bridge.id == wanted }
+                val accounts = row?.whoami?.accounts.orEmpty()
+                // Some ways to log in only renew an account the bridge still has.
+                val flows = row?.whoami?.flows.orEmpty().filter { accounts.isNotEmpty() || !it.reloginOnly }
+                // An account that's fine again, or a bridge that can't be reached, is for the list to show.
+                val signedOut = accounts.isEmpty() || accounts.any { it.state == LoginState.NeedsLogin }
+                if (row != null && login == null && signedOut && flows.isNotEmpty()) connect(row, flows)
+            }
+            if (currentRequest != null) onRequestTaken()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             loadError = e.message ?: "Couldn't reach Honeycomb"
         }
@@ -157,13 +195,7 @@ fun BridgesScreen(honeycomb: Honeycomb, onBack: () -> Unit) {
                 else -> list?.forEach { row ->
                     BridgeCard(
                         row,
-                        onConnect = { flowsOverride ->
-                            val flows = flowsOverride ?: row.whoami?.flows.orEmpty()
-                            login = BridgeLoginSession(honeycomb, row.bridge, flows, scope) { _ ->
-                                login = null
-                                reload++
-                            }
-                        },
+                        onConnect = { flows -> connect(row, flows ?: row.whoami?.flows.orEmpty()) },
                         onLogout = { account -> confirmLogout = row.bridge to account },
                     )
                 }
@@ -173,7 +205,7 @@ fun BridgesScreen(honeycomb: Honeycomb, onBack: () -> Unit) {
 }
 
 @Composable
-private fun BridgeCard(row: BridgeRow, onConnect: (flows: List<app.nectar.core.matrix.honeycomb.LoginFlow>?) -> Unit, onLogout: (String) -> Unit) {
+private fun BridgeCard(row: BridgeRow, onConnect: (flows: List<LoginFlow>?) -> Unit, onLogout: (String) -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(row.bridge.title, style = MaterialTheme.typography.titleMedium)

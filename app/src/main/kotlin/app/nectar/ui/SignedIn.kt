@@ -57,6 +57,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.nectar.core.matrix.AppState
+import app.nectar.BridgesRequest
 import app.nectar.NectarApplication
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.prefs.AppPrefs
@@ -198,6 +199,18 @@ fun SignedInRoot(
     LaunchedEffect(Unit) {
         (app as NectarApplication).roomRequests.collect { openRoom(it) }
     }
+    /** A tapped bridge alert, while the bridges it opened are on screen. */
+    var bridgesRequest by remember { mutableStateOf<BridgesRequest?>(null) }
+    LaunchedEffect(stack) { if (Route.BRIDGES !in stack) bridgesRequest = null }
+    LaunchedEffect(Unit) {
+        (app as NectarApplication).bridgeRequests.collect {
+            sharing?.discard()
+            sharing = null
+            forwarding = null
+            bridgesRequest = it
+            stack = listOf(Route.BRIDGES)
+        }
+    }
 
     // "Share via" Nectar: straight into the chat picked in Android's share
     // sheet, else our own picker first.
@@ -325,7 +338,12 @@ fun SignedInRoot(
                 }
                 top.startsWith("scheduled:") -> ScheduledScreen(session.scheduler, roomId = top.removePrefix("scheduled:"), onBack = ::pop)
                 top == Route.START -> StartChatScreen(session, onBack = ::pop, onOpenRoom = ::openRoom)
-                top == Route.BRIDGES -> BridgesScreen(session.honeycomb, onBack = ::pop)
+                top == Route.BRIDGES -> BridgesScreen(
+                    session.honeycomb,
+                    onBack = ::pop,
+                    request = bridgesRequest,
+                    onRequestTaken = { bridgesRequest = null },
+                )
                 top == Route.SHARE -> {
                     val share = sharing
                     if (share == null) {

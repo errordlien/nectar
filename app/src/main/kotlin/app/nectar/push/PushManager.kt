@@ -8,6 +8,7 @@ import android.os.PowerManager
 import app.nectar.BuildConfig
 import app.nectar.core.matrix.SessionController
 import app.nectar.calls.CallNotifier
+import app.nectar.core.matrix.honeycomb.BridgeAlert
 import app.nectar.core.matrix.push.MatrixPush
 import app.nectar.core.matrix.push.MessageRule
 import app.nectar.core.matrix.push.PushGateway
@@ -92,6 +93,7 @@ class PushManager(
     private val sessions: SessionController,
     private val calls: CallNotifier,
     private val messages: MessageNotifier,
+    private val bridgeAlerts: BridgeAlertNotifier,
     /** True for rooms on screen right now (one chat, or a linked contact's merged chat), which shouldn't notify. */
     private val isRoomVisible: (String) -> Boolean,
 ) {
@@ -165,6 +167,7 @@ class PushManager(
         GooglePush.setEnabled(false)
         prefs.edit().remove(KEY_ENDPOINT).remove(KEY_GATEWAY).remove(KEY_APP_ID).apply()
         messages.clearAll()
+        bridgeAlerts.clearAll()
         LowPriorityRooms.clear(context)
         _status.value = PushStatus.Idle
     }
@@ -472,6 +475,15 @@ class PushManager(
     }
 
     private fun show(notification: PushNotification, ownUserId: String?, lowPriority: Boolean) {
+        val alert = (notification as? PushNotification.Message)?.bridgeAlert
+        if (alert != null) {
+            messages.shownElsewhere(notification.roomId, notification.eventId)
+            // The end of a problem still updates its notification when the chat is open.
+            if (!isRoomVisible(notification.roomId) || alert.problem == BridgeAlert.Problem.Connected) {
+                bridgeAlerts.show(notification, alert, lowPriority)
+            }
+            return
+        }
         // Calls ring even in the open chat; messages there are already on screen.
         if (notification !is PushNotification.Call && isRoomVisible(notification.roomId)) return
         when (notification) {

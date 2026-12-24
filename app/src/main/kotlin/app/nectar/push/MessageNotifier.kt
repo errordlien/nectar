@@ -151,6 +151,25 @@ class MessageNotifier(
     }
 
     /**
+     * [eventId] gets a notification of another kind. Drops its placeholder, if
+     * it couldn't be loaded at first, and doesn't make one later.
+     */
+    @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
+    fun shownElsewhere(roomId: String, eventId: String) {
+        firstTime(eventId)
+        if (!manager.areNotificationsEnabled()) return
+        val existing = activeRoomNotification(roomId) ?: return
+        val style = roomStyle(existing, ownUserId = "")
+        if (!style.messages.removeAll { it.extras.getString(EXTRA_PLACEHOLDER_FOR) == eventId }) return
+        if (style.messages.isEmpty()) {
+            manager.cancel(messageTag(roomId), ID)
+            return
+        }
+        val shownIds = existing.extras.getStringArrayList(EXTRA_EVENT_IDS).orEmpty()
+        post(roomId, existing, style, shownIds, noisy = false, whenMillis = existing.`when`, person = null)
+    }
+
+    /**
      * A reply sent from the notification (shade or Android Auto): added to the
      * conversation as your own message, which also tells Android the reply went
      * through. Quiet, and never a new notification if it was swiped away.
