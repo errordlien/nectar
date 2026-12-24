@@ -13,11 +13,17 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.net.toUri
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withStarted
+import app.nectar.lock.LockCurtain
+import app.nectar.lock.LockGate
+import app.nectar.lock.LockableActivity
 import app.nectar.share.IncomingShares
 import app.nectar.ui.NectarApp
 import app.nectar.ui.NectarTheme
+import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), LockableActivity {
 
     private val controller get() = (application as NectarApplication).sessionController
 
@@ -35,14 +41,26 @@ class MainActivity : ComponentActivity() {
             handleShare(intent)
             askForNotifications()
         }
+        val lock = (application as NectarApplication).appLock
+        val curtain = LockCurtain(lock)
         setContent {
             LaunchedEffect(Unit) {
                 controller.browserRequests.collect { openInBrowser(it) }
             }
             NectarTheme {
-                NectarApp(controller)
+                LockGate(lock, curtain) { NectarApp(controller) }
             }
         }
+        curtain.attach(findViewById(android.R.id.content))
+    }
+
+    /** Every picker and permission page goes through here; the app lock lets you come back from those. */
+    @Deprecated("Deprecated in Java")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        // Plain startActivity() ends up here too, with a negative code.
+        if (requestCode >= 0) (application as NectarApplication).appLock.onLaunchForResult()
+        @Suppress("DEPRECATION")
+        super.startActivityForResult(intent, requestCode, options)
     }
 
     // launchMode="singleTask": the OAuth redirect comes back to this instance.
@@ -57,7 +75,10 @@ class MainActivity : ComponentActivity() {
     private fun handleShare(intent: Intent?) {
         if (!IncomingShares.isShare(intent)) return
         val app = application as NectarApplication
-        IncomingShares.parse(this, intent!!, app.appScope)?.let(app::requestShare)
+        IncomingShares.parse(this, intent!!, app.appScope)?.let { share ->
+            // Coming from the background, the app lock only decides once this screen has started.
+            lifecycleScope.launch { withStarted { app.requestShare(share) } }
+        }
         setIntent(Intent(this, MainActivity::class.java))
     }
 

@@ -1,10 +1,6 @@
 package app.nectar.ui
 
-import android.app.Activity
 import android.app.Application
-import android.content.Context
-import android.content.ContextWrapper
-import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,7 +39,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -168,7 +163,6 @@ fun SignedInRoot(
     val context = LocalContext.current
     val app = context.applicationContext as Application
     val prefs by AppPrefs.get(context).state.collectAsStateWithLifecycle()
-    ScreenSecurity(prefs.screenSecurity)
 
     var tab by rememberSaveable { mutableStateOf(Tab.Chats) }
     var stack by rememberSaveable { mutableStateOf(listOf<String>()) }
@@ -458,23 +452,6 @@ private fun TabIcon(t: Tab, selected: Boolean, count: Int) {
     BadgedBox(badge = { if (count > 0) Badge { Text(count.toString()) } }) {
         Icon(if (selected) t.selectedIcon else t.icon, contentDescription = null)
     }
-}
-
-/** Signal-style screen security: FLAG_SECURE while the setting is on. */
-@Composable
-private fun ScreenSecurity(enabled: Boolean) {
-    val activity = LocalContext.current.findActivity()
-    DisposableEffect(activity, enabled) {
-        val window = activity?.window
-        if (enabled) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
-    }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 /** Shown until the chat list is ready; offers sign-out if start-up failed. */

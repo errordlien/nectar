@@ -493,6 +493,30 @@ Nectar; the flow and SDK settings are ported from
 - Undecryptable messages show the SDK's UTD cause in plain words
   (`UtdReason`) with "Verify to decrypt" when verifying could help.
 
+## App lock (Android)
+
+`lock/` hides Nectar's screens until the phone's owner unlocks them (Settings > Privacy > App
+lock, off by default). It asks for the phone's own fingerprint, face, PIN, pattern or password
+through Android's prompt: `BiometricPrompt` from Android 11, the "confirm your PIN" screen before
+that. Nectar has no PIN of its own, so there's nothing to store or reset. It protects against
+someone holding your unlocked phone. It isn't encryption, and someone who knows the phone's PIN
+can open it.
+
+- `AppLock` decides when: on a cold start, and after the chosen time out of sight. Rotating
+  doesn't count. A picker Nectar opened itself gets two minutes. It's plain Kotlin, with tests.
+- `LockGate` takes the signed-in UI off the screen rather than covering it, because dialogs and
+  the picture viewer are separate windows that would sit on top of a cover. Notifications,
+  shortcuts and shares all enter through `MainActivity`, so a chat they ask for opens after
+  unlocking. `LockCurtain` stops the old screen from being drawn for a frame on the way back.
+- The recent apps preview is always hidden while the lock is on. Before Android 13 that blocks
+  screenshots as well.
+- Call screens aren't `LockableActivity`, so calls ring, can be answered and hand off to other
+  apps while locked. They show who's calling, never messages.
+- "Hide messages in notifications" replaces names and text with a count. It's separate and off by
+  default because Reply and Android Auto need the text.
+
+A new activity that shows chats or accounts must implement `LockableActivity` and show the lock.
+
 ## Post-quantum connections
 
 Every connection Nectar makes offers X25519MLKEM768, a post-quantum key exchange

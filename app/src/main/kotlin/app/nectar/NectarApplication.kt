@@ -1,7 +1,10 @@
 package app.nectar
 
+import android.app.Activity
 import android.app.Application
 import android.content.pm.ApplicationInfo
+import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import app.nectar.calls.CallNotifier
 import app.nectar.calls.CallRedirector
@@ -14,6 +17,9 @@ import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.core.matrix.SessionController
 import app.nectar.core.matrix.net.PostQuantumTls
 import app.nectar.core.matrix.push.MatrixPush
+import app.nectar.lock.AppLock
+import app.nectar.lock.LockableActivity
+import app.nectar.prefs.AppPrefs
 import app.nectar.push.GooglePush
 import app.nectar.push.MessageNotifier
 import app.nectar.push.PushManager
@@ -25,13 +31,16 @@ import app.nectar.translation.AutoTranslateRooms
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -73,20 +82,25 @@ class NectarApplication : Application() {
     lateinit var pushManager: PushManager
         private set
 
+    /** Hides Nectar's screens until the phone's owner unlocks them, if they turned that on. */
+    lateinit var appLock: AppLock
+        private set
+
     /** The conversation on screen while the app is resumed, so it doesn't notify. */
     @Volatile
     var visibleRoomId: String? = null
         set(value) {
-            field = value
-            value?.let { messageNotifier.clearRoom(it) }
+            // Coming back locked, the chat resumes for a moment before the lock screen takes its place.
+            field = value.takeUnless { appLock.locked.value }
+            field?.let { messageNotifier.clearRoom(it) }
         }
 
     /** The other rooms merged into the visible conversation (a linked contact's other networks). */
     @Volatile
     var visibleLinkedRoomIds: Set<String> = emptySet()
         set(value) {
-            field = value
-            value.forEach { messageNotifier.clearRoom(it) }
+            field = if (appLock.locked.value) emptySet() else value
+            field.forEach { messageNotifier.clearRoom(it) }
         }
 
     private val _roomRequests = Channel<String>(Channel.CONFLATED)
@@ -103,8 +117,18 @@ class NectarApplication : Application() {
     /** Things shared into Nectar from other apps ("Share via"), waiting for a chat. */
     val shareRequests: Flow<IncomingShare> = _shareRequests.receiveAsFlow()
 
+    private var pendingShare: Job? = null
+
+    /**
+     * Waits for the app lock. What's behind the lock screen is about to leave the screen,
+     * and would take the share with it: a share's files are only remembered, not saved.
+     */
     fun requestShare(share: IncomingShare) {
-        _shareRequests.trySend(share)
+        pendingShare?.cancel()
+        pendingShare = appScope.launch {
+            appLock.locked.first { !it }
+            _shareRequests.trySend(share)
+        }
     }
 
     override fun onCreate() {
@@ -112,6 +136,13 @@ class NectarApplication : Application() {
         val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         PostQuantumTls.install()?.let { Log.w("Nectar", "Post-quantum TLS is off for app requests", it) }
         MatrixPlatform.init(this, debug = debuggable)
+        val prefs = AppPrefs.get(this)
+        appLock = AppLock(
+            enabled = { prefs.state.value.appLock },
+            lockAfter = { prefs.state.value.lockAfter },
+            now = SystemClock::elapsedRealtime,
+        )
+        watchLockableScreens()
         GooglePush.init(this)
         deviceScheduler = WorkDeviceScheduler(this)
         sessionController = SessionController(
@@ -129,7 +160,7 @@ class NectarApplication : Application() {
         )
         matrixCalls = MatrixCallController(appScope, sessionController)
         callNotifier = CallNotifier(this, appScope, isInCall = { matrixCalls.current.value?.roomId == it })
-        messageNotifier = MessageNotifier(this)
+        messageNotifier = MessageNotifier(this, hideContent = { prefs.state.value.hidesMessagesInNotifications })
         pushManager = PushManager(
             context = this,
             scope = appScope,
@@ -154,6 +185,15 @@ class NectarApplication : Application() {
                 callNotifier.handled(it)
                 callNotifier.clearMissed(it)
             }
+        }
+        appScope.launch {
+            // Just turned on: what's already in the shade shouldn't go on showing messages.
+            prefs.state.map { it.hidesMessagesInNotifications }.distinctUntilChanged().filter { it }.collect {
+                messageNotifier.hideShown()
+            }
+        }
+        appScope.launch {
+            sessionController.state.collect { appLock.signedOut = it is AppState.LoggedOut }
         }
         appScope.launch {
             // The app icon's long-press menu shouldn't keep a signed-out account's chats.
@@ -181,4 +221,25 @@ class NectarApplication : Application() {
             }
         }
     }
+
+    private fun watchLockableScreens() = registerActivityLifecycleCallbacks(
+        object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) {
+                if (activity is LockableActivity) appLock.onStarted()
+            }
+
+            override fun onActivityResumed(activity: Activity) {
+                if (activity is LockableActivity) appLock.onResumed()
+            }
+
+            override fun onActivityStopped(activity: Activity) {
+                if (activity is LockableActivity) appLock.onStopped(activity.isChangingConfigurations)
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        },
+    )
 }
