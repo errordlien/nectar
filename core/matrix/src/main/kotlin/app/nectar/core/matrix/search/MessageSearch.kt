@@ -61,6 +61,8 @@ class MessageSearch internal constructor(
     private val files: SearchIndexFiles?,
     /** The rooms to search; null for every chat. */
     private val onlyIn: Set<String>? = null,
+    /** Whether the active profile shows a chat. */
+    private val shows: (RoomSummary) -> Boolean = { true },
 ) : AutoCloseable {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -265,9 +267,9 @@ class MessageSearch internal constructor(
         }
     }
 
-    /** The chat [roomId], or null if you've left it (the server also searches those). */
+    /** The chat [roomId], or null if you've left it (the server also searches those), or the profile doesn't show it. */
     private suspend fun joinedRoom(roomId: String): RoomSummary? = try {
-        client.getRoom(roomId)?.use { room -> if (room.membership() == Membership.JOINED) room.toSummary() else null }
+        client.getRoom(roomId)?.use { room -> if (room.membership() == Membership.JOINED) room.toSummary().takeIf(shows) else null }
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {

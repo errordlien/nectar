@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.honeycomb
 
+import app.nectar.core.matrix.profiles.BridgedAccount
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -104,8 +105,11 @@ data class LoginStep(
     }
 }
 
-/** One account someone has logged in to on a bridge. */
-data class BridgeAccount(val id: String, val name: String, val state: LoginState, val reason: String)
+/**
+ * One account someone has logged in to on a bridge. [sourceKey] is what profiles
+ * know it by (see [app.nectar.core.matrix.profiles.BridgedAccount]).
+ */
+data class BridgeAccount(val id: String, val name: String, val state: LoginState, val reason: String, val sourceKey: String? = null)
 
 enum class LoginState(val label: String) {
     Connected("Connected"),
@@ -118,7 +122,9 @@ enum class LoginState(val label: String) {
 /** `GET whoami`: the flows a bridge offers and who's logged in. */
 data class BridgeWhoami(val networkName: String?, val flows: List<LoginFlow>, val accounts: List<BridgeAccount>) {
     companion object {
-        fun parse(o: JSONObject): BridgeWhoami = BridgeWhoami(
+        fun parse(o: JSONObject): BridgeWhoami = parse(o, bot = o.optStringOrNull("bridge_bot"))
+
+        private fun parse(o: JSONObject, bot: String?) = BridgeWhoami(
             networkName = o.optJSONObject("network")?.optStringOrNull("displayname"),
             flows = o.optJSONArray("login_flows").objects().map {
                 LoginFlow(it.optString("id"), l10n(it.opt("name")), l10n(it.opt("description")), it.optBoolean("relogin_only"))
@@ -135,7 +141,7 @@ data class BridgeWhoami(val networkName: String?, val flows: List<LoginFlow>, va
                     profile?.optStringOrNull("email"),
                     l.optStringOrNull("name"),
                 ).firstOrNull { it.isNotBlank() } ?: l.optString("id")
-                BridgeAccount(l.optString("id"), name, loginState(event), reason)
+                BridgeAccount(l.optString("id"), name, loginState(event), reason, bot?.let { BridgedAccount.key(it, l.optString("id")) })
             },
         )
 

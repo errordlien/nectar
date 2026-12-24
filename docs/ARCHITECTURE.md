@@ -409,9 +409,18 @@ on de-Googled phones. Users switch in Settings → Notifications.
 gateway) and point the ntfy Android app at it; nothing else is needed. Synapse
 must be able to reach the gateway URL.
 
-**Not built yet:** quick reply
-and mark-as-read actions, conversation shortcuts/bubbles, multi-account
-instances.
+**Not built yet:** conversation bubbles.
+
+## Profiles
+
+`core/matrix/profiles/`. A profile is a named view of one Matrix account's chats; the profile switcher lists every profile of every signed-in account, so "a profile with a different Matrix login" is simply a profile of another `AccountSlot`.
+
+- **`ProfileSet`** (account data `app.nectar.profiles`): the profiles, and which of them show each *source*. A source not named there is shared by all, also by profiles added later. Chats are never assigned one by one, so new ones land in the right place.
+- **`ChatSources`**: a source is a bridged account (`<bridge bot>|<login id>`), a whole network (when the bridge doesn't say whose chat it is) or `matrix`. mautrix bridges keep a "personal filtering space" per login; `BridgeSpaces` finds those by their `m.bridge` state (which sliding sync doesn't bring, so over plain HTTP) and follows the spaces inside them. A chat no space has yet shows wherever any account of its network does, until the next look.
+- **`Profiles`**: one per `MatrixSession`. Which profile is active is this device's own choice, kept in the session's folder with the last known sources, so a cold or offline start hides the right chats at once.
+- `RoomListRepository.state`/`favourites`, `ContactDirectory`, `MessageSearch` and `MatrixSession.scheduled` only give what the active profile shows, so screens don't filter for themselves. `everyProfile` is the unfiltered list. Hiding happens on our side, so the whole chat list is loaded for a profile that hides something.
+- Notifications and calls arrive for every profile.
+- A group that two accounts on the same bridge are both in is one Matrix room, so it shows in both their profiles.
 
 ## Sharing into Nectar ("Share via")
 

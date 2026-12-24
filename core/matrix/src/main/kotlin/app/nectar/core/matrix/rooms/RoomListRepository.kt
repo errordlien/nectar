@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.rooms
 
+import app.nectar.core.matrix.profiles.ProfileView
 import app.nectar.core.matrix.timeline.TimelineMapper
 import app.nectar.core.matrix.util.ListDiff
 import app.nectar.core.matrix.util.apply
@@ -10,8 +11,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.matrix.rustcomponents.sdk.LatestEventValue
@@ -41,6 +47,8 @@ import uniffi.matrix_sdk_ui.RoomListFilterReadReceipts
  */
 class RoomListRepository internal constructor(
     private val roomListService: RoomListService,
+    /** What the active profile shows. */
+    private val view: StateFlow<ProfileView>,
 ) : AutoCloseable {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -59,10 +67,21 @@ class RoomListRepository internal constructor(
      * Favourite chats, most recent first, independent of [setFilter] so the
      * favourites row above the filter chips is always complete.
      */
-    val favourites: StateFlow<List<RoomSummary>> = _favourites.asStateFlow()
+    val favourites: StateFlow<List<RoomSummary>> by lazy {
+        combine(_favourites, view) { rooms, view -> rooms.filter(view::shows) }
+            .stateIn(scope, SharingStarted.Eagerly, emptyList())
+    }
 
     private val _state = MutableStateFlow(RoomListState())
-    val state: StateFlow<RoomListState> = _state.asStateFlow()
+
+    /** The chats the filter lets through, whether the active profile shows them or not. */
+    internal val everyProfile: StateFlow<RoomListState> = _state.asStateFlow()
+
+    /** The chats the active profile shows. */
+    val state: StateFlow<RoomListState> by lazy {
+        combine(_state, view) { list, view -> RoomListState(list.rooms.filter(view::shows), list.loaded && view.ready) }
+            .stateIn(scope, SharingStarted.Eagerly, RoomListState())
+    }
 
     private var filter = RoomFilter.All
     private var query = ""
@@ -77,6 +96,9 @@ class RoomListRepository internal constructor(
      */
     @Volatile private var loadAll = false
 
+    /** A profile that leaves chats out does that on our side too. */
+    private val needsAll get() = loadAll || view.value.hidesAnything
+
     private val updates = Channel<List<RoomListEntriesUpdate>>(Channel.UNLIMITED)
     private val favouriteUpdates = Channel<List<RoomListEntriesUpdate>>(Channel.UNLIMITED)
 
@@ -88,6 +110,7 @@ class RoomListRepository internal constructor(
                 _state.update { it.copy(rooms = rows.toList()) }
             }
         }
+        scope.launch { view.map { it.hidesAnything }.distinctUntilChanged().collect { fillIfLoadingAll() } }
         val list = roomListService.allRooms()
         roomList = list
         val loading = list.loadingState(object : RoomListLoadingStateListener {
@@ -175,7 +198,7 @@ class RoomListRepository internal constructor(
      * so enough calls to cover every room load them all; extra calls do nothing.
      */
     private fun fillIfLoadingAll() {
-        if (!loadAll) return
+        if (!needsAll) return
         val c = controller ?: return
         val max = maxRooms ?: return
         repeat(max / PAGE_SIZE + 1) { c.addOnePage() }
