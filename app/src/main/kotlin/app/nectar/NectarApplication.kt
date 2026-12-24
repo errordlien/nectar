@@ -19,6 +19,7 @@ import app.nectar.core.matrix.accounts.AccountSlot
 import app.nectar.core.matrix.accounts.Accounts
 import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.core.matrix.net.PostQuantumTls
+import app.nectar.core.matrix.profiles.ProfileSwitcher
 import app.nectar.lock.AppLock
 import app.nectar.lock.LockableActivity
 import app.nectar.prefs.AppPrefs
@@ -57,16 +58,19 @@ import kotlinx.coroutines.launch
 sealed interface OpenRequest {
     /** Null for whichever account is on screen. */
     val accountId: String?
+
+    /** The profile to open it in; null for whichever is on screen. */
+    val profileId: String? get() = null
 }
 
-class RoomRequest(val chat: ChatKey) : OpenRequest {
+class RoomRequest(val chat: ChatKey, override val profileId: String? = null) : OpenRequest {
     override val accountId get() = chat.accountId
 }
 
 /** Settings > Bridges. [signInTo] is a bridge id to start signing in to. */
 class BridgesRequest(override val accountId: String?, val signInTo: String?) : OpenRequest
 
-class ShareRequest(override val accountId: String?, val share: IncomingShare) : OpenRequest
+class ShareRequest(override val accountId: String?, val share: IncomingShare, override val profileId: String? = null) : OpenRequest
 
 class NectarApplication : Application() {
 
@@ -76,6 +80,10 @@ class NectarApplication : Application() {
     // Manual DI for now; swap for Metro/Hilt once there's more than one graph node.
     /** Every signed-in account; all of them stay connected. */
     lateinit var accounts: Accounts
+        private set
+
+    /** The profiles of all those accounts, and which one is on screen. */
+    lateinit var profiles: ProfileSwitcher
         private set
 
     /** On-device fallback for send-later (WorkManager + exact alarms). */
@@ -143,9 +151,9 @@ class NectarApplication : Application() {
 
     private val _requests = MutableStateFlow<OpenRequest?>(null)
 
-    /** What [accountId]'s screens have been asked to open. Say so with [requestTaken] once it's open. */
-    fun requestsFor(accountId: String): Flow<OpenRequest> =
-        _requests.filterNotNull().filter { it.accountId == null || it.accountId == accountId }
+    /** What this profile's screens have been asked to open. Say so with [requestTaken] once it's open. */
+    fun requestsFor(accountId: String, profileId: String): Flow<OpenRequest> = _requests.filterNotNull()
+        .filter { (it.accountId == null || it.accountId == accountId) && (it.profileId == null || it.profileId == profileId) }
 
     fun requestTaken(request: OpenRequest) {
         _requests.compareAndSet(request, null)
@@ -168,7 +176,7 @@ class NectarApplication : Application() {
     /** Opens a chat. Without [accountId], in whichever account has it. */
     fun requestOpenRoom(roomId: String, accountId: String?) = request {
         val account = accountId?.ifEmpty { null } ?: accounts.whoHas(roomId)?.userId
-        account?.let { RoomRequest(ChatKey(it, roomId)) }
+        account?.let { ChatKey(it, roomId) }?.let { RoomRequest(it, profiles.reveal(it)) }
     }
 
     /**
@@ -188,7 +196,8 @@ class NectarApplication : Application() {
     fun requestShare(share: IncomingShare) = request {
         appLock.locked.first { !it }
         // Without a chat picked in the share sheet, the account on screen offers its own.
-        ShareRequest(share.roomId?.let { accounts.whoHas(it)?.userId }, share)
+        val chat = share.roomId?.let { roomId -> accounts.whoHas(roomId)?.userId?.let { ChatKey(it, roomId) } }
+        ShareRequest(chat?.accountId, share, chat?.let { profiles.reveal(it) })
     }
 
     override fun onCreate() {
@@ -228,6 +237,12 @@ class NectarApplication : Application() {
             )
             AccountSlot(slotId, controller)
         }
+        profiles = ProfileSwitcher(
+            accounts,
+            loadPending = { saved.getString("name:$it", null) },
+            savePending = { slotId, pending -> saved.edit().putString("name:$slotId", pending).apply() },
+        )
+        appScope.launch { profiles.nameNewAccounts() }
         matrixCalls = MatrixCallController(appScope, accounts)
         callNotifier = CallNotifier(this, appScope, isInCall = { matrixCalls.current.value?.chat == it })
         messageNotifier = MessageNotifier(this, hideContent = { prefs.state.value.hidesNotificationText(appLock.isClosed) })
@@ -239,6 +254,7 @@ class NectarApplication : Application() {
             calls = callNotifier,
             messages = messageNotifier,
             bridgeAlerts = bridgeAlerts,
+            profileOf = profiles::labelFor,
             isChatVisible = { it == visibleChat || it in visibleLinkedChats },
         )
         appScope.launch {

@@ -58,10 +58,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.nectar.BridgesRequest
+import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.honeycomb.BridgeLoginSession
 import app.nectar.core.matrix.honeycomb.BridgeWhoami
 import app.nectar.core.matrix.honeycomb.CookieCollector
-import app.nectar.core.matrix.honeycomb.Honeycomb
 import app.nectar.core.matrix.honeycomb.HoneycombBridge
 import app.nectar.core.matrix.honeycomb.LoginFlow
 import app.nectar.core.matrix.honeycomb.LoginState
@@ -89,8 +89,15 @@ private data class BridgeRow(val bridge: HoneycombBridge, val whoami: BridgeWhoa
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BridgesScreen(honeycomb: Honeycomb, onBack: () -> Unit, request: BridgesRequest? = null, onRequestTaken: () -> Unit = {}) {
+fun BridgesScreen(session: MatrixSession, onBack: () -> Unit, request: BridgesRequest? = null, onRequestTaken: () -> Unit = {}) {
+    val honeycomb = session.honeycomb
     val scope = rememberCoroutineScope()
+    val profiles by session.profiles.view.collectAsState()
+    val accountName = session.account.profile.collectAsState().value.name
+    /** The accounts a bridge had when a login on it began, to spot the new one. */
+    var before by remember { mutableStateOf<Pair<String, Set<String>>?>(null) }
+    /** Just connected: which profiles should show it? */
+    var assign by remember { mutableStateOf<Pair<String, String>?>(null) }
     var rows by remember { mutableStateOf<List<BridgeRow>?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableStateOf(0) }
@@ -98,6 +105,7 @@ fun BridgesScreen(honeycomb: Honeycomb, onBack: () -> Unit, request: BridgesRequ
     var confirmLogout by remember { mutableStateOf<Pair<HoneycombBridge, String>?>(null) }
 
     fun connect(row: BridgeRow, flows: List<LoginFlow>) {
+        before = row.bridge.id to row.whoami?.accounts.orEmpty().mapNotNullTo(HashSet()) { it.sourceKey }
         login = BridgeLoginSession(honeycomb, row.bridge, flows, scope) { _ ->
             login = null
             reload++
@@ -128,6 +136,15 @@ fun BridgesScreen(honeycomb: Honeycomb, onBack: () -> Unit, request: BridgesRequ
                     }
                 }.awaitAll()
             }
+            before?.let { (bridge, had) ->
+                before = null
+                val row = rows?.firstOrNull { it.bridge.id == bridge }
+                val new = row?.whoami?.accounts.orEmpty().firstOrNull { it.sourceKey != null && it.sourceKey !in had }
+                if (new != null) {
+                    if (session.profiles.view.value.set.profiles.size > 1) assign = new.sourceKey!! to "${row!!.bridge.title} ${new.name}"
+                    scope.launch { session.profiles.refreshSources() }
+                }
+            }
             currentRequest?.signInTo?.let { wanted ->
                 val row = rows?.firstOrNull { it.bridge.id == wanted }
                 val accounts = row?.whoami?.accounts.orEmpty()
@@ -149,6 +166,21 @@ fun BridgesScreen(honeycomb: Honeycomb, onBack: () -> Unit, request: BridgesRequ
     if (active != null) {
         LoginPane(active)
         return
+    }
+
+    assign?.let { (source, label) ->
+        val here = profiles.profile
+        fun showIn(only: Set<String>) {
+            assign = null
+            scope.launch { runCatching { session.profiles.showOnlyIn(source, only) }.onFailure { loadError = "Couldn't save the profile: ${it.message}" } }
+        }
+        AlertDialog(
+            onDismissRequest = { assign = null },
+            title = { Text("Which profiles should show it?") },
+            text = { Text("$label is connected. You can change this later under Profiles.") },
+            confirmButton = { TextButton(onClick = { showIn(setOf(here.id)) }) { Text("Only ${here.name.ifBlank { accountName }}") } },
+            dismissButton = { TextButton(onClick = { assign = null }) { Text("Every profile") } },
+        )
     }
 
     confirmLogout?.let { (bridge, account) ->
@@ -195,6 +227,10 @@ fun BridgesScreen(honeycomb: Honeycomb, onBack: () -> Unit, request: BridgesRequ
                 else -> list?.forEach { row ->
                     BridgeCard(
                         row,
+                        shownIn = { key ->
+                            val set = profiles.set
+                            if (set.profiles.size < 2) null else set.profilesFor(key).joinToString { it.name.ifBlank { accountName } }
+                        },
                         onConnect = { flows -> connect(row, flows ?: row.whoami?.flows.orEmpty()) },
                         onLogout = { account -> confirmLogout = row.bridge to account },
                     )
@@ -205,7 +241,7 @@ fun BridgesScreen(honeycomb: Honeycomb, onBack: () -> Unit, request: BridgesRequ
 }
 
 @Composable
-private fun BridgeCard(row: BridgeRow, onConnect: (flows: List<LoginFlow>?) -> Unit, onLogout: (String) -> Unit) {
+private fun BridgeCard(row: BridgeRow, shownIn: (sourceKey: String) -> String?, onConnect: (flows: List<LoginFlow>?) -> Unit, onLogout: (String) -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(row.bridge.title, style = MaterialTheme.typography.titleMedium)
@@ -226,6 +262,9 @@ private fun BridgeCard(row: BridgeRow, onConnect: (flows: List<LoginFlow>?) -> U
                             color = tone,
                             style = MaterialTheme.typography.bodySmall,
                         )
+                        a.sourceKey?.let(shownIn)?.let {
+                            Text("Shown in $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                     if (a.state == LoginState.NeedsLogin) {
                         TextButton(onClick = { onConnect(row.whoami?.flows) }) { Text("Log in again") }

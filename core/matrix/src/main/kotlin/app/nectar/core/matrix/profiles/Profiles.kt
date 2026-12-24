@@ -161,6 +161,9 @@ class Profiles internal constructor(
 
     suspend fun edit(profileId: String, name: String, color: Int) = update { it.edit(profileId, name, color) }
 
+    /** Names the profile an account starts with, unless it already has profiles. */
+    internal suspend fun nameFirst(name: String, color: Int) = update { if (it == ProfileSet()) it.edit(ProfileSet.DEFAULT.id, name, color) else it }
+
     suspend fun remove(profileId: String) = update { it.remove(profileId) }
 
     suspend fun setShown(source: String, profileId: String, shown: Boolean) = update { it.setShown(source, profileId, shown) }

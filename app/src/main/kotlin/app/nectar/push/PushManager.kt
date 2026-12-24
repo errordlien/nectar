@@ -101,6 +101,8 @@ class PushManager(
     private val calls: CallNotifier,
     private val messages: MessageNotifier,
     private val bridgeAlerts: BridgeAlertNotifier,
+    /** The name of the profile a chat is in, when that's worth saying. */
+    private val profileOf: suspend (ChatKey) -> String?,
     /** True for chats on screen right now (one chat, or a linked contact's merged chat), which shouldn't notify. */
     private val isChatVisible: (ChatKey) -> Boolean,
 ) {
@@ -474,7 +476,9 @@ class PushManager(
         }
         notification ?: return
         val lowPriority = isLowPriority(push, notification.roomId)
-        withContext(Dispatchers.Main) { show(notification, push?.userId ?: slot.userId.orEmpty(), lowPriority) }
+        val accountId = push?.userId ?: slot.userId.orEmpty()
+        val profile = profileLabel(accountId, notification.roomId)
+        withContext(Dispatchers.Main) { show(notification, accountId, lowPriority, profile) }
     }
 
     /**
@@ -482,6 +486,9 @@ class PushManager(
      * silent section. Asks the session's store when it's ready (and remembers
      * the answer), otherwise uses what was last remembered.
      */
+    private suspend fun profileLabel(accountId: String, roomId: String): String? =
+        withTimeoutOrNull(LOW_PRIORITY_LOOKUP_MS) { profileOf(ChatKey(accountId, roomId)) }
+
     private suspend fun isLowPriority(push: MatrixPush?, roomId: String): Boolean {
         val known = push?.let { withTimeoutOrNull(LOW_PRIORITY_LOOKUP_MS) { it.isLowPriority(roomId) } }
         if (known != null) {
@@ -515,13 +522,15 @@ class PushManager(
                         }
                     }
                     // Looking up the room's tag is a store read, so it runs off the SDK's callback thread.
-                    scope.launch { show(notification, push.userId, isLowPriority(push, notification.roomId)) }
+                    scope.launch {
+                        show(notification, push.userId, isLowPriority(push, notification.roomId), profileLabel(push.userId, notification.roomId))
+                    }
                 }
             }
         }
     }
 
-    private fun show(notification: PushNotification, accountId: String, lowPriority: Boolean) {
+    private fun show(notification: PushNotification, accountId: String, lowPriority: Boolean, profile: String?) {
         val chat = ChatKey(accountId, notification.roomId)
         val alert = (notification as? PushNotification.Message)?.bridgeAlert
         if (alert != null) {
@@ -536,9 +545,9 @@ class PushManager(
         if (notification !is PushNotification.Call && isChatVisible(chat)) return
         when (notification) {
             is PushNotification.Call -> calls.onSignal(notification.signal)
-            is PushNotification.Message -> messages.show(notification, accountId, lowPriority)
+            is PushNotification.Message -> messages.show(notification, accountId, lowPriority, profile)
             is PushNotification.Invite -> messages.showInvite(notification, accountId)
-            is PushNotification.Fallback -> messages.showFallback(chat, notification.eventId, lowPriority)
+            is PushNotification.Fallback -> messages.showFallback(chat, notification.eventId, lowPriority, profile)
         }
     }
 

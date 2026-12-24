@@ -1,5 +1,6 @@
 package app.nectar.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -41,37 +42,49 @@ import app.nectar.core.matrix.LoginStep
 import app.nectar.core.matrix.SessionController
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.accounts.Accounts
+import app.nectar.core.matrix.profiles.ProfileSwitcher
 import app.nectar.ui.components.cutoutPadding
 import app.nectar.ui.components.readableWidth
 import app.nectar.ui.security.SecurityGate
 
 @Composable
-fun NectarApp(accounts: Accounts) {
+fun NectarApp(accounts: Accounts, profiles: ProfileSwitcher) {
     val slot by accounts.current.collectAsStateWithLifecycle()
     // Nothing on screen may carry over from one account to another.
-    key(slot.id) { AccountContent(slot.controller) }
+    key(slot.id) { AccountContent(slot.controller, adding = if (accounts.canCancelAdd()) profiles else null, slot.id) }
 }
 
 @Composable
-private fun AccountContent(controller: SessionController) {
+private fun AccountContent(controller: SessionController, adding: ProfileSwitcher?, slotId: String) {
     val state by controller.state.collectAsStateWithLifecycle()
     val session by controller.session.collectAsStateWithLifecycle()
     Surface(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().cutoutPadding()) { AppContent(controller, state, session) }
+        Box(Modifier.fillMaxSize().cutoutPadding()) { AppContent(controller, state, session, adding, slotId) }
     }
 }
 
 @Composable
-private fun AppContent(controller: SessionController, state: AppState, session: MatrixSession?) {
+private fun AppContent(
+    controller: SessionController,
+    state: AppState,
+    session: MatrixSession?,
+    /** Set while others are signed in, so there's a way back from the sign-in screen. */
+    adding: ProfileSwitcher?,
+    slotId: String,
+) {
     (state as? AppState.LoggedIn)?.let {
         // Signed-in screens use Scaffold, which handles insets itself.
         val signedIn = @Composable {
-            SignedInRoot(
-                it,
-                session,
-                onLogout = { force -> controller.logout(force) },
-                onDismissLogoutWarning = controller::dismissLogoutWarning,
-            )
+            val profile = session?.profiles?.view?.collectAsStateWithLifecycle()?.value?.profile
+            // Nor from one profile to another.
+            key(profile?.id) {
+                SignedInRoot(
+                    it,
+                    session,
+                    onLogout = { force -> controller.logout(force) },
+                    onDismissLogoutWarning = controller::dismissLogoutWarning,
+                )
+            }
         }
         // Verification / recovery prompts (encrypted messages can't decrypt without them).
         val active = session
@@ -89,6 +102,8 @@ private fun AppContent(controller: SessionController, state: AppState, session: 
             AppState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             is AppState.LoggedOut -> LoginScreen(
                 state = s,
+                title = adding?.pendingName(slotId)?.let { "Sign in for $it" } ?: "Nectar",
+                onLeave = adding?.let { it::cancelAdd },
                 onDiscover = controller::discover,
                 onChangeServer = controller::changeServer,
                 onPasswordLogin = controller::loginWithPassword,
@@ -105,6 +120,9 @@ private fun AppContent(controller: SessionController, state: AppState, session: 
 @Composable
 fun LoginScreen(
     state: AppState.LoggedOut,
+    title: String = "Nectar",
+    /** Back to the accounts already signed in; null when there are none. */
+    onLeave: (() -> Unit)? = null,
     onDiscover: (server: String) -> Unit,
     onChangeServer: () -> Unit,
     onPasswordLogin: (username: String, password: String) -> Unit,
@@ -113,13 +131,14 @@ fun LoginScreen(
     onReopenBrowser: () -> Unit,
     onCancelOauth: () -> Unit,
 ) {
+    BackHandler(enabled = onLeave != null) { onLeave?.invoke() }
     Column(
         Modifier
             .readableWidth(480.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Nectar", style = MaterialTheme.typography.displaySmall)
+        Text(title, style = MaterialTheme.typography.displaySmall)
         when (val step = state.step) {
             LoginStep.ChooseServer -> ServerStep(state.busy, onDiscover)
             is LoginStep.ChooseMethod -> MethodStep(step, state.busy, onChangeServer, onPasswordLogin, onOauthLogin, onSsoLogin)
@@ -128,6 +147,7 @@ fun LoginScreen(
         state.error?.let {
             Text(it, color = MaterialTheme.colorScheme.error)
         }
+        if (onLeave != null) TextButton(onClick = onLeave) { Text("Go back without signing in") }
     }
 }
 

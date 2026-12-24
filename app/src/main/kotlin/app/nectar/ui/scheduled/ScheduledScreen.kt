@@ -43,7 +43,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import app.nectar.core.matrix.scheduling.MessageScheduler
+import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.scheduling.ScheduledMessage
 import app.nectar.scheduling.WorkDeviceScheduler
 import kotlin.coroutines.cancellation.CancellationException
@@ -55,8 +55,10 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScheduledScreen(scheduler: MessageScheduler, roomId: String?, onBack: (() -> Unit)?) {
-    val all by scheduler.messages.collectAsStateWithLifecycle()
+fun ScheduledScreen(session: MatrixSession, roomId: String?, onBack: (() -> Unit)?) {
+    val scheduler = session.scheduler
+    // One chat's, or those of the profile on screen.
+    val all by (if (roomId == null) session.scheduled else scheduler.messages).collectAsStateWithLifecycle(emptyList())
     val messages = if (roomId == null) all else all.filter { it.roomId == roomId }
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }

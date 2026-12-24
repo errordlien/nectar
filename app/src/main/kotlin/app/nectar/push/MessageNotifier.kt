@@ -73,7 +73,7 @@ class MessageNotifier(
     }
 
     @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
-    fun show(message: PushNotification.Message, accountId: String, lowPriority: Boolean = false) {
+    fun show(message: PushNotification.Message, accountId: String, lowPriority: Boolean = false, profile: String? = null) {
         if (!manager.areNotificationsEnabled()) return
         val chat = ChatKey(accountId, message.roomId)
         val existing = activeRoomNotification(chat)
@@ -132,7 +132,7 @@ class MessageNotifier(
      * placeholder's place.
      */
     @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
-    fun showFallback(chat: ChatKey, eventId: String, lowPriority: Boolean = false) {
+    fun showFallback(chat: ChatKey, eventId: String, lowPriority: Boolean = false, profile: String? = null) {
         if (!manager.areNotificationsEnabled()) return
         // Not recorded as shown: the real message may still arrive by sync and should replace this.
         if (synchronized(this) { recentKey(chat, eventId) in recent }) return
@@ -144,7 +144,7 @@ class MessageNotifier(
         val placeholder = NotificationCompat.MessagingStyle.Message("Open Nectar to read it", now, PLACEHOLDER_SENDER)
         placeholder.extras.putString(EXTRA_PLACEHOLDER_FOR, eventId)
         style.addMessage(placeholder)
-        post(chat, existing, style, shownIds, noisy = true, whenMillis = now, person = null, lowPriority = lowPriority, unrecorded = 1)
+        post(chat, existing, style, shownIds, noisy = true, whenMillis = now, person = null, lowPriority = lowPriority, unrecorded = 1, profile = profile)
     }
 
     /**
@@ -257,6 +257,8 @@ class MessageNotifier(
         lowPriority: Boolean = false,
         /** New messages that aren't in [eventIds], for the count when content is hidden. */
         unrecorded: Int = 0,
+        /** The profile the chat is in, to say so; by default what the notification says already. */
+        profile: String? = existing?.extras?.getString(EXTRA_PROFILE),
     ) {
         val hidden = hideContent()
         // Android keeps at most this many; older ones roll off only past it.
@@ -283,6 +285,7 @@ class MessageNotifier(
             .setContentIntent(openRoom(chat))
             .apply {
                 if (!hidden) {
+                    setSubText(profile)
                     addAction(replyAction(chat))
                     addInvisibleAction(markReadAction(chat))
                     person?.let(::addPerson)
@@ -292,6 +295,7 @@ class MessageNotifier(
                 Bundle().apply {
                     putStringArrayList(EXTRA_EVENT_IDS, ArrayList(eventIds.takeLast(MAX_IDS)))
                     putBoolean(EXTRA_HIDDEN, hidden)
+                    putString(EXTRA_PROFILE, profile)
                 },
             )
             .build()
@@ -411,6 +415,7 @@ class MessageNotifier(
         const val INVITE_PREFIX = "invite:"
         const val EXTRA_EVENT_IDS = "app.nectar.EVENT_IDS"
         const val EXTRA_HIDDEN = "app.nectar.HIDDEN"
+        const val EXTRA_PROFILE = "app.nectar.PROFILE"
         const val EXTRA_PLACEHOLDER_FOR = "app.nectar.PLACEHOLDER_FOR"
 
         /** Android's own cap on messages kept in one conversation notification. */
