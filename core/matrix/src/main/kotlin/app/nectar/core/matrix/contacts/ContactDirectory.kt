@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.contacts
 
+import app.nectar.core.matrix.profiles.ProfileView
 import app.nectar.core.matrix.rooms.RoomHero
 import app.nectar.core.matrix.rooms.RoomListRepository
 import app.nectar.core.matrix.rooms.RoomSummary
@@ -38,6 +39,8 @@ class ContactDirectory internal constructor(
     private val client: Client,
     private val rooms: RoomListRepository,
     ownUserId: String,
+    /** What the active profile shows: people you only know in another one stay out. */
+    private val view: StateFlow<ProfileView>,
 ) : AutoCloseable {
 
     private val ownServer = splitUserId(ownUserId)?.second
@@ -91,7 +94,7 @@ class ContactDirectory internal constructor(
             }
         }
         scope.launch {
-            rooms.state.collect { list ->
+            rooms.everyProfile.collect { list ->
                 // Heroless rooms stay in as candidates until the member lookup
                 // (in enrich) says who they're with, or that they're a group.
                 val (dms, others) = list.rooms.partition { it.dmPartner != null || it.needsMemberLookup }
@@ -127,7 +130,8 @@ class ContactDirectory internal constructor(
             }
         }
         scope.launch {
-            combine(dmRooms, profiles, bridges, decisions, memberPartners) { dms, profiles, bridges, decisions, partners ->
+            val shown = combine(dmRooms, view) { dms, view -> dms.filterValues(view::shows) }
+            combine(shown, profiles, bridges, decisions, memberPartners) { dms, profiles, bridges, decisions, partners ->
                 if (decisions == null) return@combine ContactsState(loaded = false)
                 ContactGraph.build(identities(dms.values, profiles, bridges, partners), decisions)
             }

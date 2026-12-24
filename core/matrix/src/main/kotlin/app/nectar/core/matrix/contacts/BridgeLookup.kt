@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.contacts
 
+import app.nectar.core.matrix.profiles.AccountSpace
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -43,6 +44,14 @@ internal class BridgeLookup(private val client: Client) {
 
     suspend fun roomBridge(roomId: String): Lookup<RoomBridge> =
         get("/_matrix/client/v3/rooms/${encode(roomId)}/state") { body -> parseRoomBridge(JSONArray(body)) }
+
+    /** Whether [roomId] is the space a bridge keeps one of your accounts' chats in. */
+    suspend fun accountSpace(roomId: String): Lookup<AccountSpace> =
+        get("/_matrix/client/v3/rooms/${encode(roomId)}/state/m.bridge") { body -> parseAccountSpace(JSONObject(body)) }
+
+    /** The rooms and spaces directly in the space [roomId]. */
+    suspend fun spaceChildren(roomId: String): Lookup<Set<String>> =
+        get("/_matrix/client/v3/rooms/${encode(roomId)}/state") { body -> parseSpaceChildren(JSONArray(body)) }
 
     private suspend fun <T> get(path: String, parse: (String) -> T?): Lookup<T> = withContext(Dispatchers.IO) {
         val session = try {
@@ -106,6 +115,26 @@ internal class BridgeLookup(private val client: Client) {
                     json.optBoolean("com.beeper.bridge.is_network_bot", false),
             )
         }
+
+        /** Null for the bridge info of anything but a personal space (bridgev2's `spaceBridgeInfo`). */
+        fun parseAccountSpace(content: JSONObject): AccountSpace? {
+            val channel = content.optJSONObject("channel") ?: return null
+            if (channel.optString("id") != "__personal_filtering_space__") return null
+            val protocol = content.optJSONObject("protocol")
+            val network = Network.fromBridgeId(protocol?.optString("id")) ?: Network.Unknown
+            return AccountSpace(
+                bridgeBot = content.optString("bridgebot").ifBlank { return null },
+                loginId = channel.optString("fi.mau.receiver").ifBlank { return null },
+                network = network,
+                networkName = protocol?.optString("displayname").orEmpty().ifBlank { network.label },
+            )
+        }
+
+        fun parseSpaceChildren(state: JSONArray): Set<String> = (0 until state.length())
+            .mapNotNull { state.optJSONObject(it) }
+            // Taking a room out of a space leaves an event without servers behind.
+            .filter { it.optString("type") == "m.space.child" && (it.optJSONObject("content")?.optJSONArray("via")?.length() ?: 0) > 0 }
+            .mapTo(LinkedHashSet()) { it.optString("state_key") }
 
         /** Picks the bridge info out of a full room state array, or null if it isn't a portal. */
         fun parseRoomBridge(state: JSONArray): RoomBridge? {

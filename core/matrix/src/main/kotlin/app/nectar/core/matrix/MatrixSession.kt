@@ -4,14 +4,19 @@ import app.nectar.core.matrix.account.Account
 import app.nectar.core.matrix.calls.CallPowerLevels
 import app.nectar.core.matrix.calls.CallWatcher
 import app.nectar.core.matrix.calls.MatrixCalls
+import app.nectar.core.matrix.contacts.BridgeLookup
 import app.nectar.core.matrix.contacts.ContactDirectory
 import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.media.MediaLoader
 import app.nectar.core.matrix.pins.PinStore
+import app.nectar.core.matrix.profiles.BridgeSpaces
+import app.nectar.core.matrix.profiles.Profile
+import app.nectar.core.matrix.profiles.Profiles
 import app.nectar.core.matrix.rooms.RoomController
 import app.nectar.core.matrix.rooms.RoomListRepository
 import app.nectar.core.matrix.scheduling.DeviceScheduler
 import app.nectar.core.matrix.scheduling.MessageScheduler
+import app.nectar.core.matrix.scheduling.ScheduledMessage
 import app.nectar.core.matrix.search.ChatSearch
 import app.nectar.core.matrix.search.MessageSearch
 import app.nectar.core.matrix.search.SearchIndexFiles
@@ -28,6 +33,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientException
@@ -55,6 +62,9 @@ import uniffi.matrix_sdk_base.EncryptionState
 class MatrixSession private constructor(
     private val client: Client,
     val rooms: RoomListRepository,
+    /** This account's profiles, and which chats each shows. [rooms], [contacts] and [search] follow the active one. */
+    val profiles: Profiles,
+    private val scope: CoroutineScope,
     /** Send-later queue for this account. */
     val scheduler: MessageScheduler,
     searchIndexFiles: SearchIndexFiles?,
@@ -68,7 +78,7 @@ class MatrixSession private constructor(
     val media = MediaLoader(client)
 
     /** People merged across bridges, plus merge suggestions. */
-    val contacts = ContactDirectory(client, rooms, userId)
+    val contacts = ContactDirectory(client, rooms, userId, profiles.view)
 
     /** Incoming calls: bridged call notices to redirect, and Matrix rings to answer. */
     val calls = CallWatcher(userId)
@@ -77,7 +87,7 @@ class MatrixSession private constructor(
     val matrixCalls = MatrixCalls(client, rooms, userId)
 
     /** Finds messages by what they say, in every chat. */
-    val search = MessageSearch(client, userId, searchIndexFiles)
+    val search = MessageSearch(client, userId, searchIndexFiles, shows = { profiles.view.value.shows(it) })
 
     /** Your own profile, blocked users, and the user directory. */
     val account = Account(client)
@@ -85,7 +95,6 @@ class MatrixSession private constructor(
     /** Honeycomb's API, on servers that run it: bridge logins from inside Nectar. */
     val honeycomb = Honeycomb(client, userId)
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val pins = PinStore(client::accountData, client::setAccountData, scope)
     private var sendQueueHandle: TaskHandle? = null
     private val pendingReenables = ConcurrentHashMap<String, Job>()
@@ -219,6 +228,26 @@ class MatrixSession private constructor(
     /** Whether this account is in [roomId], or invited to it. */
     fun hasRoom(roomId: String): Boolean = runCatching { client.getRoom(roomId)?.use { true } }.getOrNull() == true
 
+    /** Messages waiting to be sent in the chats the active profile shows. */
+    val scheduled: Flow<List<ScheduledMessage>> = combine(scheduler.messages, profiles.view) { waiting, view ->
+        if (!view.hidesAnything) return@combine waiting
+        val shown = rooms.summaries(waiting.map { it.roomId }.distinct()).filter(view::shows).mapTo(HashSet()) { it.roomId }
+        waiting.filter { it.roomId in shown }
+    }
+
+    /** Puts one of the profiles on screen on this device. */
+    fun selectProfile(profileId: String) {
+        search.setQuery("")
+        profiles.select(profileId)
+    }
+
+    /** The profiles that show [roomId]; every one if that can't be told. */
+    suspend fun profilesFor(roomId: String): List<Profile> {
+        val view = profiles.view.value
+        val room = rooms.summaries(listOf(roomId)).firstOrNull() ?: return view.set.profiles
+        return view.profilesFor(room)
+    }
+
     /** Whether [roomId] is end-to-end encrypted. True as well when that can't be told. */
     suspend fun isEncrypted(roomId: String): Boolean = try {
         rooms.room(roomId).use { it.latestEncryptionState() } != EncryptionState.NOT_ENCRYPTED
@@ -289,11 +318,15 @@ class MatrixSession private constructor(
             deviceScheduler: DeviceScheduler,
             searchIndexFiles: SearchIndexFiles?,
             storageEncrypted: Boolean,
+            profilesFile: File? = null,
         ): MatrixSession {
             // Listen for verification requests before the first sync: one sent
             // while Nectar was closed arrives there, and only once.
             val security = SecurityManager(client)
-            val rooms = RoomListRepository(syncService.roomListService())
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val spaces = BridgeSpaces(client, BridgeLookup(client))
+            val profiles = Profiles(client.userId(), client::accountData, client::setAccountData, spaces::find, profilesFile, scope)
+            val rooms = RoomListRepository(syncService.roomListService(), profiles.view)
             try {
                 security.verification.attach()
                 syncService.start()
@@ -301,10 +334,11 @@ class MatrixSession private constructor(
             } catch (t: Throwable) {
                 security.close()
                 rooms.close()
+                scope.cancel()
                 throw t
             }
             val scheduler = MessageScheduler(client, scheduledDir, deviceScheduler)
-            val session = MatrixSession(client, rooms, scheduler, searchIndexFiles, storageEncrypted, security)
+            val session = MatrixSession(client, rooms, profiles, scope, scheduler, searchIndexFiles, storageEncrypted, security)
             session.watchSendQueues()
             try {
                 session.security.start()
@@ -314,6 +348,7 @@ class MatrixSession private constructor(
             } catch (_: Exception) {
                 // Verification prompts won't show; messages still sync.
             }
+            profiles.start(rooms.everyProfile)
             session.contacts.start()
             session.account.start()
             try {

@@ -100,6 +100,11 @@ class MatrixSessionManager(
         sessionStore.load()?.let { SearchIndexFiles(File(it.dataPath, "search-indexed"), persistent = searchIndexOnDisk) }
     }
 
+    /** Where the signed-in account's profiles keep what this device remembers; null when signed out. */
+    suspend fun profilesFile(): File? = withContext(Dispatchers.IO) {
+        sessionStore.load()?.let { File(it.dataPath, "profiles.json") }
+    }
+
     /** Whether the signed-in account's messages and keys are encrypted on this device. */
     suspend fun storageEncrypted(): Boolean = withContext(Dispatchers.IO) {
         sessionStore.load()?.storeKey != null
