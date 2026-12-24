@@ -94,9 +94,7 @@ class IncomingCallActivity : ComponentActivity() {
 
     private fun handle(intent: Intent, fresh: Boolean) {
         var incoming = CallExtras.get(intent) ?: return finish()
-        // From a previous sign-in (old notification after logout or an account switch).
-        val session = app.sessionController.session.value
-        if (session != null && session.userId != incoming.accountId) return finish()
+        if (app.isSignedOut(incoming.accountId)) return finish()
         // Process restarted mid-ring: nothing is ringing any more, so treat it as missed.
         if (incoming.phase == CallPhase.Ringing &&
             System.currentTimeMillis() - incoming.timestampMillis > CallNotifier.RING_TIMEOUT_MS
@@ -127,12 +125,12 @@ class IncomingCallActivity : ComponentActivity() {
                 done(c)
             }
             is RedirectTarget.OpenChat -> afterUnlock {
-                app.requestOpenRoom(target.roomId)
+                app.requestOpenRoom(target.roomId, c.accountId)
                 startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 done(c)
             }
             is RedirectTarget.QuickReply -> {
-                val session = app.sessionController.session.value?.takeIf { it.userId == c.accountId }
+                val session = app.accounts.find(c.accountId)?.session?.value
                 if (session == null) {
                     Toast.makeText(this, "Nectar isn't connected yet.", Toast.LENGTH_SHORT).show()
                     return
@@ -149,15 +147,15 @@ class IncomingCallActivity : ComponentActivity() {
 
     private fun dismiss() {
         call?.let {
-            app.callNotifier.handled(it.roomId)
+            app.callNotifier.handled(it.chat)
             if (it.canDecline) app.matrixCalls.decline(it)
         }
         finish()
     }
 
     private fun done(c: CallSignal) {
-        app.callNotifier.handled(c.roomId)
-        app.callNotifier.clearMissed(c.roomId)
+        app.callNotifier.handled(c.chat)
+        app.callNotifier.clearMissed(c.chat)
         finish()
     }
 

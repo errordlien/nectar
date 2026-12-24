@@ -73,8 +73,8 @@ class PendingLogin internal constructor(
  * password and OAuth (Matrix Authentication Service) login, restoring a stored
  * session on launch, and logout.
  *
- * Each login gets its own store directory so a later multi-account build can
- * keep several clients side by side.
+ * One of these per account. Each login gets its own store directory, so several
+ * clients can run side by side.
  */
 class MatrixSessionManager(
     /** Parent of each session's persistent store (Android: filesDir). */

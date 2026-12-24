@@ -75,7 +75,14 @@ churn (it does, weekly) without rippling through the UI.
   (`verifyCertificateChain(Context, String, String, String[], byte[], long,
   byte[][])`, `VerificationResult.code`/`message`) when `check-sdk.sh` says it may have
   changed.
-- `SessionController` (app-scoped, not a ViewModel) owns the one `Client` and
+- `Accounts` holds an `AccountSlot` for every Matrix login: a `SessionController`
+  and session store of its own. All slots stay connected, `current` is the one on
+  screen. Outside core an account goes by its Matrix user id, and `ChatKey`
+  (account + room) is what notifications, calls and shortcuts are keyed by: two
+  accounts can be in the same room. The first slot (`main`) keeps the file names
+  it had before there could be several. All accounts share one push token or
+  endpoint; each registers its own pusher, whose default payload names the slot.
+- `SessionController` (app-scoped, not a ViewModel) owns one account's `Client` and
   its `SyncService` per process, serialising restore/login/logout behind a
   mutex. Sync runs in offline mode so it recovers by itself after outages.
 - Restore uses the stored sliding sync version instead of re-discovering, so

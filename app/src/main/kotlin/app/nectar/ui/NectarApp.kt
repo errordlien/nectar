@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,12 +40,20 @@ import app.nectar.core.matrix.AppState
 import app.nectar.core.matrix.LoginStep
 import app.nectar.core.matrix.SessionController
 import app.nectar.core.matrix.MatrixSession
+import app.nectar.core.matrix.accounts.Accounts
 import app.nectar.ui.components.cutoutPadding
 import app.nectar.ui.components.readableWidth
 import app.nectar.ui.security.SecurityGate
 
 @Composable
-fun NectarApp(controller: SessionController) {
+fun NectarApp(accounts: Accounts) {
+    val slot by accounts.current.collectAsStateWithLifecycle()
+    // Nothing on screen may carry over from one account to another.
+    key(slot.id) { AccountContent(slot.controller) }
+}
+
+@Composable
+private fun AccountContent(controller: SessionController) {
     val state by controller.state.collectAsStateWithLifecycle()
     val session by controller.session.collectAsStateWithLifecycle()
     Surface(Modifier.fillMaxSize()) {

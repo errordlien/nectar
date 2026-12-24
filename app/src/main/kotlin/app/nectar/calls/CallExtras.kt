@@ -1,9 +1,13 @@
 package app.nectar.calls
 
 import android.content.Intent
+import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.core.matrix.calls.CallNetwork
 import app.nectar.core.matrix.calls.CallPhase
 import app.nectar.core.matrix.calls.CallSignal
+
+/** The chat it rings in, for the account it rings. */
+internal val CallSignal.chat: ChatKey get() = ChatKey(accountId, roomId)
 
 /** Carries a [CallSignal] through notification and activity intents. */
 internal object CallExtras {

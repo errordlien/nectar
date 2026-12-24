@@ -28,9 +28,7 @@ class CallHandoffActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) return finish()
         var call = CallExtras.get(intent) ?: return finish()
-        // From a previous sign-in (old notification after logout or an account switch).
-        val session = app.sessionController.session.value
-        if (session != null && session.userId != call.accountId) return finish()
+        if (app.isSignedOut(call.accountId)) return finish()
         // Process restarted mid-ring: the call has stopped ringing, so call back instead.
         if (call.phase == CallPhase.Ringing &&
             System.currentTimeMillis() - call.timestampMillis > CallNotifier.RING_TIMEOUT_MS
@@ -59,8 +57,8 @@ class CallHandoffActivity : ComponentActivity() {
     }
 
     private fun done(call: CallSignal) {
-        app.callNotifier.handled(call.roomId)
-        app.callNotifier.clearMissed(call.roomId)
+        app.callNotifier.handled(call.chat)
+        app.callNotifier.clearMissed(call.chat)
         finish()
     }
 

@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import androidx.core.net.toUri
 import app.nectar.calls.matrix.MatrixCallController
 import app.nectar.core.matrix.MatrixSession
+import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.core.matrix.calls.CallPlanner
 import app.nectar.core.matrix.calls.CallRoute
 import app.nectar.core.matrix.contacts.Network
@@ -44,14 +45,14 @@ object ChatCalls {
 
     fun options(context: Context, session: MatrixSession, roomId: String, entries: List<TimelineEntry>): List<ChatCallOption> =
         routes(session, roomId, entries).flatMap { route ->
-            if (route.network == Network.Matrix) matrix(context, route) else listOfNotNull(option(context, route))
+            if (route.network == Network.Matrix) matrix(context, session, route) else listOfNotNull(option(context, route))
         }
 
     /** The room to hold a Matrix call in from this chat; null when it's only on other networks. */
     fun matrixRoom(session: MatrixSession, roomId: String, entries: List<TimelineEntry>): String? =
         routes(session, roomId, entries).firstOrNull { it.network == Network.Matrix }?.roomId
 
-    private fun matrix(context: Context, route: CallRoute): List<ChatCallOption> {
+    private fun matrix(context: Context, session: MatrixSession, route: CallRoute): List<ChatCallOption> {
         // On Matrix, but no chat with them there yet: nowhere to call.
         val roomId = route.roomId ?: return emptyList()
         return listOf(false, true).map { video ->
@@ -60,7 +61,7 @@ object ChatCalls {
                 detail = if (route.isCurrentChat) "This chat, in Nectar" else "In Nectar",
                 network = Network.Matrix,
                 isPhone = false,
-                intent = MatrixCallController.intent(context, roomId, video),
+                intent = MatrixCallController.intent(context, ChatKey(session.userId, roomId), video),
                 isCurrentChat = route.isCurrentChat,
                 inApp = true,
                 isVideo = video,

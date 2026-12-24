@@ -8,13 +8,10 @@ import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
-import app.nectar.core.matrix.AppState
 import app.nectar.NectarApplication
+import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.prefs.AppPrefs
 import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Sends a notification reply, or marks a chat read, for [MessageActionReceiver].
@@ -30,20 +27,16 @@ class MessageActionWorker(context: Context, params: WorkerParameters) : Coroutin
     override suspend fun doWork(): Result {
         val app = applicationContext as NectarApplication
         val roomId = inputData.getString(KEY_ROOM_ID) ?: return Result.failure()
+        val chat = ChatKey(inputData.getString(KEY_ACCOUNT_ID).orEmpty(), roomId)
         val action = inputData.getString(KEY_ACTION) ?: return Result.failure()
         val text = inputData.getString(KEY_TEXT)
         val notifier = app.messageNotifier
 
-        val controller = app.sessionController
         // Starting the process restores the session in the background; wait for it.
-        val state = withTimeoutOrNull(SESSION_TIMEOUT_MS) { controller.state.first { it !is AppState.Loading } }
-        val session = if (state is AppState.LoggedIn) {
-            withTimeoutOrNull(SESSION_TIMEOUT_MS) { controller.session.filterNotNull().first() }
-        } else {
-            null
-        }
+        val account = chat.accountId.ifEmpty { app.accounts.whoHas(roomId)?.userId }
+        val session = account?.let { app.accounts.awaitSession(it, SESSION_TIMEOUT_MS) }
         if (session == null) {
-            if (action == REPLY) notifier.showReplyFailed(roomId)
+            if (action == REPLY) notifier.showReplyFailed(chat)
             return Result.failure()
         }
 
@@ -52,17 +45,17 @@ class MessageActionWorker(context: Context, params: WorkerParameters) : Coroutin
             session.openConversation(roomId).use { conversation ->
                 if (action == REPLY && text != null) {
                     conversation.sendText(text)
-                    notifier.showOwnReply(roomId, text, session.userId)
+                    notifier.showOwnReply(chat, text)
                 }
                 conversation.markAsRead(public = publicReceipts)
             }
-            if (action == MARK_READ) notifier.clearRoom(roomId)
+            if (action == MARK_READ) notifier.clearRoom(chat)
             Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             // Not retried: a reply sent minutes late, after the driver has moved on, is worse than a clear failure.
-            if (action == REPLY) notifier.showReplyFailed(roomId)
+            if (action == REPLY) notifier.showReplyFailed(chat)
             Result.failure()
         }
     }
@@ -86,6 +79,7 @@ class MessageActionWorker(context: Context, params: WorkerParameters) : Coroutin
     companion object {
         const val KEY_ACTION = "action"
         const val KEY_ROOM_ID = "room_id"
+        const val KEY_ACCOUNT_ID = "account_id"
         const val KEY_TEXT = "text"
         const val REPLY = "reply"
         const val MARK_READ = "mark_read"

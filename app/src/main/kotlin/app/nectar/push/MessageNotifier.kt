@@ -13,13 +13,14 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import app.nectar.MainActivity
+import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.core.matrix.push.PushNotification
 
 /**
  * Chat notifications from push: one conversation-style notification per room
  * that collects the latest messages, like any messaging app.
  *
- * Notifications are keyed by tag (`msg:<roomId>`), so they never collide with
+ * Notifications are keyed by tag (`msg:<account>|<roomId>`), so they never collide with
  * call redirect's numeric ids.
  *
  * A notification stays until the user swipes it away, taps it, or opens that
@@ -46,17 +47,19 @@ class MessageNotifier(
     private val manager = NotificationManagerCompat.from(context)
 
     /**
-     * Events notified recently, oldest first. Push and sync can both report the
+     * Events notified recently, with the account they were for, oldest first. Push and sync can both report the
      * same event; this drops the second even if the first was swiped away.
      */
     private val recent = LinkedHashSet<String>()
 
     @Synchronized
-    private fun firstTime(eventId: String): Boolean {
-        if (!recent.add(eventId)) return false
+    private fun firstTime(chat: ChatKey, eventId: String): Boolean {
+        if (!recent.add(recentKey(chat, eventId))) return false
         while (recent.size > RECENT_MAX) recent.remove(recent.first())
         return true
     }
+
+    private fun recentKey(chat: ChatKey, eventId: String) = "${chat.accountId}$eventId"
 
     /** Whether Android will actually show a message notification right now. */
     fun canShow(): Boolean {
@@ -70,26 +73,27 @@ class MessageNotifier(
     }
 
     @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
-    fun show(message: PushNotification.Message, ownUserId: String, lowPriority: Boolean = false) {
+    fun show(message: PushNotification.Message, accountId: String, lowPriority: Boolean = false) {
         if (!manager.areNotificationsEnabled()) return
-        val existing = activeRoomNotification(message.roomId)
+        val chat = ChatKey(accountId, message.roomId)
+        val existing = activeRoomNotification(chat)
         val shownIds = existing?.extras?.getStringArrayList(EXTRA_EVENT_IDS).orEmpty()
         // The same event can be pushed twice (retries, re-registration), or come from push and sync.
         if (message.eventId in shownIds) return
-        if (!firstTime(message.eventId)) return
+        if (!firstTime(chat, message.eventId)) return
 
         val sender = Person.Builder()
             .setName(message.senderName)
             .setKey(message.senderId)
             .build()
-        val style = roomStyle(existing, ownUserId)
+        val style = roomStyle(existing, accountId)
         style.setConversationTitle(if (message.isDirect) null else message.roomName)
         style.setGroupConversation(!message.isDirect)
         // This message may have been shown as a "couldn't load" placeholder; the real one takes its place.
         style.messages.removeAll { it.extras.getString(EXTRA_PLACEHOLDER_FOR) == message.eventId }
         style.addMessage(NotificationCompat.MessagingStyle.Message(message.body, message.timestampMillis, sender))
         post(
-            roomId = message.roomId,
+            chat = chat,
             existing = existing,
             style = style,
             eventIds = shownIds + message.eventId,
@@ -101,9 +105,10 @@ class MessageNotifier(
     }
 
     @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
-    fun showInvite(invite: PushNotification.Invite) {
+    fun showInvite(invite: PushNotification.Invite, accountId: String) {
         if (!manager.areNotificationsEnabled()) return
-        if (!firstTime(invite.eventId)) return
+        val chat = ChatKey(accountId, invite.roomId)
+        if (!firstTime(chat, invite.eventId)) return
         val text = if (invite.isDirect) {
             "${invite.inviterName} wants to chat"
         } else {
@@ -115,23 +120,23 @@ class MessageNotifier(
             .setContentText(text)
             .setCategory(NotificationCompat.CATEGORY_SOCIAL)
             .setAutoCancel(true)
-            .setContentIntent(openRoom(invite.roomId))
+            .setContentIntent(openRoom(chat))
             .build()
-        manager.notify(inviteTag(invite.roomId), ID, notification)
+        manager.notify(inviteTag(chat), ID, notification)
     }
 
     /**
-     * Something new in [roomId] that couldn't be fetched or decrypted. It's
+     * Something new in [chat] that couldn't be fetched or decrypted. It's
      * added to the room's notification as a placeholder, never replacing what's
      * there; if the real message arrives later (e.g. by sync), it takes the
      * placeholder's place.
      */
     @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
-    fun showFallback(roomId: String, eventId: String, lowPriority: Boolean = false) {
+    fun showFallback(chat: ChatKey, eventId: String, lowPriority: Boolean = false) {
         if (!manager.areNotificationsEnabled()) return
         // Not recorded as shown: the real message may still arrive by sync and should replace this.
-        if (synchronized(this) { eventId in recent }) return
-        val existing = activeRoomNotification(roomId)
+        if (synchronized(this) { recentKey(chat, eventId) in recent }) return
+        val existing = activeRoomNotification(chat)
         val shownIds = existing?.extras?.getStringArrayList(EXTRA_EVENT_IDS).orEmpty()
         val style = roomStyle(existing, ownUserId = "")
         if (eventId in shownIds || style.messages.any { it.extras.getString(EXTRA_PLACEHOLDER_FOR) == eventId }) return
@@ -139,7 +144,7 @@ class MessageNotifier(
         val placeholder = NotificationCompat.MessagingStyle.Message("Open Nectar to read it", now, PLACEHOLDER_SENDER)
         placeholder.extras.putString(EXTRA_PLACEHOLDER_FOR, eventId)
         style.addMessage(placeholder)
-        post(roomId, existing, style, shownIds, noisy = true, whenMillis = now, person = null, lowPriority = lowPriority, unrecorded = 1)
+        post(chat, existing, style, shownIds, noisy = true, whenMillis = now, person = null, lowPriority = lowPriority, unrecorded = 1)
     }
 
     /**
@@ -147,18 +152,18 @@ class MessageNotifier(
      * it couldn't be loaded at first, and doesn't make one later.
      */
     @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
-    fun shownElsewhere(roomId: String, eventId: String) {
-        firstTime(eventId)
+    fun shownElsewhere(chat: ChatKey, eventId: String) {
+        firstTime(chat, eventId)
         if (!manager.areNotificationsEnabled()) return
-        val existing = activeRoomNotification(roomId) ?: return
+        val existing = activeRoomNotification(chat) ?: return
         val style = roomStyle(existing, ownUserId = "")
         if (!style.messages.removeAll { it.extras.getString(EXTRA_PLACEHOLDER_FOR) == eventId }) return
         if (style.messages.isEmpty()) {
-            manager.cancel(messageTag(roomId), ID)
+            manager.cancel(messageTag(chat), ID)
             return
         }
         val shownIds = existing.extras.getStringArrayList(EXTRA_EVENT_IDS).orEmpty()
-        post(roomId, existing, style, shownIds, noisy = false, whenMillis = existing.`when`, person = null)
+        post(chat, existing, style, shownIds, noisy = false, whenMillis = existing.`when`, person = null)
     }
 
     /**
@@ -167,27 +172,27 @@ class MessageNotifier(
      * through. Quiet, and never a new notification if it was swiped away.
      */
     @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
-    fun showOwnReply(roomId: String, text: String, ownUserId: String) {
+    fun showOwnReply(chat: ChatKey, text: String) {
         if (!manager.areNotificationsEnabled()) return
-        val existing = activeRoomNotification(roomId) ?: return
+        val existing = activeRoomNotification(chat) ?: return
         val shownIds = existing.extras?.getStringArrayList(EXTRA_EVENT_IDS).orEmpty()
-        val style = roomStyle(existing, ownUserId)
+        val style = roomStyle(existing, chat.accountId)
         val now = System.currentTimeMillis()
         // A null sender is the device user (MessagingStyle's "me").
         style.addMessage(NotificationCompat.MessagingStyle.Message(text, now, null as Person?))
-        post(roomId, existing, style, shownIds, noisy = false, whenMillis = now, person = null)
+        post(chat, existing, style, shownIds, noisy = false, whenMillis = now, person = null)
     }
 
     /** A notification reply couldn't be sent: say so in the conversation, so it isn't silently lost. */
     @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
-    fun showReplyFailed(roomId: String) {
+    fun showReplyFailed(chat: ChatKey) {
         if (!manager.areNotificationsEnabled()) return
-        val existing = activeRoomNotification(roomId)
+        val existing = activeRoomNotification(chat)
         val shownIds = existing?.extras?.getStringArrayList(EXTRA_EVENT_IDS).orEmpty()
         val style = roomStyle(existing, ownUserId = "")
         val now = System.currentTimeMillis()
         style.addMessage(NotificationCompat.MessagingStyle.Message("Your reply wasn't sent. Open Nectar to try again.", now, NECTAR_SENDER))
-        post(roomId, existing, style, shownIds, noisy = true, whenMillis = now, person = null)
+        post(chat, existing, style, shownIds, noisy = true, whenMillis = now, person = null)
     }
 
     /** Takes message text out of the notifications already in the shade, without a sound. They stay until dismissed. */
@@ -198,7 +203,7 @@ class MessageNotifier(
             val notification = shown.notification
             if (tag.startsWith(MESSAGE_PREFIX) && !notification.extras.getBoolean(EXTRA_HIDDEN)) {
                 post(
-                    roomId = tag.removePrefix(MESSAGE_PREFIX),
+                    chat = ChatKey.parse(tag.removePrefix(MESSAGE_PREFIX)),
                     existing = notification,
                     style = roomStyle(notification, ownUserId = ""),
                     eventIds = notification.extras.getStringArrayList(EXTRA_EVENT_IDS).orEmpty(),
@@ -220,8 +225,8 @@ class MessageNotifier(
             .addMessage(NotificationCompat.MessagingStyle.Message(text, System.currentTimeMillis(), Person.Builder().setName(name).build()))
     }
 
-    private fun activeRoomNotification(roomId: String): Notification? {
-        val tag = messageTag(roomId)
+    private fun activeRoomNotification(chat: ChatKey): Notification? {
+        val tag = messageTag(chat)
         return manager.activeNotifications.firstOrNull { it.tag == tag && it.id == ID }?.notification
     }
 
@@ -242,7 +247,7 @@ class MessageNotifier(
 
     @SuppressLint("MissingPermission") // Checked by areNotificationsEnabled().
     private fun post(
-        roomId: String,
+        chat: ChatKey,
         existing: Notification?,
         style: NotificationCompat.MessagingStyle,
         eventIds: List<String>,
@@ -275,11 +280,11 @@ class MessageNotifier(
             .setOngoing(false)
             .setOnlyAlertOnce(false)
             .setSilent(silent)
-            .setContentIntent(openRoom(roomId))
+            .setContentIntent(openRoom(chat))
             .apply {
                 if (!hidden) {
-                    addAction(replyAction(roomId))
-                    addInvisibleAction(markReadAction(roomId))
+                    addAction(replyAction(chat))
+                    addInvisibleAction(markReadAction(chat))
                     person?.let(::addPerson)
                 }
             }
@@ -290,7 +295,7 @@ class MessageNotifier(
                 },
             )
             .build()
-        manager.notify(messageTag(roomId), ID, notification)
+        manager.notify(messageTag(chat), ID, notification)
         // Locked in the meantime, on another thread.
         if (!hidden && hideContent()) hideShown()
     }
@@ -312,36 +317,46 @@ class MessageNotifier(
     }
 
     /** The room was opened: its notifications have been seen. */
-    fun clearRoom(roomId: String) {
-        manager.cancel(messageTag(roomId), ID)
-        manager.cancel(inviteTag(roomId), ID)
+    fun clearRoom(chat: ChatKey) {
+        // Also one that didn't know whose chat it was.
+        for (key in setOf(chat, chat.anyAccount)) {
+            manager.cancel(messageTag(key), ID)
+            manager.cancel(inviteTag(key), ID)
+        }
     }
 
-    fun clearAll() {
-        manager.activeNotifications
-            .filter { it.tag?.startsWith(MESSAGE_PREFIX) == true || it.tag?.startsWith(INVITE_PREFIX) == true }
-            .forEach { manager.cancel(it.tag, it.id) }
+    /** [accountId] signed out. */
+    fun clearAccount(accountId: String) = clearWhere { it.accountId == accountId || it.accountId.isEmpty() }
+
+    private fun clearWhere(matches: (ChatKey) -> Boolean) {
+        manager.activeNotifications.filter { shown ->
+            val tag = shown.tag ?: return@filter false
+            val prefix = listOf(MESSAGE_PREFIX, INVITE_PREFIX).firstOrNull { tag.startsWith(it) } ?: return@filter false
+            matches(ChatKey.parse(tag.removePrefix(prefix)))
+        }.forEach { manager.cancel(it.tag, it.id) }
     }
 
-    private fun openRoom(roomId: String): PendingIntent = PendingIntent.getActivity(
+    private fun openRoom(chat: ChatKey): PendingIntent = PendingIntent.getActivity(
         context,
-        roomId.hashCode(),
+        chat.hashCode(),
         Intent(context, MainActivity::class.java)
             .setAction(MainActivity.ACTION_OPEN_ROOM)
-            .putExtra(MainActivity.EXTRA_ROOM_ID, roomId)
+            .putExtra(MainActivity.EXTRA_ROOM_ID, chat.roomId)
+            .putExtra(MainActivity.EXTRA_ACCOUNT_ID, chat.accountId)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
     /** Reply without opening the app. Android Auto requires exactly this shape: one RemoteInput, no UI, mutable intent. */
-    private fun replyAction(roomId: String): NotificationCompat.Action {
+    private fun replyAction(chat: ChatKey): NotificationCompat.Action {
         val intent = Intent(context, MessageActionReceiver::class.java)
             .setAction(MessageActionReceiver.ACTION_REPLY)
-            .putExtra(MessageActionReceiver.EXTRA_ROOM_ID, roomId)
+            .putExtra(MessageActionReceiver.EXTRA_ROOM_ID, chat.roomId)
+            .putExtra(MessageActionReceiver.EXTRA_ACCOUNT_ID, chat.accountId)
         // Mutable so Android (and Android Auto) can fill in the typed or spoken reply.
         val pending = PendingIntent.getBroadcast(
             context,
-            requestCode(roomId, REQUEST_REPLY),
+            requestCode(chat, REQUEST_REPLY),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
         )
@@ -357,13 +372,14 @@ class MessageNotifier(
     }
 
     /** Shown only by Android Auto (invisible on the phone): marks the chat read and clears this notification. */
-    private fun markReadAction(roomId: String): NotificationCompat.Action {
+    private fun markReadAction(chat: ChatKey): NotificationCompat.Action {
         val intent = Intent(context, MessageActionReceiver::class.java)
             .setAction(MessageActionReceiver.ACTION_MARK_READ)
-            .putExtra(MessageActionReceiver.EXTRA_ROOM_ID, roomId)
+            .putExtra(MessageActionReceiver.EXTRA_ROOM_ID, chat.roomId)
+            .putExtra(MessageActionReceiver.EXTRA_ACCOUNT_ID, chat.accountId)
         val pending = PendingIntent.getBroadcast(
             context,
-            requestCode(roomId, REQUEST_MARK_READ),
+            requestCode(chat, REQUEST_MARK_READ),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -405,8 +421,8 @@ class MessageNotifier(
         const val REQUEST_REPLY = 1
         const val REQUEST_MARK_READ = 2
 
-        /** Stable per room and action, so each chat's actions keep their own PendingIntent. */
-        fun requestCode(roomId: String, action: Int) = roomId.hashCode() * 31 + action
+        /** Stable per chat and action, so each chat's actions keep their own PendingIntent. */
+        fun requestCode(chat: ChatKey, action: Int) = chat.hashCode() * 31 + action
 
         val NECTAR_SENDER: Person = Person.Builder()
             .setName("Nectar")
@@ -418,7 +434,7 @@ class MessageNotifier(
             .setKey("app.nectar.placeholder")
             .build()
 
-        fun messageTag(roomId: String) = MESSAGE_PREFIX + roomId
-        fun inviteTag(roomId: String) = INVITE_PREFIX + roomId
+        fun messageTag(chat: ChatKey) = MESSAGE_PREFIX + chat.tag
+        fun inviteTag(chat: ChatKey) = INVITE_PREFIX + chat.tag
     }
 }

@@ -825,6 +825,7 @@ private fun ChatActionsSheet(
                     name = item.name,
                     avatarUrl = item.avatarUrl,
                     network = item.network(room.roomId) ?: Network.forRoom(room, session.userId),
+                    accountId = session.userId,
                 )
                 runner.run("Couldn't add to home screen") {
                     if (!ChatShortcuts.pin(context, session.media, target)) {

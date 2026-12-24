@@ -8,7 +8,6 @@ import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
-import app.nectar.core.matrix.AppState
 import app.nectar.NectarApplication
 import app.nectar.core.matrix.scheduling.PermanentSendException
 import kotlin.coroutines.cancellation.CancellationException
@@ -21,13 +20,15 @@ class ScheduledSendWorker(context: Context, params: WorkerParameters) : Coroutin
 
     override suspend fun doWork(): Result {
         val id = inputData.getString(KEY_ID) ?: return Result.failure()
-        val controller = (applicationContext as NectarApplication).sessionController
-
-        // Starting the process restores the session in the background; wait for it.
-        val state = controller.state.first { it !is AppState.Loading }
-        if (state !is AppState.LoggedIn) return Result.success()
-        val session = withTimeoutOrNull(SESSION_TIMEOUT_MS) { controller.session.filterNotNull().first() }
-            ?: return Result.retry()
+        // Starting the process restores the sessions in the background; wait for them.
+        val accounts = (applicationContext as NectarApplication).accounts
+        accounts.started()
+        val signedIn = accounts.slots.value.filter { it.userId != null }
+        if (signedIn.isEmpty()) return Result.success()
+        val sessions = signedIn.map { slot -> withTimeoutOrNull(SESSION_TIMEOUT_MS) { slot.session.filterNotNull().first() } }
+        val session = sessions.firstOrNull { s -> s != null && s.scheduler.messages.value.any { it.id == id } }
+            // Nobody's message any more, unless it belongs to an account that hasn't started.
+            ?: return if (null in sessions) Result.retry() else Result.success()
 
         return try {
             session.scheduler.sendDue(id)

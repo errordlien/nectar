@@ -70,4 +70,15 @@ class PushPayloadTest {
         assertNull(PushPayload.fromData(mapOf("prio" to "high")))
         assertNull(PushPayload.fromData(emptyMap()))
     }
+
+    @Test
+    fun `says which account a push is for`() {
+        val body = """
+            {"notification":{"event_id":"${'$'}e","room_id":"!r","devices":[{"app_id":"app.nectar.android","pushkey":"k",
+             "data":{"format":"event_id_only","default_payload":{"nectar_account":"m1abc"}}}]}}
+        """.trimIndent()
+        assertEquals("m1abc", PushPayload.parse(body)!!.slotId)
+        assertEquals("m1abc", PushPayload.fromData(mapOf("event_id" to "\$e", "room_id" to "!r", "nectar_account" to "m1abc"))!!.slotId)
+        assertNull(PushPayload.fromData(mapOf("event_id" to "\$e", "room_id" to "!r"))!!.slotId)
+    }
 }

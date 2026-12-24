@@ -11,13 +11,13 @@ import app.nectar.core.matrix.contacts.Network
  * caller is merged with a native Matrix account you have a DM with, offer to
  * call them back there instead, in Nectar.
  */
-class ContactsCallBack(private val contacts: () -> ContactsState?) : MatrixCallBack {
+class ContactsCallBack(private val contacts: (accountId: String) -> ContactsState?) : MatrixCallBack {
 
     override fun targetFor(context: Context, call: CallSignal): RedirectTarget? {
         if (call.network == CallNetwork.Matrix) return null
-        val person = contacts()?.personForUser(call.callerId) ?: return null
+        val person = contacts(call.accountId)?.personForUser(call.callerId) ?: return null
         val matrix = person.identities.firstOrNull { it.network == Network.Matrix && it.roomIds.isNotEmpty() }
             ?: return null
-        return RedirectTarget.MatrixCall("Call ${person.name} back on Matrix", matrix.roomIds.first(), call.isVideo)
+        return RedirectTarget.MatrixCall("Call ${person.name} back on Matrix", matrix.roomIds.first(), call.isVideo, call.accountId)
     }
 }

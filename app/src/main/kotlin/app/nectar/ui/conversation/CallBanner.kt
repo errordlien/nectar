@@ -23,22 +23,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.calls.matrix.MatrixCallController
+import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.core.matrix.calls.MatrixCalls
 import app.nectar.core.matrix.calls.RoomCall
 import kotlinx.coroutines.flow.catch
 
 /** Shown at the top of a chat while there's a Matrix call in it: join it, or go back to it. */
 @Composable
-fun CallBanner(calls: MatrixCalls, controller: MatrixCallController, roomId: String) {
+fun CallBanner(calls: MatrixCalls, controller: MatrixCallController, chat: ChatKey) {
     val context = LocalContext.current
     val current by controller.current.collectAsStateWithLifecycle()
-    val ongoing by remember(calls, roomId) {
-        calls.callIn(roomId).catch { emit(RoomCall.None) }
+    val ongoing by remember(calls, chat) {
+        calls.callIn(chat.roomId).catch { emit(RoomCall.None) }
     }.collectAsStateWithLifecycle(RoomCall.None)
-    val mine = current?.roomId == roomId
+    val mine = current?.chat == chat
     if (!mine && !ongoing.active) return
 
-    fun open(video: Boolean) = context.startActivity(MatrixCallController.intent(context, roomId, video))
+    fun open(video: Boolean) = context.startActivity(MatrixCallController.intent(context, chat, video))
 
     Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
         Row(

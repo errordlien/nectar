@@ -48,6 +48,8 @@ object ChatShortcuts {
         val avatarUrl: String?,
         /** The bridge network for the badge; null or Matrix shows none. */
         val network: Network?,
+        /** The account the chat is in. */
+        val accountId: String,
     )
 
     fun shortcutId(roomId: String) = "room:$roomId"
@@ -132,6 +134,7 @@ object ChatShortcuts {
             name = person?.name ?: room.name,
             avatarUrl = person?.avatarUrl ?: room.avatarUrl,
             network = network,
+            accountId = session.userId,
         )
     }
 
@@ -140,6 +143,7 @@ object ChatShortcuts {
         val intent = Intent(context, MainActivity::class.java)
             .setAction(MainActivity.ACTION_OPEN_ROOM)
             .putExtra(MainActivity.EXTRA_ROOM_ID, target.roomId)
+            .putExtra(MainActivity.EXTRA_ACCOUNT_ID, target.accountId)
         return ShortcutInfoCompat.Builder(context, shortcutId(target.roomId))
             .setShortLabel(target.name.ifBlank { "Chat" }.take(SHORT_LABEL_MAX))
             .setLongLabel(target.name.ifBlank { "Chat" })
