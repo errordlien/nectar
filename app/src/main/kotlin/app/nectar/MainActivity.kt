@@ -99,7 +99,9 @@ class MainActivity : ComponentActivity(), LockableActivity {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val app = application as NectarApplication
         intent.getStringExtra(EXTRA_ALERT_TAG)?.let(app.bridgeAlerts::clear)
-        app.requestBridges(intent.getStringExtra(EXTRA_BRIDGE_ID))
+        val bridge = intent.getStringExtra(EXTRA_BRIDGE_ID)
+        // As for a share: the app lock only decides once this screen has started.
+        lifecycleScope.launch { withStarted { app.requestBridges(bridge) } }
         setIntent(Intent(this, MainActivity::class.java))
     }
 

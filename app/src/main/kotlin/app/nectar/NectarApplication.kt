@@ -133,9 +133,18 @@ class NectarApplication : Application() {
     /** Tapped bridge alerts, waiting for the signed-in UI to open the bridges. */
     val bridgeRequests: Flow<BridgesRequest> = _bridgeRequests.receiveAsFlow()
 
-    /** Opens the bridges, and starts signing in to [signInTo] if it's not null. */
+    private var pendingBridges: Job? = null
+
+    /**
+     * Opens the bridges, and starts signing in to [signInTo] if it's not null.
+     * Waits for the app lock, as a share does: a sign-in started behind it would be lost.
+     */
     fun requestBridges(signInTo: String?) {
-        _bridgeRequests.trySend(BridgesRequest(signInTo))
+        pendingBridges?.cancel()
+        pendingBridges = appScope.launch {
+            appLock.locked.first { !it }
+            _bridgeRequests.trySend(BridgesRequest(signInTo))
+        }
     }
 
     private val _shareRequests = Channel<IncomingShare>(Channel.CONFLATED)
