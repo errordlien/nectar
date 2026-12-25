@@ -91,6 +91,7 @@ import app.nectar.ui.components.SettingsRow
 import app.nectar.ui.components.SwitchRow
 import app.nectar.ui.components.rememberActionRunner
 import app.nectar.ui.contacts.PersonSheet
+import app.nectar.ui.contacts.RenamePersonDialog
 import app.nectar.ui.profile.UserProfileSheet
 import app.nectar.ui.search.icon
 
@@ -154,6 +155,7 @@ fun RoomDetailsScreen(
     var viewing by remember { mutableStateOf<String?>(null) }
     var managingPerson by remember { mutableStateOf(false) }
     var linkingPerson by remember { mutableStateOf(false) }
+    var renamingPerson by remember { mutableStateOf(false) }
 
     val d = details
     val ownId = session.userId
@@ -196,12 +198,20 @@ fun RoomDetailsScreen(
             contacts = people,
             onUnmerge = { p, userId -> session.contacts.unmerge(p, userId) },
             onMerge = { a, b -> session.contacts.merge(a, b) },
+            onRename = session.contacts::rename,
             onDismiss = { managingPerson = false },
             startLinking = linkingPerson,
             onOpenRoom = {
                 managingPerson = false
                 onOpenRoom(it)
             },
+        )
+    }
+    if (renamingPerson && person != null) {
+        RenamePersonDialog(
+            person,
+            onRename = { runner.run("Couldn't rename") { session.contacts.rename(person, it) } },
+            onDismiss = { renamingPerson = false },
         )
     }
     editing?.let { field ->
@@ -305,8 +315,8 @@ fun RoomDetailsScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    BadgedAvatar(d.name, d.avatarUrl, listOfNotNull(network) + (person?.networks ?: emptyList()), size = 96.dp)
-                    Text(d.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    BadgedAvatar(person?.customName ?: d.name, d.avatarUrl, listOfNotNull(network) + (person?.networks ?: emptyList()), size = 96.dp)
+                    Text(person?.customName ?: d.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                     (partnerId ?: d.alias)?.let {
                         Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -388,6 +398,12 @@ fun RoomDetailsScreen(
             if (person != null) {
                 item {
                     SectionHeader("Contact")
+                    SettingsRow(
+                        Icons.Outlined.Edit,
+                        "Rename",
+                        subtitle = person.customName?.let { "“$it” is your name for ${person.networkName}" } ?: "Only you see the name",
+                        onClick = { renamingPerson = true },
+                    )
                     SettingsRow(
                         Icons.Outlined.Link,
                         "Link contact",

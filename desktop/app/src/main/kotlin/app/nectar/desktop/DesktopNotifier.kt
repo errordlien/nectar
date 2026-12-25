@@ -91,7 +91,7 @@ class DesktopNotifier(
                 // Reading the room's tag is a store read: keep it off the SDK's callback thread.
                 scope.launch {
                     val low = runCatching { push.isLowPriority(notification.roomId) }.getOrNull() == true
-                    show(ChatKey(push.userId, notification.roomId), notification, lowPriority = low)
+                    show(ChatKey(push.userId, notification.roomId), push.named(notification), lowPriority = low)
                 }
             }
         }

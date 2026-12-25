@@ -60,6 +60,8 @@ fun ScheduledScreen(session: MatrixSession, roomId: String?, onBack: (() -> Unit
     // One chat's, or those of the profile on screen.
     val all by (if (roomId == null) session.scheduled else scheduler.messages).collectAsStateWithLifecycle(emptyList())
     val messages = if (roomId == null) all else all.filter { it.roomId == roomId }
+    val contacts by session.contacts.state.collectAsStateWithLifecycle()
+    fun nameOf(message: ScheduledMessage) = contacts.personForRoom(message.roomId)?.customName ?: message.roomName
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<ScheduledMessage?>(null) }
@@ -92,7 +94,7 @@ fun ScheduledScreen(session: MatrixSession, roomId: String?, onBack: (() -> Unit
                         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                     }
                 },
-                title = { Text(if (roomId == null) "Scheduled" else "Scheduled in ${messages.firstOrNull()?.roomName ?: "this chat"}", maxLines = 1) },
+                title = { Text(if (roomId == null) "Scheduled" else "Scheduled in ${messages.firstOrNull()?.let(::nameOf) ?: "this chat"}", maxLines = 1) },
             )
         },
     ) { padding ->
@@ -117,7 +119,7 @@ fun ScheduledScreen(session: MatrixSession, roomId: String?, onBack: (() -> Unit
             items(messages, key = { it.id }) { message ->
                 ScheduledCard(
                     message = message,
-                    showRoom = roomId == null,
+                    chatName = if (roomId == null) nameOf(message) else null,
                     onEdit = { editing = message },
                     onSendNow = { run("Couldn't send") { scheduler.sendNow(message.id) } },
                     onCancel = { confirmCancel = message },
@@ -166,14 +168,15 @@ fun ScheduledScreen(session: MatrixSession, roomId: String?, onBack: (() -> Unit
 @Composable
 private fun ScheduledCard(
     message: ScheduledMessage,
-    showRoom: Boolean,
+    /** The chat it's for; null when the screen is about one chat. */
+    chatName: String?,
     onEdit: () -> Unit,
     onSendNow: () -> Unit,
     onCancel: () -> Unit,
 ) {
     Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (showRoom) Text(message.roomName, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            if (chatName != null) Text(chatName, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             Text(formatScheduleTime(message.sendAtMillis), style = MaterialTheme.typography.titleSmall)
             Text(message.body, style = MaterialTheme.typography.bodyLarge)
             Text(

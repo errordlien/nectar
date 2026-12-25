@@ -17,7 +17,7 @@ object ContactGraph {
     /** Name groups bigger than this ("Mum", "John") are too ambiguous to suggest. */
     private const val MAX_SAME_NAME_GROUP = 4
 
-    fun build(identities: Collection<Identity>, decisions: MergeDecisions): ContactsState {
+    fun build(identities: Collection<Identity>, decisions: MergeDecisions, names: ContactNames = ContactNames()): ContactsState {
         val byId = LinkedHashMap<String, Identity>()
         identities.forEach { identity ->
             // The same user can arrive from several rooms: keep one, merged.
@@ -50,7 +50,7 @@ object ContactGraph {
         }
 
         val people = sets.groups()
-            .map { ids -> person(ids.map { byId.getValue(it) }) }
+            .map { ids -> person(ids.map { byId.getValue(it) }, names.nameOf(ids)) }
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 
         return ContactsState(
@@ -60,7 +60,7 @@ object ContactGraph {
         )
     }
 
-    private fun person(members: List<Identity>): Person {
+    private fun person(members: List<Identity>, customName: String?): Person {
         val ordered = members.sortedWith(compareBy({ it.network.ordinal }, { it.userId }))
         val name = ordered.firstNotNullOfOrNull { it.displayName?.takeIf { n -> Identifiers.phone(n) == null && n.isNotBlank() } }
             ?: ordered.firstNotNullOfOrNull { it.displayName?.takeIf(String::isNotBlank) }
@@ -68,9 +68,11 @@ object ContactGraph {
             ?: ordered.first().userId
         return Person(
             key = members.minOf { it.userId },
-            name = name,
+            name = customName ?: name,
             avatarUrl = ordered.firstNotNullOfOrNull { it.avatarUrl },
             identities = ordered,
+            customName = customName,
+            networkName = name,
         )
     }
 

@@ -11,7 +11,7 @@ object ContactSearch {
     fun matches(person: Person, query: String): Boolean {
         val q = query.trim()
         if (q.isEmpty()) return true
-        val names = (listOf(person.name) + person.identities.mapNotNull { it.displayName }).map(::fold)
+        val names = (listOf(person.name, person.networkName) + person.identities.mapNotNull { it.displayName }).map(::fold)
         if (names.any { fold(q) in it }) return true
         // Words in any order, each from its start: "lee sam" finds "Sam Lee".
         val wanted = SearchQuery.words(fold(q))

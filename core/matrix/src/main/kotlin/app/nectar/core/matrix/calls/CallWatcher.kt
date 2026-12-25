@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.calls
 
+import app.nectar.core.matrix.contacts.customNameOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -9,6 +10,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -45,7 +47,9 @@ class CallWatcher internal constructor(private val ownUserId: String) {
     private val channel = Channel<CallSignal>(capacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** Calls as they happen. Meant for a single collector (the call notifier). */
-    val signals: Flow<CallSignal> = channel.receiveAsFlow()
+    val signals: Flow<CallSignal> = channel.receiveAsFlow().map { signal ->
+        signal.copy(customName = client?.customNameOf(signal.callerId))
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var client: Client? = null

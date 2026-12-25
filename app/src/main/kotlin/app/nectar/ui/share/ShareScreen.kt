@@ -37,6 +37,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -53,6 +54,8 @@ import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.contacts.ChatListGrouping
 import app.nectar.core.matrix.contacts.ChatListItem
 import app.nectar.core.matrix.rooms.RoomFilter
+import app.nectar.core.matrix.rooms.RoomSummary
+import app.nectar.core.matrix.search.ContactSearch
 import app.nectar.share.DirectShare
 import app.nectar.share.IncomingShare
 import app.nectar.ui.components.BadgedAvatar
@@ -88,8 +91,20 @@ fun ShareScreen(
     // Don't leave the search applied; the chat list sets its own filter again when it shows.
     DisposableEffect(rooms) { onDispose { rooms.setFilter(RoomFilter.All, "") } }
 
-    val grouped = remember(state.rooms, people, mergeContacts) {
-        ChatListGrouping.group(state.rooms, people, mergeContacts).filterNot { it.primary.isInvite }
+    // The list only searches room names; people also match by the name you gave them, or their number.
+    val byContact by produceState(emptyList<RoomSummary>(), state.rooms, people, query) {
+        val ids = if (mergeContacts) {
+            ContactSearch.others(people, query, state.rooms.mapTo(HashSet()) { it.roomId }).flatMap { it.roomIds }
+        } else {
+            emptyList()
+        }
+        value = if (ids.isEmpty()) emptyList() else rooms.summaries(ids).sortedByDescending { it.lastMessageTimestampMillis ?: 0 }
+    }
+    val grouped = remember(state.rooms, byContact, people, mergeContacts) {
+        // The list may have caught up with some of these already.
+        val listed = state.rooms.mapTo(HashSet()) { it.roomId }
+        ChatListGrouping.group(state.rooms + byContact.filter { it.roomId !in listed }, people, mergeContacts)
+            .filterNot { it.primary.isInvite }
     }
     val frequent = remember(state.rooms, favouriteRooms, people, mergeContacts) {
         DirectShare.suggestions(context, DirectShare.items(session, mergeContacts))

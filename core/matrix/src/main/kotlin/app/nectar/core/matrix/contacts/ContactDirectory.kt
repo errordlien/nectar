@@ -60,6 +60,12 @@ class ContactDirectory internal constructor(
     /** How many shard events the stored copy uses, so shrinking can blank the rest. Guarded by [writeLock]. */
     private var storedShards = 0
 
+    /** The user's own names for people; read before [decisions], so the first list already has them. */
+    private val names = MutableStateFlow(ContactNames())
+
+    /** Guarded by [writeLock]. */
+    private val pendingNames = PendingNames()
+
     /**
      * DM rooms seen this session, by room id. Kept when the chat list is
      * filtered or searched so the contact list doesn't shrink with it.
@@ -88,8 +94,9 @@ class ContactDirectory internal constructor(
     internal fun start() {
         scope.launch {
             while (true) {
+                reloadNames()
                 reloadDecisions()
-                // Picks up merges made on another device (sync updates the store).
+                // Picks up merges and names made on another device (sync updates the store).
                 delay(DECISIONS_REFRESH_MS)
             }
         }
@@ -131,9 +138,11 @@ class ContactDirectory internal constructor(
         }
         scope.launch {
             val shown = combine(dmRooms, view) { dms, view -> dms.filterValues(view::shows) }
-            combine(shown, profiles, bridges, decisions, memberPartners) { dms, profiles, bridges, decisions, partners ->
-                if (decisions == null) return@combine ContactsState(loaded = false)
-                ContactGraph.build(identities(dms.values, profiles, bridges, partners), decisions)
+            val identities = combine(shown, profiles, bridges, memberPartners) { dms, profiles, bridges, partners ->
+                identities(dms.values, profiles, bridges, partners)
+            }
+            combine(identities, decisions, names) { identities, decisions, names ->
+                if (decisions == null) ContactsState(loaded = false) else ContactGraph.build(identities, decisions, names)
             }
                 .debounce(REBUILD_DEBOUNCE_MS)
                 .collect { _state.value = it }
@@ -141,10 +150,25 @@ class ContactDirectory internal constructor(
     }
 
     /** Merges two people into one, on every device. */
-    suspend fun merge(first: Person, second: Person) = update { it.merge(first.userIds, second.userIds) }
+    suspend fun merge(first: Person, second: Person) {
+        update { it.merge(first.userIds, second.userIds) }
+        carryNames { it.merge(first.userIds, second.userIds) }
+    }
 
     /** Splits one identity off the person it's merged into. */
-    suspend fun unmerge(person: Person, userId: String) = update { it.unmerge(userId, person.userIds) }
+    suspend fun unmerge(person: Person, userId: String) {
+        update { it.unmerge(userId, person.userIds) }
+        carryNames { it.unmerge(userId) }
+    }
+
+    /**
+     * Gives [person] a name only you see, on every device. Null or blank goes
+     * back to the name from their network. Throws if the server refuses.
+     */
+    suspend fun rename(person: Person, name: String?) = rename(person.userIds, name)
+
+    /** The same, for accounts that were only just linked. */
+    suspend fun rename(userIds: Set<String>, name: String?) = updateNames { it.rename(userIds, name) }
 
     /** "Not the same person": hides the suggestion for good. */
     suspend fun dismiss(suggestion: MergeSuggestion) =
@@ -171,6 +195,43 @@ class ContactDirectory internal constructor(
             pending.add(change)
         }
         decisions.value = next
+    }
+
+    private suspend fun updateNames(change: (ContactNames) -> ContactNames) = writeLock.withLock {
+        val current = pendingNames.effective(ContactNames.decode(client.accountData(ContactNames.EVENT_TYPE)))
+        val next = change(current)
+        if (next != current) {
+            val json = next.encode()
+            check(json.toByteArray().size <= MergeDecisionsCodec.MAX_EVENT_BYTES) { "too many renamed contacts" }
+            client.setAccountData(ContactNames.EVENT_TYPE, json)
+            pendingNames.wrote(current, next)
+        }
+        names.value = next
+    }
+
+    /**
+     * Keeps names in step with a link or unlink that has been saved. That
+     * stands even if this fails, and the person still has one of their names.
+     */
+    private suspend fun carryNames(change: (ContactNames) -> ContactNames) {
+        try {
+            updateNames(change)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    private suspend fun reloadNames() {
+        try {
+            writeLock.withLock {
+                names.value = pendingNames.effective(ContactNames.decode(client.accountData(ContactNames.EVENT_TYPE)))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Store unavailable: keep the names we have; the next refresh catches up.
+        }
     }
 
     private suspend fun readStored(): MergeDecisionsCodec.Decoded =

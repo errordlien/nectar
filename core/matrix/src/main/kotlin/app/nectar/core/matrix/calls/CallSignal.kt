@@ -59,4 +59,9 @@ data class CallSignal(
     val phoneNumber: String?,
     /** When the caller's side stops ringing, if the event says (MatrixRTC does). */
     val expiresAtMillis: Long? = null,
-)
+    /** The name you gave the caller. [callerName] stays what their network calls them, to find them in its app. */
+    val customName: String? = null,
+) {
+    /** Who to say is calling. */
+    val callerLabel: String get() = customName ?: callerName
+}

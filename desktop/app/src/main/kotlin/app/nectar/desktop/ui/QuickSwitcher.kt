@@ -47,7 +47,7 @@ import app.nectar.core.matrix.contacts.ChatListItem
 import app.nectar.core.matrix.contacts.ChatListOrdering
 import app.nectar.core.matrix.contacts.Network
 
-/** Chats whose name matches [query]: names starting with it first, then word starts, then anywhere. */
+/** Chats whose name (yours for them, or their network's) matches [query]: names starting with it first, then word starts, then anywhere. */
 internal fun quickSwitchMatches(items: List<ChatListItem>, query: String, limit: Int = 12): List<ChatListItem> {
     val q = query.trim().lowercase()
     if (q.isEmpty()) {
@@ -63,7 +63,7 @@ internal fun quickSwitchMatches(items: List<ChatListItem>, query: String, limit:
             else -> null
         }
     }
-    return items.mapNotNull { item -> rank(item.name)?.let { it to item } }
+    return items.mapNotNull { item -> listOfNotNull(rank(item.name), item.person?.let { rank(it.networkName) }).minOrNull()?.let { it to item } }
         .sortedBy { it.first } // stable: keeps recency order within a rank
         .map { it.second }
         .take(limit)

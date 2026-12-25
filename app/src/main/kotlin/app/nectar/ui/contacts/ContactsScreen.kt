@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -52,10 +53,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.core.matrix.contacts.ContactDirectory
+import app.nectar.core.matrix.contacts.ContactNames
 import app.nectar.core.matrix.contacts.Person
 import app.nectar.core.matrix.search.ContactSearch
 import app.nectar.ui.components.BadgedAvatar
@@ -112,6 +115,7 @@ fun ContactsScreen(
                     contacts.merge(a, b)
                     managing = null
                 },
+                onRename = contacts::rename,
                 onDismiss = { managing = null },
                 onOpenRoom = {
                     managing = null
@@ -130,14 +134,26 @@ fun ContactsScreen(
     }
     if (confirmMerge) {
         val chosen = selected.mapNotNull { state.person(it) }
+        var name by rememberSaveable { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { confirmMerge = false },
             title = { Text("Link ${chosen.size} contacts?") },
             text = {
-                Text(
-                    "${chosen.joinToString(", ") { it.name }} will show as one person, with one row in your chat list. " +
-                        "You can unlink any account later.",
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "${chosen.joinToString(", ") { it.name }} will show as one person, with one row in your chat list. " +
+                            "You can unlink any account later.",
+                    )
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it.take(ContactNames.MAX_NAME_LENGTH) },
+                        label = { Text("Name (optional)") },
+                        supportingText = { Text("Only you see it") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -145,9 +161,10 @@ fun ContactsScreen(
                     val first = chosen.firstOrNull() ?: return@TextButton
                     runner.run("Couldn't link", onSuccess = {
                         endSelection()
-                        runner.toast("Linked into ${first.name}")
+                        runner.toast("Linked into ${ContactNames.clean(name) ?: first.name}")
                     }) {
                         chosen.drop(1).forEach { contacts.merge(first, it) }
+                        if (name.isNotBlank()) contacts.rename(chosen.flatMapTo(HashSet()) { it.userIds }, name)
                     }
                 }) { Text("Link") }
             },
@@ -164,8 +181,8 @@ fun ContactsScreen(
                         "into one contact. It links them automatically when bridges share a phone number or email, and " +
                         "suggests links when names match.\n\nTo link by hand: tap Link contacts (or long-press a contact), " +
                         "pick everyone who is the same person, then tap Link. You can also long-press a chat, or open a " +
-                        "chat's info, and pick Link contact.\n\nTo split one off: tap the contact, then Unlink.\n\n" +
-                        "Links are stored in your Matrix account, so they follow you to other devices.",
+                        "chat's info, and pick Link contact.\n\nTo change the name: tap the contact, then the pencil. Only you see the name you pick.\n\nTo split one off: tap the contact, then Unlink.\n\n" +
+                        "Links and names are stored in your Matrix account, so they follow you to other devices.",
                 )
             },
             confirmButton = { TextButton(onClick = { showHelp = false }) { Text("Got it") } },

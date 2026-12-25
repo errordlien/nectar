@@ -181,10 +181,10 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         person,
         isMerged,
     ) { primary, p, merged ->
-        if (primary != null && p != null && merged) {
-            primary.copy(name = p.name, avatarUrl = p.avatarUrl ?: primary.avatarUrl, isDirect = true)
-        } else {
-            primary
+        when {
+            primary == null || p == null -> primary
+            merged -> primary.copy(name = p.name, avatarUrl = p.avatarUrl ?: primary.avatarUrl, isDirect = true)
+            else -> primary.copy(name = p.customName ?: primary.name)
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 

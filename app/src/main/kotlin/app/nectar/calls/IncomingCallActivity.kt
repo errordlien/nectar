@@ -212,7 +212,7 @@ private fun CallScreen(
                 Spacer(Modifier.height(if (isShortWindow()) 8.dp else 48.dp))
                 Text(headline(call), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(12.dp))
-                Text(call.callerName, style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
+                Text(call.callerLabel, style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
                 if (!call.isDirect) {
                     Text("in ${call.roomName}", style = MaterialTheme.typography.bodyLarge)
                 }

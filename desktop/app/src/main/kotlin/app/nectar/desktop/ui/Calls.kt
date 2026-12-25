@@ -211,7 +211,7 @@ fun IncomingCallWindow(calls: DesktopCalls, icon: Painter, onAnswered: (ChatKey)
             Surface(Modifier.fillMaxSize()) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.SpaceBetween) {
                     Column {
-                        Text(ring.callerName, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(ring.callerLabel, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             (if (ring.isVideo) "Video call" else "Voice call") + if (ring.isDirect) "" else " in ${ring.roomName}",
                             style = MaterialTheme.typography.bodyMedium,

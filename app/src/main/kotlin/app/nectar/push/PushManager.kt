@@ -523,7 +523,7 @@ class PushManager(
                     }
                     // Looking up the room's tag is a store read, so it runs off the SDK's callback thread.
                     scope.launch {
-                        show(notification, push.userId, isLowPriority(push, notification.roomId), profileLabel(push.userId, notification.roomId))
+                        show(push.named(notification), push.userId, isLowPriority(push, notification.roomId), profileLabel(push.userId, notification.roomId))
                     }
                 }
             }

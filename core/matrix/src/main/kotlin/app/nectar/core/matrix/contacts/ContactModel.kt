@@ -19,9 +19,14 @@ data class Identity(
 data class Person(
     /** Stable while membership is unchanged: the smallest member user id. */
     val key: String,
+    /** What to show: the name you gave them ([customName]), else [networkName]. */
     val name: String,
     val avatarUrl: String?,
     val identities: List<Identity>,
+    /** Only you see this one, so never look someone up in another app by it. */
+    val customName: String? = null,
+    /** What they're called on their networks. */
+    val networkName: String = name,
 ) {
     val userIds: Set<String> get() = identities.mapTo(LinkedHashSet()) { it.userId }
     val networks: List<Network> get() = identities.map { it.network }.distinct()
