@@ -107,6 +107,7 @@ import app.nectar.ui.components.SettingsRow
 import app.nectar.ui.components.readableWidth
 import app.nectar.ui.components.rememberActionRunner
 import app.nectar.ui.contacts.PersonSheet
+import app.nectar.ui.contacts.RenamePersonDialog
 import app.nectar.ui.contacts.SuggestionsSheet
 import app.nectar.ui.contacts.networksLabel
 import app.nectar.ui.formatListTimestamp
@@ -182,6 +183,8 @@ fun RoomListScreen(
     /** Open [managing] straight on the "Link with…" picker. */
     var linking by rememberSaveable { mutableStateOf(false) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
+    /** The [Person.key] being renamed. */
+    var renaming by rememberSaveable { mutableStateOf<String?>(null) }
     var actionsFor by remember { mutableStateOf<ChatListItem?>(null) }
     var confirmLeave by remember { mutableStateOf<RoomSummary?>(null) }
 
@@ -199,8 +202,21 @@ fun RoomListScreen(
                     managing = null
                     runner.toast("Linked ${a.name} and ${b.name}")
                 },
+                onRename = contacts::rename,
                 onDismiss = { managing = null },
                 startLinking = linking,
+            )
+        }
+    }
+    renaming?.let { key ->
+        val person = people.person(key)
+        if (person == null) {
+            renaming = null
+        } else {
+            RenamePersonDialog(
+                person,
+                onRename = { runner.run("Couldn't rename") { contacts.rename(person, it) } },
+                onDismiss = { renaming = null },
             )
         }
     }
@@ -218,6 +234,7 @@ fun RoomListScreen(
             session = session,
             runner = runner,
             onOpenDetails = { onOpenDetails(item.primary.roomId) },
+            onRename = item.person?.let { p -> { renaming = p.key } },
             onLinkContact = item.person?.let { p ->
                 {
                     linking = true
@@ -733,6 +750,8 @@ private fun ChatActionsSheet(
     session: MatrixSession,
     runner: ActionRunner,
     onOpenDetails: () -> Unit,
+    /** Null when this isn't a one-to-one chat; a group's name is the same for everyone in it. */
+    onRename: (() -> Unit)?,
     /** Null when this isn't a one-to-one chat (nobody to link). */
     onLinkContact: (() -> Unit)?,
     /** Null unless this person already has linked accounts. */
@@ -798,6 +817,17 @@ private fun ChatActionsSheet(
                     "Notify silently, in the Silent section"
                 },
                 onClick = { setLowPriority(true) },
+            )
+        }
+        if (onRename != null) {
+            SettingsRow(
+                Icons.Outlined.Edit,
+                "Rename",
+                subtitle = "Only you see the name",
+                onClick = {
+                    onDismiss()
+                    onRename()
+                },
             )
         }
         if (onLinkContact != null) {

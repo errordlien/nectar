@@ -27,6 +27,7 @@ internal object CallExtras {
         .putExtra(P + "isVideo", call.isVideo)
         .putExtra(P + "timestamp", call.timestampMillis)
         .putExtra(P + "phone", call.phoneNumber)
+        .putExtra(P + "customName", call.customName)
         .putExtra(P + "expiresAt", call.expiresAtMillis ?: 0L)
 
     fun get(intent: Intent?): CallSignal? {
@@ -46,6 +47,7 @@ internal object CallExtras {
             timestampMillis = intent.getLongExtra(P + "timestamp", 0L),
             phoneNumber = intent.getStringExtra(P + "phone"),
             expiresAtMillis = intent.getLongExtra(P + "expiresAt", 0L).takeIf { it > 0 },
+            customName = intent.getStringExtra(P + "customName"),
         )
     }
 

@@ -194,6 +194,20 @@ fun ConversationPane(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
+            if (person != null) {
+                var renaming by remember(person.key) { mutableStateOf(false) }
+                RailTooltip("Rename") {
+                    IconButton(onClick = { renaming = true }, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Default.Edit,
+                            contentDescription = "Rename",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                if (renaming) RenamePersonDialog(session, person, onDismiss = { renaming = false })
+            }
             if (networks.isNotEmpty()) Spacer(Modifier.width(10.dp))
             networks.forEach { n ->
                 RailTooltip(n.label) { NetworkIcon(n, size = 20.dp) }

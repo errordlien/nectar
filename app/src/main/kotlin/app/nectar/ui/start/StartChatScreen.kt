@@ -185,8 +185,8 @@ fun PeoplePicker(
     val local = remember(contacts, query) {
         val q = query.trim()
         contacts.people
-            .filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) || it.userIds.any { id -> id.contains(q, ignoreCase = true) } }
-            .flatMap { p -> p.identities.map { UserProfile(it.userId, it.displayName ?: p.name, it.avatarUrl ?: p.avatarUrl) to it.network } }
+            .filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) || it.networkName.contains(q, ignoreCase = true) || it.userIds.any { id -> id.contains(q, ignoreCase = true) } }
+            .flatMap { p -> p.identities.map { UserProfile(it.userId, p.customName ?: it.displayName ?: p.name, it.avatarUrl ?: p.avatarUrl) to it.network } }
             .take(50)
     }
     val networkOf = remember(contacts) { { id: String -> contacts.personForUser(id)?.identities?.firstOrNull { it.userId == id }?.network } }

@@ -318,7 +318,11 @@ private fun SignedIn(
             VerticalDivider()
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 // The live row, so linking/unlinking or new rooms show up while it's open.
-                val item = selected?.let { s -> grouped.firstOrNull { it.key == s.key } ?: s }
+                val item = selected?.let { s ->
+                    grouped.firstOrNull { it.key == s.key }
+                        // Not in a filtered list: still show a new name.
+                        ?: s.copy(person = s.person?.let { contacts.personForRoom(s.primary.roomId) ?: it })
+                }
                 CallElsewhereBar(session.userId, shownRooms = item?.rooms.orEmpty().mapTo(HashSet()) { it.roomId }, onReturn = onOpenChat)
                 if (item == null) {
                     Centered {

@@ -69,7 +69,7 @@ object CallPlanner {
         val ordered = listOfNotNull(inThisChat) + identities.filter { it !== inThisChat }
 
         val allNumbers = ordered.mapNotNull { it.phoneNumber() }.distinct()
-        val allNames = (listOfNotNull(person?.name, partnerName) + ordered.mapNotNull { it.displayName }).distinct()
+        val allNames = (listOfNotNull(person?.networkName, partnerName) + ordered.mapNotNull { it.displayName }).distinct()
 
         val routes = mutableListOf<CallRoute>()
         val seen = mutableSetOf<Network>()
@@ -78,7 +78,7 @@ object CallPlanner {
             if (!seen.add(identity.network)) return@forEach
             val isCurrent = identity === inThisChat
             val number = identity.phoneNumber()
-            val name = identity.displayName ?: person?.name ?: partnerName
+            val name = identity.displayName ?: person?.networkName ?: partnerName
             routes += CallRoute(
                 kind = CallRoute.Kind.App,
                 network = identity.network,

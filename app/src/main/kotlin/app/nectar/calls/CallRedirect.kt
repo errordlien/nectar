@@ -88,7 +88,7 @@ class CallRedirector(
         // Their other linked accounts: a Signal caller's WhatsApp number finds them in Signal.
         val others = person?.identities.orEmpty().filter { it !== identity }
         val otherNumbers = others.mapNotNull { NativeLinks.phoneNumber(it.userId, it.network, it.identifiers) }.distinct() - listOfNotNull(phone).toSet()
-        val otherNames = (listOfNotNull(person?.name, call.callerName.ifBlank { null }) + others.mapNotNull { it.displayName }).distinct() - listOfNotNull(name).toSet()
+        val otherNames = (listOfNotNull(person?.networkName, call.callerName.ifBlank { null }) + others.mapNotNull { it.displayName }).distinct() - listOfNotNull(name).toSet()
         val ringing = call.phase == CallPhase.Ringing
         // While it rings, the network's own app is ringing too: open their chat
         // there, where the live call is. Once it's over, start a call back.

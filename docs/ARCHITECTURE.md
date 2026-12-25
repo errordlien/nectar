@@ -224,6 +224,15 @@ can move out unchanged).
   (read-modify-write against the synced copy, re-read every 30 s so other
   devices' merges show up). Unmerge = separate from every other member and
   re-link the rest; "Not the same" on a suggestion = separate.
+- *Your own names.* `ContactNames` holds the names you give people, in the
+  global account data event `app.nectar.contact_names`:
+  `{"version":1,"names":[{"name":"Mum","users":["@a:hs","@b:hs"]}]}`. Nothing
+  is sent to a room, so nobody else sees them. It's separate from the links
+  because older builds rewrite that event whole. `Person.name` is your name if
+  there is one and `Person.networkName` is what their network says; finding
+  someone in another app (calls) only uses the latter. Notifications and rings
+  read the event straight from the store (`MatrixPush.named`), since they can
+  come before the contact list is built. One event, so about 48 KB of names.
 - *UI.* `ChatListGrouping` folds a person's DMs into one chat-list row at the
   position of their most recent chat, with summed unread counts and a
   "WhatsApp · Signal, latest on Signal" line. Tapping a merged row opens a
@@ -235,7 +244,7 @@ can move out unchanged).
   (via Element X) or "Message on Matrix".
 
 Not yet: a unified merged timeline (the picker stands in for it), the bridge
-provisioning API, Android contacts, renaming a person, and contacts beyond
+provisioning API, Android contacts, and contacts beyond
 the rooms the chat list has paged in.
 
 ### 2. Send later

@@ -1,6 +1,7 @@
 package app.nectar.core.matrix.push
 
 import app.nectar.core.matrix.calls.NotificationCalls
+import app.nectar.core.matrix.contacts.customNameOf
 import app.nectar.core.matrix.honeycomb.BridgeAlert
 import java.net.HttpURLConnection
 import java.net.URL
@@ -95,7 +96,17 @@ class MatrixPush(
             NotificationStatus.EventNotFound -> return PushNotification.Fallback(roomId, eventId)
             else -> return null // Filtered out by push rules, or redacted.
         }
-        return toNotification(item, roomId, eventId)
+        return toNotification(item, roomId, eventId)?.let { named(it) }
+    }
+
+    /**
+     * [notification] with the name you gave whoever it's from, if any. [fetch]
+     * does this itself; for [watchSync], call it off the SDK's callback thread.
+     */
+    suspend fun named(notification: PushNotification): PushNotification = when (notification) {
+        is PushNotification.Message -> client.customNameOf(notification.senderId)?.let(notification::withSenderNamed) ?: notification
+        is PushNotification.Call -> PushNotification.Call(notification.signal.copy(customName = client.customNameOf(notification.signal.callerId)))
+        else -> notification
     }
 
     /**
@@ -112,6 +123,7 @@ class MatrixPush(
      * every event the account's push rules say should notify is handed to
      * [onNotification]. This keeps notifications working when push is broken
      * or not set up; when push works too, the notifier drops the duplicate.
+     * Senders have their network's name; see [named].
      * Calls are left out: the call watcher already rings for them from sync.
      */
     suspend fun watchSync(onNotification: (PushNotification, timestampMillis: Long?) -> Unit) {

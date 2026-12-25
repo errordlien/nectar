@@ -163,7 +163,7 @@ class CallNotifier(
 
         val builder = NotificationCompat.Builder(context, CHANNEL_RINGING)
             .setSmallIcon(android.R.drawable.sym_call_incoming)
-            .setContentTitle(call.callerName)
+            .setContentTitle(call.callerLabel)
             .setContentText(ringText(call))
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -208,7 +208,7 @@ class CallNotifier(
         val missed = call.copy(phase = CallPhase.Missed)
         val notification = NotificationCompat.Builder(context, CHANNEL_MISSED)
             .setSmallIcon(android.R.drawable.sym_call_missed)
-            .setContentTitle("Missed ${if (call.isVideo) "video " else ""}call from ${call.callerName}")
+            .setContentTitle("Missed ${if (call.isVideo) "video " else ""}call from ${call.callerLabel}")
             .setContentText(missedText(call))
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
             .setWhen(call.timestampMillis)
@@ -252,7 +252,7 @@ class CallNotifier(
         )
 
     private fun person(call: CallSignal) = Person.Builder()
-        .setName(call.callerName)
+        .setName(call.callerLabel)
         .setKey(call.callerId)
         .setImportant(true)
         .build()

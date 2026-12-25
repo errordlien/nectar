@@ -31,7 +31,11 @@ sealed interface PushNotification {
         val mentionsMe: Boolean,
         /** Set when this is Honeycomb reporting a problem with a bridge. */
         val bridgeAlert: BridgeAlert? = null,
-    ) : PushNotification
+    ) : PushNotification {
+        /** Bridges name a one-to-one chat after the other person, so that name changes with it. */
+        internal fun withSenderNamed(name: String): Message =
+            copy(senderName = name, roomName = if (roomName == senderName) name else roomName)
+    }
 
     data class Invite(
         override val roomId: String,

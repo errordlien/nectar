@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -18,6 +20,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,9 +29,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import app.nectar.core.matrix.MatrixSession
+import app.nectar.core.matrix.contacts.ContactNames
+import app.nectar.core.matrix.contacts.Person
 import app.nectar.core.matrix.scheduling.ScheduledMessage
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -38,6 +48,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.temporal.TemporalAdjusters
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 
 /** For sign-ins from before Nectar encrypted its message store, which can't be done afterwards. */
@@ -179,6 +190,7 @@ fun ScheduleDialog(onDismiss: () -> Unit, onSchedule: (Long) -> Unit) {
 fun ScheduledDialog(session: MatrixSession, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val messages by session.scheduled.collectAsState(emptyList())
+    val contacts by session.contacts.state.collectAsState()
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -187,7 +199,7 @@ fun ScheduledDialog(session: MatrixSession, onDismiss: () -> Unit) {
             Column {
                 if (messages.isEmpty()) Text("Nothing scheduled. Use the clock button next to Send to send a message later.")
                 LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                    items(messages.sortedBy { it.sendAtMillis }, key = { it.id }) { m -> ScheduledRow(m,
+                    items(messages.sortedBy { it.sendAtMillis }, key = { it.id }) { m -> ScheduledRow(m, chatName = contacts.personForRoom(m.roomId)?.customName ?: m.roomName,
                         onSendNow = { scope.launch { runCatching { session.scheduler.sendNow(m.id) }.onFailure { error = it.message } } },
                         onCancel = { scope.launch { runCatching { session.scheduler.cancel(m.id) }.onFailure { error = it.message } } },
                     ) }
@@ -199,10 +211,69 @@ fun ScheduledDialog(session: MatrixSession, onDismiss: () -> Unit) {
     )
 }
 
+/** Your own name for [person], shown everywhere in Nectar, on your phone too. Same as Android's. */
 @Composable
-private fun ScheduledRow(message: ScheduledMessage, onSendNow: () -> Unit, onCancel: () -> Unit) {
+fun RenamePersonDialog(session: MatrixSession, person: Person, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf(TextFieldValue(person.name, TextRange(0, person.name.length))) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    fun save(value: String?) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                session.contacts.rename(person, value)
+                onDismiss()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = "Couldn't rename: ${e.message ?: e}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+    // Saving the name as it was isn't a choice of name.
+    fun submit() = if (name.text.trim() == person.name) onDismiss() else save(name.text)
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Rename") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { if (it.text.length <= ContactNames.MAX_NAME_LENGTH) name = it },
+                    label = { Text("Name") },
+                    placeholder = { Text(person.networkName) },
+                    singleLine = true,
+                    enabled = !busy,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                )
+                Text(
+                    "Only you see this name. It syncs to your other devices.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (person.customName != null) {
+                    TextButton(onClick = { save(null) }, enabled = !busy) { Text("Use “${person.networkName}” again") }
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = { TextButton(onClick = { submit() }, enabled = !busy) { Text(if (busy) "Saving…" else "Save") } },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun ScheduledRow(message: ScheduledMessage, chatName: String, onSendNow: () -> Unit, onCancel: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Text(message.roomName, style = MaterialTheme.typography.titleSmall)
+        Text(chatName, style = MaterialTheme.typography.titleSmall)
         val at = java.time.Instant.ofEpochMilli(message.sendAtMillis).atZone(ZoneId.systemDefault()).format(pickerFormat)
         val where = when (message.delivery) {
             is ScheduledMessage.Delivery.Server -> "held by your server"

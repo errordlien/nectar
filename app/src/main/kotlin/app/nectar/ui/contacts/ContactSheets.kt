@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,12 +35,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.nectar.core.matrix.contacts.ChatListItem
+import app.nectar.core.matrix.contacts.ContactNames
 import app.nectar.core.matrix.contacts.ContactsState
 import app.nectar.core.matrix.contacts.MergeSuggestion
 import app.nectar.core.matrix.contacts.Network
@@ -121,6 +127,7 @@ fun PersonSheet(
     contacts: ContactsState,
     onUnmerge: suspend (Person, String) -> Unit,
     onMerge: suspend (Person, Person) -> Unit,
+    onRename: suspend (Person, String?) -> Unit,
     onDismiss: () -> Unit,
     /** Opens a chat with one of this person's accounts; null hides the buttons. */
     onOpenRoom: ((String) -> Unit)? = null,
@@ -129,6 +136,7 @@ fun PersonSheet(
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(startLinking) }
+    var renaming by remember { mutableStateOf(false) }
     fun run(action: suspend () -> Unit) {
         scope.launch {
             error = try {
@@ -155,6 +163,7 @@ fun PersonSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                IconButton(onClick = { renaming = true }) { Icon(Icons.Outlined.Edit, "Rename") }
             }
             HorizontalDivider()
             person.identities.forEach { identity ->
@@ -210,6 +219,9 @@ fun PersonSheet(
         }
     }
 
+    if (renaming) {
+        RenamePersonDialog(person, onRename = { run { onRename(person, it) } }, onDismiss = { renaming = false })
+    }
     if (picking) {
         LinkContactDialog(
             exclude = person,
@@ -222,6 +234,44 @@ fun PersonSheet(
             onDismiss = { if (startLinking) onDismiss() else picking = false },
         )
     }
+}
+
+/** Your own name for [person], shown everywhere in Nectar. [onRename] gets null to go back to their network's name. */
+@Composable
+fun RenamePersonDialog(person: Person, onRename: (String?) -> Unit, onDismiss: () -> Unit) {
+    var name by rememberSaveable(person.key) { mutableStateOf(person.name) }
+    fun save(value: String?) {
+        onDismiss()
+        onRename(value)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(ContactNames.MAX_NAME_LENGTH) },
+                    label = { Text("Name") },
+                    placeholder = { Text(person.networkName) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    "Only you see this name. It syncs to your other devices.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (person.customName != null) {
+                    TextButton(onClick = { save(null) }) { Text("Use “${person.networkName}” again") }
+                }
+            }
+        },
+        // Saving the name as it was isn't a choice of name.
+        confirmButton = { TextButton(onClick = { if (name.trim() == person.name) onDismiss() else save(name) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** Pick the contact that is the same person as [exclude]. */
@@ -240,7 +290,7 @@ fun LinkContactDialog(
         people.filter { p ->
             p.key != exclude.key && (
                 q.isEmpty() ||
-                    p.name.contains(q, ignoreCase = true) ||
+                    p.name.contains(q, ignoreCase = true) || p.networkName.contains(q, ignoreCase = true) ||
                     p.identities.any { it.userId.contains(q, ignoreCase = true) || it.network.label.contains(q, ignoreCase = true) }
                 )
         }
