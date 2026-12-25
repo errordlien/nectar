@@ -22,7 +22,7 @@ data class ContactNames(val entries: Set<Entry> = emptySet()) {
     data class Entry(val name: String, val userIds: Set<String>)
 
     private val byUser: Map<String, Entry> by lazy {
-        buildMap { entries.forEach { e -> e.userIds.forEach { put(it, e) } } }
+        entries.flatMap { e -> e.userIds.map { it to e } }.toMap()
     }
 
     fun nameOf(userId: String): String? = byUser[userId]?.name
