@@ -475,13 +475,14 @@ preview until Send, and the text typed with them becomes the caption
   first, then the phone's 300 newest photos and videos. Photo access is
   optional and asked for from the sheet; "Browse all" is Android's own picker,
   which needs none.
-- **Camera (Android):** opens the phone's own camera app
-  (`ui/conversation/CameraCapture`), which saves straight into
-  Nectar's cache, so the shot isn't in the gallery. It needs the `CAMERA`
-  permission only because Nectar declares it for calls. The capture is kept in
-  saved state, so it survives Android closing Nectar meanwhile, or the app
-  lock closing during a long video. GPS tags are taken out of JPEG photos;
-  a video keeps its location if the camera app adds one.
+- **Camera (Android):** `ui/conversation/CameraScreen`, built on CameraX. The
+  sheet's first card is a live preview; tapping it opens the camera over the
+  whole screen, for photos and videos. It's our own rather than the phone's
+  camera app because that one takes either photos or videos per launch, gives
+  no preview, and can refuse to record for another app when set to HDR10.
+  Videos are 8-bit SDR at up to 1080p. Shots go to Nectar's cache, not the
+  gallery, and carry no location. A recording cut short by leaving Nectar or by
+  the app lock is kept.
 - **Turned photos (Android):** `ui/media/ImageOrientation` applies EXIF
   orientation, which `BitmapFactory` ignores, to everything Nectar draws and
   to the size sent with a photo.

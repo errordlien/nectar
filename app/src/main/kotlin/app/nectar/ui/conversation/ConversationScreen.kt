@@ -197,7 +197,6 @@ import app.nectar.ui.scheduled.ScheduleDialog
 import app.nectar.ui.scheduled.formatScheduleTime
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -594,7 +593,7 @@ fun ConversationScreen(
                 onSchedule = viewModel::schedule,
                 attachments = pendingAttachments,
                 onAttach = viewModel::attach,
-                onCaptured = viewModel::attachCaptured,
+                captureTarget = viewModel::captureTarget,
                 onRemoveAttachment = viewModel::removeAttachment,
                 onTyping = viewModel::setTyping,
                 onPickLocation = { pickingLocation = true },
@@ -1450,8 +1449,8 @@ private fun Composer(
     /** Files waiting to go out with the next message. */
     attachments: List<PendingAttachment>,
     onAttach: (uri: Uri, declaredType: String?, permission: Any?) -> Unit,
-    /** A photo or video was just taken from this chat. */
-    onCaptured: (file: File, type: String) -> Unit,
+    /** Where a photo or video taken now goes: this chat's message box. */
+    captureTarget: () -> CaptureTarget?,
     onRemoveAttachment: (id: String) -> Unit,
     onTyping: (Boolean) -> Unit,
     onPickLocation: () -> Unit,
@@ -1521,21 +1520,34 @@ private fun Composer(
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris -> uris.forEach { onAttach(it, null, null) } }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> uris.forEach { onAttach(it, null, null) } }
 
-    val camera = rememberCamera(ready = enabled, onCaptured = onCaptured, onNotice = { notice = it })
     var pickingMedia by rememberSaveable { mutableStateOf(false) }
+    var cameraOpen by rememberSaveable { mutableStateOf(false) }
+    fun openCamera() {
+        pickingMedia = false
+        cameraOpen = true
+    }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            openCamera()
+        } else {
+            pickingMedia = false
+            notice = "Nectar needs camera access for this. You can allow it in Android's settings, under Apps > Nectar > Permissions."
+        }
+    }
+    if (cameraOpen) {
+        // Access can be taken away while Nectar is in the background.
+        if (isGranted(context, Manifest.permission.CAMERA)) {
+            CameraScreen(target = captureTarget, onError = { notice = it }, onDismiss = { cameraOpen = false })
+        } else {
+            LaunchedEffect(Unit) { cameraOpen = false }
+        }
+    }
     if (pickingMedia) {
         MediaSheet(
-            camera = camera?.let { c ->
-                Camera(
-                    takePhoto = {
-                        pickingMedia = false
-                        c.takePhoto()
-                    },
-                    recordVideo = {
-                        pickingMedia = false
-                        c.recordVideo()
-                    },
-                )
+            onCamera = if (!hasCamera(context)) {
+                null
+            } else {
+                { if (isGranted(context, Manifest.permission.CAMERA)) openCamera() else cameraPermission.launch(Manifest.permission.CAMERA) }
             },
             onPicked = { uris ->
                 pickingMedia = false

@@ -58,7 +58,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -77,8 +76,8 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MediaSheet(
-    /** Null on a device without a camera. */
-    camera: Camera?,
+    /** Opens the camera, asking for access first if needed. Null on a device without one. */
+    onCamera: (() -> Unit)?,
     onPicked: (List<Uri>) -> Unit,
     onBrowse: () -> Unit,
     onDismiss: () -> Unit,
@@ -87,6 +86,7 @@ internal fun MediaSheet(
     var access by remember { mutableStateOf(PhotoAccess.of(context)) }
     var refused by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
+    var cameraAllowed by remember { mutableStateOf(isGranted(context, Manifest.permission.CAMERA)) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         access = PhotoAccess.of(context)
         refused = access == PhotoAccess.None
@@ -95,6 +95,7 @@ internal fun MediaSheet(
     // Back from Android's settings, perhaps.
     LifecycleResumeEffect(Unit) {
         access = PhotoAccess.of(context)
+        cameraAllowed = isGranted(context, Manifest.permission.CAMERA)
         reload++
         onPauseOrDispose { }
     }
@@ -120,10 +121,7 @@ internal fun MediaSheet(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (camera != null) {
-                    item(key = "camera") { ActionTile(Icons.Outlined.PhotoCamera, "Camera", camera.takePhoto) }
-                    item(key = "video") { ActionTile(Icons.Outlined.Videocam, "Record video", camera.recordVideo) }
-                }
+                if (onCamera != null) item(key = "camera") { CameraTile(cameraAllowed, onCamera) }
                 if (access != PhotoAccess.All) {
                     item(key = "access", span = { GridItemSpan(maxLineSpan) }) {
                         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -160,19 +158,18 @@ internal fun MediaSheet(
     }
 }
 
+/** Shows what the camera sees; tap for a photo or a video. */
 @Composable
-private fun ActionTile(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Column(
-        Modifier
-            .aspectRatio(1f)
-            .clip(TileShape)
-            .background(MaterialTheme.colorScheme.secondaryContainer)
-            .clickable(onClick = onClick),
-        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
+private fun CameraTile(allowed: Boolean, onClick: () -> Unit) {
+    val tint = if (allowed) Color.White else MaterialTheme.colorScheme.onSecondaryContainer
+    Box(
+        Modifier.aspectRatio(1f).clip(TileShape).background(if (allowed) Color.Black else MaterialTheme.colorScheme.secondaryContainer),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
+        if (allowed) LiveCameraPreview(Modifier.fillMaxSize())
+        Icon(Icons.Outlined.PhotoCamera, null, Modifier.size(32.dp), tint = tint)
+        // On top, because the preview would keep the tap to itself.
+        Box(Modifier.fillMaxSize().clickable(onClick = onClick).semantics { contentDescription = "Camera, take a photo or video" })
     }
 }
 
