@@ -86,7 +86,8 @@ import java.util.UUID
 internal typealias CaptureTarget = (file: File, type: String) -> Unit
 
 /**
- * Nectar's own camera, over the whole screen: a photo or a video, then back
+ * Nectar's own camera, for when the phone's ([rememberPhoneCamera]) can't be
+ * used. Over the whole screen: a photo or a video, then back
  * to the chat with it waiting in the message box. Needs the CAMERA permission.
  *
  * Videos are recorded in ordinary (8-bit SDR) colour, which every network and

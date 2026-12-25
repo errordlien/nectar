@@ -127,9 +127,9 @@ internal fun MediaSheet(
                         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 when {
-                                    access == PhotoAccess.Some -> "Only the photos you've allowed are shown."
+                                    access == PhotoAccess.Some -> "Only the photos you've allowed are shown. Allow all to use your phone's own camera app here."
                                     refused -> "Nectar can't see your photos. You can allow it in Android's settings, or use Browse all."
-                                    else -> "Allow photo access to see your latest photos here."
+                                    else -> "Allow all photos to see your latest ones here and use your phone's own camera app."
                                 },
                                 Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -158,7 +158,7 @@ internal fun MediaSheet(
     }
 }
 
-/** Shows what the camera sees; tap for a photo or a video. */
+/** Shows what the camera sees; tap to open the camera. */
 @Composable
 private fun CameraTile(allowed: Boolean, onClick: () -> Unit) {
     val tint = if (allowed) Color.White else MaterialTheme.colorScheme.onSecondaryContainer
@@ -225,7 +225,7 @@ private val TileShape = RoundedCornerShape(8.dp)
 private val thumbnailLoading = Dispatchers.IO.limitedParallelism(4)
 
 /** How much of the phone's photos Nectar may list. */
-private enum class PhotoAccess {
+internal enum class PhotoAccess {
     None,
 
     /** Android 14+: only the ones picked in Android's permission dialog. */

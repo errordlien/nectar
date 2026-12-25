@@ -594,6 +594,7 @@ fun ConversationScreen(
                 attachments = pendingAttachments,
                 onAttach = viewModel::attach,
                 captureTarget = viewModel::captureTarget,
+                room = viewModel::openRoomId,
                 onRemoveAttachment = viewModel::removeAttachment,
                 onTyping = viewModel::setTyping,
                 onPickLocation = { pickingLocation = true },
@@ -1451,6 +1452,8 @@ private fun Composer(
     onAttach: (uri: Uri, declaredType: String?, permission: Any?) -> Unit,
     /** Where a photo or video taken now goes: this chat's message box. */
     captureTarget: () -> CaptureTarget?,
+    /** The room this chat was opened as. */
+    room: () -> String?,
     onRemoveAttachment: (id: String) -> Unit,
     onTyping: (Boolean) -> Unit,
     onPickLocation: () -> Unit,
@@ -1522,12 +1525,16 @@ private fun Composer(
 
     var pickingMedia by rememberSaveable { mutableStateOf(false) }
     var cameraOpen by rememberSaveable { mutableStateOf(false) }
+    val openPhoneCamera = rememberPhoneCamera(ready = enabled, room = room, onTaken = { onAttach(it, null, null) })
+    // The phone's own camera app has all its features, but its shots only reach
+    // Nectar through the gallery. Without access to that, Nectar's camera steps in.
     fun openCamera() {
         pickingMedia = false
-        cameraOpen = true
+        if (PhotoAccess.of(context) == PhotoAccess.All) openPhoneCamera { cameraOpen = true } else cameraOpen = true
     }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
+        // Only the live preview and Nectar's own camera need this.
+        if (granted || PhotoAccess.of(context) == PhotoAccess.All) {
             openCamera()
         } else {
             pickingMedia = false
