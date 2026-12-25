@@ -129,6 +129,10 @@ dependencies {
     implementation(libs.firebase.messaging)
     implementation(libs.androidx.fragment)
     implementation(libs.zxing.core)
+    // Taking photos and videos in a chat (ui/conversation/CameraScreen).
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.video)
+    implementation(libs.androidx.camera.view)
     // Translating messages on the phone (translation/).
     implementation(libs.mlkit.translate)
     implementation(libs.mlkit.language.id)

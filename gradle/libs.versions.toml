@@ -43,11 +43,16 @@ webkit = "1.18.0"
 # Post-quantum TLS for requests made from Kotlin (Apache-2.0). Checked 2026-12-22.
 conscrypt = "2.10.0"
 
+# The camera in chats. 1.7.0 checked 2026-12-25.
+camerax = "1.7.0"
 # On-device translation (Google ML Kit, proprietary; free under Google's terms). Checked 2026-12-23.
 mlkitTranslate = "17.0.3"
 mlkitLanguageId = "17.0.6"
 
 [libraries]
+androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
+androidx-camera-video = { module = "androidx.camera:camera-video", version.ref = "camerax" }
+androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 mlkit-translate = { module = "com.google.mlkit:translate", version.ref = "mlkitTranslate" }
 mlkit-language-id = { module = "com.google.mlkit:language-id", version.ref = "mlkitLanguageId" }
 conscrypt-android = { module = "org.conscrypt:conscrypt-android", version.ref = "conscrypt" }

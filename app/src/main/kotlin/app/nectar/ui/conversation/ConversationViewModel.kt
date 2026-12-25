@@ -787,14 +787,21 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         addPending(room, id) { copyForUpload(uri, declaredType) }
     }
 
-    /** Puts a photo or video just taken from this chat (see [rememberCamera]) in the message box, where it waits for Send. */
-    fun attachCaptured(file: File, type: String) {
-        val room = roomId ?: return
-        addPending(room, UUID.randomUUID().toString()) {
-            pruneOldUploads(CameraFiles.dir(app))
-            if (file.length() == 0L) error("The file is gone")
-            if (type.startsWith("image/")) CameraFiles.removeLocation(file)
-            describe(file, type)
+    /**
+     * Puts a photo or video from [CameraScreen] in the message box of the chat
+     * that's open now, even if it's finished after another one opens. It waits
+     * there for Send. Null if no chat is open.
+     */
+    fun captureTarget(): CaptureTarget? {
+        val room = roomId ?: return null
+        val account = filesSession
+        return { file, type ->
+            if (filesSession === account) {
+                addPending(room, UUID.randomUUID().toString()) {
+                    pruneOldUploads(CameraFiles.dir(app))
+                    describe(file, type)
+                }
+            }
         }
     }
 
