@@ -787,6 +787,9 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         addPending(room, id) { copyForUpload(uri, declaredType) }
     }
 
+    /** The room the open chat was opened as, or null if none is open. */
+    fun openRoomId(): String? = roomId
+
     /**
      * Puts a photo or video from [CameraScreen] in the message box of the chat
      * that's open now, even if it's finished after another one opens. It waits
