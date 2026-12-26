@@ -47,9 +47,9 @@ class NetworkRailTest {
                     val top = points.minOf { it.second }
                     val bottom = points.maxOf { it.second }
                     val where = "$name: badge at $left..$right, $top..$bottom"
-                    // Whole: 16 high (give or take a blurred edge), at least as wide, and inside the rail.
-                    assertTrue(where, bottom - top + 1 >= 15)
-                    assertTrue(where, right - left + 1 >= 15)
+                    // Whole: 16 high less a blended row at either edge, at least as wide, and inside the rail.
+                    assertTrue(where, bottom - top + 1 >= 14)
+                    assertTrue(where, right - left + 1 >= 14)
                     assertTrue(where, right < 71)
                     // Cut to the logo's circle, it would stop short of the logo's edge.
                     assertTrue(where, right >= 60)
