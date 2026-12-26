@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -163,7 +164,7 @@ fun NetworkRail(
 }
 
 @Composable
-private fun RailButton(
+internal fun RailButton(
     label: String,
     selected: Boolean,
     count: RailCount?,
@@ -198,23 +199,26 @@ private fun RailButton(
                     .size(48.dp)
                     .hoverable(interaction)
                     .pointerHoverIcon(PointerIcon.Hand)
-                    .clip(RoundedCornerShape(corner))
                     .clickable(interactionSource = interaction, indication = null, onClick = onClick),
             ) {
-                icon(RoundedCornerShape(corner))
-                count?.let { c ->
-                    when {
-                        c.mentions > 0 -> Badge(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp),
-                        ) { Text("@${countLabel(c.mentions)}") }
-                        c.unread > 0 -> Badge(
-                            modifier = Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp),
-                        ) { Text(countLabel(c.unread)) }
-                    }
+                // Only the logo is cut to the button's shape: the badge hangs over its corner.
+                Box(Modifier.clip(RoundedCornerShape(corner))) { icon(RoundedCornerShape(corner)) }
+                val badge = Modifier.align(Alignment.BottomEnd).offset(x = 5.dp, y = 4.dp)
+                when {
+                    count == null -> Unit
+                    count.mentions > 0 -> RailBadge("@${countLabel(count.mentions)}", badge)
+                    count.unread > 0 -> RailBadge(countLabel(count.unread), badge)
                 }
             }
         }
+    }
+}
+
+/** A count with a rim in the rail's colour, so it reads as sitting on top of the logo. */
+@Composable
+private fun RailBadge(label: String, modifier: Modifier) {
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape).padding(2.dp)) {
+        Badge { Text(label, maxLines = 1, softWrap = false) }
     }
 }
 

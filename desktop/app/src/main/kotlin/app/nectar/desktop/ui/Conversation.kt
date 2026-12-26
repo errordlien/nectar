@@ -485,9 +485,11 @@ private fun Timeline(
     val entries by conversation.entries.collectAsState()
     val reachedStart by conversation.reachedStart.collectAsState()
     val typing by conversation.typing.collectAsState()
-    // Newest at the bottom: a reversed list in a reverse layout sticks to the end.
+    // Newest at the bottom.
     val reversed = remember(entries) { PhotoAlbums.group(entries).asReversed() }
     val listState = rememberLazyListState()
+    // Not in the history around a found message, where loading more adds to the end.
+    if (target == null) FollowNewest(listState, entries)
     val scope = rememberCoroutineScope()
     var deleting by remember(conversation) { mutableStateOf<TimelineEntry.Message?>(null) }
     /** The message whose picture is open over the window. Kept here, as its row goes when the chat scrolls on. */

@@ -578,7 +578,9 @@ whether yours does.
 - **Requests from Kotlin** (discovery, contacts, search, push setup, Honeycomb,
   maps, GIFs, updates): neither Android 17 nor Java 21 has it, so
   `net/PostQuantumTls` gives `HttpsURLConnection` a Conscrypt socket factory at
-  startup. The platform still checks certificates.
+  startup. The platform still checks certificates; on Windows a thin wrapper
+  translates the one word Conscrypt and Java don't share, or Java would refuse
+  every TLS 1.3 server.
 - **Calls and web sign-ins** use the system WebView or WebView2, which are Chromium.
 - `PostQuantumTlsTest` reads the handshakes, so an update can't quietly drop it.
 

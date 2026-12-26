@@ -1,6 +1,7 @@
 package app.nectar.core.matrix.net
 
 import com.sun.net.httpserver.HttpsConfigurator
+import com.sun.net.httpserver.HttpsParameters
 import com.sun.net.httpserver.HttpsServer
 import java.io.DataInputStream
 import java.io.File
@@ -63,31 +64,45 @@ class PostQuantumTlsTest {
         assertTrue("offered $groups", X25519 in groups)
     }
 
-    /** Swapping the TLS library must not weaken certificate checks. */
+    /**
+     * Swapping the TLS library must not weaken certificate checks, nor refuse
+     * good ones. The certificate is signed by an authority, like a real one:
+     * Java skips checks on a certificate that is trusted by itself.
+     */
     @Test
     fun certificatesAreStillChecked() {
         val dir = Files.createTempDirectory("nectar-tls").toFile()
-        val keys = selfSigned(dir, "san=ip:127.0.0.1")
+        val (keys, authority) = signedCertificate(dir, "san=ip:127.0.0.1")
         val keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
         keyManagers.init(keys, PASSWORD)
         val context = SSLContext.getInstance("TLS")
         context.init(keyManagers.keyManagers, null, null)
-        val server = HttpsServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
-        server.httpsConfigurator = HttpsConfigurator(context)
-        server.createContext("/") { it.sendResponseHeaders(204, -1); it.close() }
-        server.start()
         try {
-            val port = server.address.port
-            val trusting = PostQuantumTls.socketFactory(trusted = keys)
-            assertEquals(204, connect("https://127.0.0.1:$port/", trusting).responseCode)
-            // Trusted certificate, wrong name.
-            assertThrows(SSLException::class.java) { connect("https://localhost:$port/", trusting).responseCode }
-            // Right name, but no authority we know signed it.
-            assertThrows(SSLException::class.java) {
-                connect("https://127.0.0.1:$port/", PostQuantumTls.socketFactory()).responseCode
+            // TLS 1.2 and 1.3 describe the certificate to the trust manager differently.
+            for (version in listOf("TLSv1.3", "TLSv1.2")) {
+                val server = HttpsServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
+                server.httpsConfigurator = object : HttpsConfigurator(context) {
+                    override fun configure(params: HttpsParameters) {
+                        params.setSSLParameters(context.defaultSSLParameters.apply { protocols = arrayOf(version) })
+                    }
+                }
+                server.createContext("/") { it.sendResponseHeaders(204, -1); it.close() }
+                server.start()
+                try {
+                    val port = server.address.port
+                    val trusting = PostQuantumTls.socketFactory(trusted = authority)
+                    assertEquals(version, 204, connect("https://127.0.0.1:$port/", trusting).responseCode)
+                    // Trusted certificate, wrong name.
+                    assertThrows(version, SSLException::class.java) { connect("https://localhost:$port/", trusting).responseCode }
+                    // Right name, but no authority we know signed it.
+                    assertThrows(version, SSLException::class.java) {
+                        connect("https://127.0.0.1:$port/", PostQuantumTls.socketFactory()).responseCode
+                    }
+                } finally {
+                    server.stop(0)
+                }
             }
         } finally {
-            server.stop(0)
             dir.deleteRecursively()
         }
     }
@@ -99,20 +114,28 @@ class PostQuantumTlsTest {
             readTimeout = 10_000
         }
 
-    private fun selfSigned(dir: File, san: String): KeyStore {
+    /** A server's key and certificate, and a trust store with the authority that signed it. */
+    private fun signedCertificate(dir: File, san: String): Pair<KeyStore, KeyStore> {
         val file = dir.resolve("keys.p12")
-        val process = ProcessBuilder(
-            File(System.getProperty("java.home"), "bin/keytool").path, "-genkeypair", "-alias", "test",
-            "-keyalg", "EC", "-dname", "CN=test", "-ext", san, "-storetype", "PKCS12",
-            "-keystore", file.path, "-storepass", String(PASSWORD),
-        ).redirectErrorStream(true).start()
-        val output = process.inputStream.readBytes().decodeToString()
-        assertEquals(output, 0, process.waitFor())
-        val store = KeyStore.getInstance("PKCS12")
-        file.inputStream().use { store.load(it, PASSWORD) }
-        // Loaded as a trust store too, which only looks at certificate entries.
-        store.setCertificateEntry("trusted", store.getCertificate("test"))
-        return store
+        fun generate(alias: String, vararg options: String) {
+            val process = ProcessBuilder(
+                File(System.getProperty("java.home"), "bin/keytool").path, "-genkeypair", "-alias", alias,
+                "-keyalg", "EC", "-dname", "CN=$alias", "-storetype", "PKCS12",
+                "-keystore", file.path, "-storepass", String(PASSWORD), *options,
+            ).redirectErrorStream(true).start()
+            val output = process.inputStream.readBytes().decodeToString()
+            assertEquals(output, 0, process.waitFor())
+        }
+        generate("authority", "-ext", "bc:c")
+        generate("server", "-ext", san, "-signer", "authority")
+        val all = KeyStore.getInstance("PKCS12")
+        file.inputStream().use { all.load(it, PASSWORD) }
+        fun store() = KeyStore.getInstance("PKCS12").apply { load(null, null) }
+        val keys = store().apply {
+            setKeyEntry("server", all.getKey("server", PASSWORD), PASSWORD, all.getCertificateChain("server"))
+        }
+        val authority = store().apply { setCertificateEntry("authority", all.getCertificate("authority")) }
+        return keys to authority
     }
 
     /** Runs [request] against a socket that reads one ClientHello and hangs up. */

@@ -1,10 +1,15 @@
 package app.nectar.core.matrix.net
 
+import java.net.Socket
 import java.security.KeyStore
+import java.security.cert.X509Certificate
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManager
 import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509ExtendedTrustManager
 import org.conscrypt.Conscrypt
 
 /**
@@ -39,7 +44,46 @@ object PostQuantumTls {
         val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
         trust.init(trusted)
         val context = SSLContext.getInstance("TLS", Conscrypt.newProvider())
-        context.init(null, trust.trustManagers, null)
+        context.init(null, trust.trustManagers.map(::understandingConscrypt).toTypedArray(), null)
         return context.socketFactory
     }
+
+    /** Android's trust manager is made for Conscrypt already, so only Java's own is wrapped. */
+    private fun understandingConscrypt(manager: TrustManager): TrustManager =
+        if (manager is X509ExtendedTrustManager && manager.javaClass.name.startsWith("sun.security.ssl.")) {
+            JavaTrustManager(manager)
+        } else {
+            manager
+        }
+}
+
+/**
+ * Java's trust manager, for use by Conscrypt. TLS 1.3 no longer names a key
+ * exchange with the certificate: Conscrypt then says "GENERIC" and Java says
+ * "UNKNOWN", and Java refuses every certificate that comes with a word it
+ * doesn't know ("Unknown authType: GENERIC"). This only translates that word;
+ * [java] still does every check, including the server's name.
+ */
+private class JavaTrustManager(private val java: X509ExtendedTrustManager) : X509ExtendedTrustManager() {
+    private fun translate(authType: String) = if (authType == "GENERIC") "UNKNOWN" else authType
+
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) =
+        java.checkServerTrusted(chain, translate(authType))
+
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String, socket: Socket) =
+        java.checkServerTrusted(chain, translate(authType), socket)
+
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String, engine: SSLEngine) =
+        java.checkServerTrusted(chain, translate(authType), engine)
+
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) =
+        java.checkClientTrusted(chain, authType)
+
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String, socket: Socket) =
+        java.checkClientTrusted(chain, authType, socket)
+
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String, engine: SSLEngine) =
+        java.checkClientTrusted(chain, authType, engine)
+
+    override fun getAcceptedIssuers(): Array<X509Certificate> = java.acceptedIssuers
 }
