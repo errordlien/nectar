@@ -35,7 +35,8 @@ data class MentionQuery(val start: Int, val end: Int, val name: String) {
     }
 
     private fun rank(candidate: MentionCandidate, wanted: String): Int? {
-        val name = simplify(candidate.label.removePrefix("@"))
+        // Everyone is listed by that name but written "@room"; either finds it.
+        val name = if (candidate.isEveryone) "everyone room" else simplify(candidate.label.removePrefix("@"))
         // Bridges put the phone number or account last: "@whatsapp_61400000000:server".
         val id = candidate.userId.removePrefix("@").substringBefore(':').substringAfterLast('_').lowercase()
         return when {

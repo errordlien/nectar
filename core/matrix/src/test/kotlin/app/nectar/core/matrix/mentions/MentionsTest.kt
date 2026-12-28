@@ -43,6 +43,8 @@ class MentionsTest {
         assertEquals(listOf(bob, zoe), find("bob"))
         assertEquals(listOf(zoe), find("zoe b"))
         assertEquals(listOf(bob), find("614"))
+        val everyone = MentionCandidate(EVERYONE, "Everyone", null)
+        for (name in listOf("every", "room")) assertEquals(listOf(everyone), MentionQuery(0, 0, name).matches(all + everyone))
         // Every bridged contact's id has this; it's nobody's name.
         assertEquals(emptyList<MentionCandidate>(), find("whatsapp"))
     }
