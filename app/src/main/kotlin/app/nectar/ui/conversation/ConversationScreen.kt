@@ -163,6 +163,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.nectar.core.matrix.media.MediaRef
+import app.nectar.core.matrix.mentions.MentionCandidate
+import app.nectar.core.matrix.mentions.MentionDraft
+import app.nectar.core.matrix.mentions.MentionQuery
+import app.nectar.core.matrix.mentions.MentionText
+import app.nectar.core.matrix.mentions.Mentions
 import app.nectar.core.matrix.scheduling.ScheduledMessage
 import app.nectar.core.matrix.search.MessageTarget
 import android.Manifest
@@ -576,21 +581,22 @@ fun ConversationScreen(
                     replyingTo = null
                     editing = null
                 },
-                onSend = { text, onFailed ->
+                onSend = { message, onFailed ->
                     val edit = editing
                     val reply = replyingTo
                     when {
                         edit != null -> {
-                            viewModel.edit(edit.id, text, onFailed)
+                            viewModel.edit(edit.id, message, onFailed)
                             editing = null
                             true
                         }
                         pendingAttachments.isNotEmpty() ->
-                            viewModel.sendAttachments(text, (reply?.id as? EventRef.Remote)?.eventId) { if (replyingTo == null) replyingTo = reply }.also { if (it) replyingTo = null }
-                        else -> viewModel.send(text, (reply?.id as? EventRef.Remote)?.eventId, onFailed).also { if (it) replyingTo = null }
+                            viewModel.sendAttachments(message, (reply?.id as? EventRef.Remote)?.eventId) { if (replyingTo == null) replyingTo = reply }.also { if (it) replyingTo = null }
+                        else -> viewModel.send(message, (reply?.id as? EventRef.Remote)?.eventId, onFailed).also { if (it) replyingTo = null }
                     }
                 },
                 onSchedule = viewModel::schedule,
+                mentionCandidates = viewModel::mentionCandidates,
                 attachments = pendingAttachments,
                 onAttach = viewModel::attach,
                 captureTarget = viewModel::captureTarget,
@@ -988,7 +994,7 @@ private fun MessageRow(
                                     onLongPress = { onLongPress(it) },
                                 )
                             } else {
-                                MessageContent(entry.body, textColor)
+                                MessageContent(entry.body, textColor, onOpenUser)
                             }
                             (entry.body as? MessageBody.Text)?.let { text ->
                                 LinkPreviewCard(entry, text.body, viewModel)
@@ -1145,12 +1151,22 @@ private fun isEmojiOnly(text: String): Boolean {
 private val MX_REPLY = Regex("<mx-reply>.*?</mx-reply>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
 
 @Composable
-private fun rememberRichText(body: MessageBody.Text): AnnotatedString {
+private fun rememberRichText(body: MessageBody.Text, onOpenUser: (String) -> Unit): AnnotatedString {
+    val openUser by rememberUpdatedState(onOpenUser)
+    val mentionStyle = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold))
     val linkStyle = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline))
-    return remember(body, linkStyle) {
+    return remember(body, linkStyle, mentionStyle) {
         val html = body.html?.replace(MX_REPLY, "")?.trim()
         val base = if (!html.isNullOrEmpty()) {
-            AnnotatedString.fromHtml(html, linkStyles = linkStyle)
+            // Mentions are links to a person: open their profile here, not in a browser.
+            AnnotatedString.fromHtml(html, linkStyles = linkStyle).mapAnnotations { range ->
+                val userId = (range.item as? LinkAnnotation.Url)?.let { Mentions.userIn(it.url) }
+                if (userId == null) {
+                    range
+                } else {
+                    AnnotatedString.Range(LinkAnnotation.Clickable(userId, mentionStyle) { openUser(userId) }, range.start, range.end, range.tag)
+                }
+            }
         } else {
             linkify(body.body, linkStyle)
         }
@@ -1182,10 +1198,10 @@ private fun linkify(text: String, style: TextLinkStyles): AnnotatedString = buil
 }
 
 @Composable
-private fun MessageContent(body: MessageBody, textColor: Color) {
+private fun MessageContent(body: MessageBody, textColor: Color, onOpenUser: (String) -> Unit) {
     when (body) {
         is MessageBody.Text -> Text(
-            rememberRichText(body),
+            rememberRichText(body, onOpenUser),
             style = MaterialTheme.typography.bodyLarge,
             color = if (body.style == TextStyle.Notice) textColor.copy(alpha = 0.8f) else textColor,
             fontStyle = if (body.style == TextStyle.Emote) FontStyle.Italic else FontStyle.Normal,
@@ -1445,8 +1461,10 @@ private fun Composer(
     replyingTo: TimelineEntry.Message?,
     editing: TimelineEntry.Message?,
     onCancelContext: () -> Unit,
-    onSend: (text: String, onFailed: (String) -> Unit) -> Boolean,
-    onSchedule: (text: String, atMillis: Long, onDone: () -> Unit) -> Unit,
+    onSend: (message: MentionText, onFailed: () -> Unit) -> Boolean,
+    onSchedule: (message: MentionText, atMillis: Long, onDone: () -> Unit) -> Unit,
+    /** The people an "@" can be about. */
+    mentionCandidates: suspend () -> List<MentionCandidate>,
     /** Files waiting to go out with the next message. */
     attachments: List<PendingAttachment>,
     onAttach: (uri: Uri, declaredType: String?, permission: Any?) -> Unit,
@@ -1498,6 +1516,21 @@ private fun Composer(
     val field = rememberTextFieldState()
     val fieldText = remember(field) { FieldText(field) }
     var text by fieldText
+    val mentions = rememberSaveable(saver = MentionDraftSaver) { MentionDraft() }
+    LaunchedEffect(field) {
+        snapshotFlow { field.text.toString() to field.selection.end }.collect { (now, cursor) -> mentions.sync(now, cursor) }
+    }
+    // What went out last, to know who's mentioned if it comes back as plain text.
+    var lastSent by remember { mutableStateOf<MentionText?>(null) }
+    fun fill(message: MentionText) {
+        text = message.text
+        mentions.load(message)
+    }
+    /** The box's text and who's mentioned in it, with a last emoticon that never got the space that converts it. */
+    fun outgoing(): MentionText {
+        mentions.sync(text, field.selection.end)
+        return MentionDraft(mentions.current).apply { if (autoEmoji) sync(Emoticons.finish(text)) }.current
+    }
     // An edit changes text only, so files wait for the next message.
     val outgoingFiles = if (editing == null) attachments else emptyList()
     val currentEditing by rememberUpdatedState(editing)
@@ -1571,13 +1604,15 @@ private fun Composer(
     LaunchedEffect(prefill, editing?.key) {
         // An edit has the box for now.
         if (prefill == null || editing != null) return@LaunchedEffect
-        text = if (text.isBlank()) prefill else "$text\n$prefill"
+        mentions.sync(text, field.selection.end)
+        val added = lastSent?.trimmed()?.takeIf { it.text == prefill } ?: MentionText(prefill)
+        fill(if (text.isBlank()) added else mentions.current.withLine(added))
         onPrefillTaken()
     }
     // Starting an edit puts the message in the box; cancelling clears it.
     LaunchedEffect(editing?.key) {
         val body = editing?.body as? MessageBody.Text
-        if (body != null) text = body.body
+        if (body != null) fill(MentionText(body.body, Mentions.inMessage(body)))
     }
     // Typing notices: at most one "typing" every few seconds, and "stopped" after a pause.
     LaunchedEffect(text) {
@@ -1599,10 +1634,31 @@ private fun Composer(
     }
 
     fun send() {
-        // An emoticon at the very end never got the space that converts it.
-        val outgoing = if (autoEmoji) Emoticons.finish(text) else text
-        if (outgoing.isBlank() && outgoingFiles.isEmpty()) return
-        if (onSend(outgoing) { failed -> if (text.isEmpty()) text = failed }) text = ""
+        val message = outgoing()
+        if (message.text.isBlank() && outgoingFiles.isEmpty()) return
+        // Before onSend: files that can't go out put the text back through prefill.
+        lastSent = message
+        if (onSend(message) { if (text.isEmpty()) fill(message) }) text = ""
+    }
+
+    val chat = room()
+    var people by remember(chat) { mutableStateOf<List<MentionCandidate>>(emptyList()) }
+    val mentioning by remember(field) {
+        derivedStateOf { if (field.selection.collapsed) MentionQuery.at(field.text.toString(), field.selection.end) else null }
+    }
+    // Asked again for each "@", so people who've joined since are there too.
+    LaunchedEffect(chat, enabled, mentioning != null) { if (enabled && mentioning != null) people = mentionCandidates() }
+    val suggestions = remember(mentioning, people) { mentioning?.takeIf { !mentions.isDone(it) }?.matches(people).orEmpty() }
+    fun mention(person: MentionCandidate) {
+        val query = mentioning ?: return
+        val before = field.text.toString()
+        mentions.sync(before, field.selection.end)
+        val cursor = mentions.pick(query, person)
+        val after = mentions.current.text
+        field.edit {
+            replace(query.start, query.end, after.substring(query.start, after.length - (before.length - query.end)))
+            placeCursorBeforeCharAt(cursor)
+        }
     }
 
     Column(Modifier.fillMaxWidth()) {
@@ -1640,6 +1696,7 @@ private fun Composer(
                 }) { Icon(Icons.Filled.Close, "Cancel") }
             }
         }
+        if (suggestions.isNotEmpty() && !isRecording) MentionPicker(suggestions, ::mention)
         if (outgoingFiles.isNotEmpty()) PendingAttachmentsBar(outgoingFiles, onRemoveAttachment)
         if (isRecording) {
             RecordingBar(
@@ -1780,7 +1837,7 @@ private fun Composer(
             onConfirm = { _, at ->
                 scheduling = false
                 val scheduled = text
-                onSchedule(if (autoEmoji) Emoticons.finish(scheduled) else scheduled, at) { if (text == scheduled) text = "" }
+                onSchedule(outgoing(), at) { if (text == scheduled) text = "" }
             },
         )
     }

@@ -1,6 +1,8 @@
 package app.nectar.core.matrix.timeline
 
 import app.nectar.core.matrix.contacts.Network
+import app.nectar.core.matrix.mentions.MentionCandidate
+import app.nectar.core.matrix.mentions.MentionSpan
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
@@ -170,11 +172,20 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
         (parts.firstOrNull { it.roomId == message.roomId } ?: parts.first()).timeline.loadReplyDetails(quoted)
     }
 
-    suspend fun sendText(text: String) = sendPart().sendText(text)
+    /**
+     * The people you can mention here. None in a merged chat: that's one
+     * person, with a different account on each network.
+     */
+    suspend fun mentionCandidates(): List<MentionCandidate> =
+        if (isMerged) emptyList() else parts.first().timeline.mentionCandidates()
 
-    suspend fun reply(text: String, eventId: String) = partOf(EventRef.Remote(eventId)).reply(text, eventId)
+    suspend fun sendText(text: String, mentions: List<MentionSpan> = emptyList()) = sendPart().sendText(text, mentions)
 
-    suspend fun edit(target: EventRef, text: String) = partOf(target).edit(target, text)
+    suspend fun reply(text: String, eventId: String, mentions: List<MentionSpan> = emptyList()) =
+        partOf(EventRef.Remote(eventId)).reply(text, eventId, mentions)
+
+    suspend fun edit(target: EventRef, text: String, mentions: List<MentionSpan> = emptyList()) =
+        partOf(target).edit(target, text, mentions)
 
     suspend fun sendAttachment(
         file: File,
@@ -186,8 +197,12 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
     ) = partFor(inReplyTo).sendAttachment(file, mimetype, caption, width, height, inReplyTo)
 
     /** See [ConversationTimeline.sendAttachments]. The room is chosen once, so all of them land together. */
-    suspend fun sendAttachments(files: List<OutgoingFile>, caption: String?, inReplyTo: String?) =
-        partFor(inReplyTo).sendAttachments(files, caption, inReplyTo)
+    suspend fun sendAttachments(
+        files: List<OutgoingFile>,
+        caption: String?,
+        inReplyTo: String?,
+        mentions: List<MentionSpan> = emptyList(),
+    ) = partFor(inReplyTo).sendAttachments(files, caption, inReplyTo, mentions)
 
     suspend fun sendVoice(file: File, mimetype: String, durationMillis: Long, waveform: List<Float>, inReplyTo: String? = null) =
         partFor(inReplyTo).sendVoice(file, mimetype, durationMillis, waveform, inReplyTo)

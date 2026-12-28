@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.scheduling
 
+import app.nectar.core.matrix.mentions.MentionSpan
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -17,6 +18,12 @@ class ScheduledMessageTest {
     fun codecRoundTrips() {
         val decoded = ScheduledMessageCodec.decode(ScheduledMessageCodec.encode(listOf(server, device)))
         assertEquals(listOf(server, device), decoded)
+    }
+
+    @Test
+    fun mentionsSurvive() {
+        val m = server.copy(body = "@Ana hi", mentions = listOf(MentionSpan(0, 4, "@ana:x")))
+        assertEquals(listOf(m), ScheduledMessageCodec.decode(ScheduledMessageCodec.encode(listOf(m))))
     }
 
     @Test

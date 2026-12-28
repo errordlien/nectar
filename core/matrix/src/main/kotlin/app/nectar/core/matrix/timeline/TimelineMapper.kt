@@ -1,6 +1,7 @@
 package app.nectar.core.matrix.timeline
 
 import app.nectar.core.matrix.media.MediaRef
+import app.nectar.core.matrix.mentions.Mentions
 import app.nectar.core.matrix.util.ListDiff
 import app.nectar.core.matrix.util.ReceivedFiles
 import org.matrix.rustcomponents.sdk.AssetType
@@ -186,14 +187,14 @@ internal object TimelineMapper {
         formatted?.takeIf { it.format is MessageFormat.Html }?.body
 
     private fun messageBody(content: MessageContent): MessageBody = when (val type = content.msgType) {
-        is MessageType.Text -> MessageBody.Text(type.content.body, html = html(type.content.formatted))
-        is MessageType.Notice -> MessageBody.Text(type.content.body, TextStyle.Notice, html(type.content.formatted))
-        is MessageType.Emote -> MessageBody.Text(type.content.body, TextStyle.Emote, html(type.content.formatted))
+        is MessageType.Text -> MessageBody.Text(Mentions.readable(type.content.body), html = html(type.content.formatted))
+        is MessageType.Notice -> MessageBody.Text(Mentions.readable(type.content.body), TextStyle.Notice, html(type.content.formatted))
+        is MessageType.Emote -> MessageBody.Text(Mentions.readable(type.content.body), TextStyle.Emote, html(type.content.formatted))
         is MessageType.Image -> type.content.let {
             MessageBody.Attachment(
                 kind = AttachmentKind.Image,
                 filename = ReceivedFiles.displayName(it.filename),
-                caption = it.caption,
+                caption = it.caption?.let(Mentions::readable),
                 media = MediaRef.fromSourceJson(it.source.toJson()),
                 thumbnail = it.info?.thumbnailSource?.let { s -> MediaRef.fromSourceJson(s.toJson()) },
                 mimetype = it.info?.mimetype,
@@ -206,7 +207,7 @@ internal object TimelineMapper {
             MessageBody.Attachment(
                 kind = AttachmentKind.Video,
                 filename = ReceivedFiles.displayName(it.filename),
-                caption = it.caption,
+                caption = it.caption?.let(Mentions::readable),
                 media = MediaRef.fromSourceJson(it.source.toJson()),
                 thumbnail = it.info?.thumbnailSource?.let { s -> MediaRef.fromSourceJson(s.toJson()) },
                 mimetype = it.info?.mimetype,
@@ -219,7 +220,7 @@ internal object TimelineMapper {
             MessageBody.Attachment(
                 kind = AttachmentKind.Audio,
                 filename = ReceivedFiles.displayName(it.filename),
-                caption = it.caption,
+                caption = it.caption?.let(Mentions::readable),
                 media = MediaRef.fromSourceJson(it.source.toJson()),
                 thumbnail = null,
                 mimetype = it.info?.mimetype,
@@ -232,7 +233,7 @@ internal object TimelineMapper {
             MessageBody.Attachment(
                 kind = AttachmentKind.File,
                 filename = ReceivedFiles.displayName(it.filename),
-                caption = it.caption,
+                caption = it.caption?.let(Mentions::readable),
                 media = MediaRef.fromSourceJson(it.source.toJson()),
                 thumbnail = it.info?.thumbnailSource?.let { s -> MediaRef.fromSourceJson(s.toJson()) },
                 mimetype = it.info?.mimetype,
@@ -251,19 +252,19 @@ internal object TimelineMapper {
             )
         }
         // Galleries and custom msgtypes: show the fallback body.
-        else -> MessageBody.Text(content.body)
+        else -> MessageBody.Text(Mentions.readable(content.body))
     }
 
     /** Short text for a room-list preview line. */
     fun previewText(content: TimelineItemContent): String? = when (content) {
         is TimelineItemContent.MsgLike -> when (val kind = content.content.kind) {
             is MsgLikeKind.Message -> when (val type = kind.content.msgType) {
-                is MessageType.Image -> "📷 ${type.content.caption ?: "Photo"}"
-                is MessageType.Video -> "🎬 ${type.content.caption ?: "Video"}"
-                is MessageType.Audio -> if (type.content.voice != null) "🎤 Voice message" else "🎵 ${type.content.caption ?: "Audio"}"
+                is MessageType.Image -> "📷 ${type.content.caption?.let(Mentions::readable) ?: "Photo"}"
+                is MessageType.Video -> "🎬 ${type.content.caption?.let(Mentions::readable) ?: "Video"}"
+                is MessageType.Audio -> if (type.content.voice != null) "🎤 Voice message" else "🎵 ${type.content.caption?.let(Mentions::readable) ?: "Audio"}"
                 is MessageType.File -> "📎 ${ReceivedFiles.displayName(type.content.filename)}"
                 is MessageType.Location -> "📍 ${type.content.description?.takeIf { it.isNotBlank() } ?: "Location"}"
-                else -> kind.content.body
+                else -> Mentions.readable(kind.content.body)
             }
             is MsgLikeKind.Sticker -> "Sticker"
             is MsgLikeKind.Poll -> "📊 ${kind.question}"
@@ -283,10 +284,10 @@ internal object TimelineMapper {
             return "$icon ${if (caption.isNullOrBlank()) name else "$caption ($name)"}"
         }
         return when {
-            type is MessageType.Image -> file("📷", type.content.filename, type.content.caption)
-            type is MessageType.Video -> file("🎬", type.content.filename, type.content.caption)
-            type is MessageType.Audio && type.content.voice == null -> file("🎵", type.content.filename, type.content.caption)
-            type is MessageType.File -> file("📎", type.content.filename, type.content.caption)
+            type is MessageType.Image -> file("📷", type.content.filename, type.content.caption?.let(Mentions::readable))
+            type is MessageType.Video -> file("🎬", type.content.filename, type.content.caption?.let(Mentions::readable))
+            type is MessageType.Audio && type.content.voice == null -> file("🎵", type.content.filename, type.content.caption?.let(Mentions::readable))
+            type is MessageType.File -> file("📎", type.content.filename, type.content.caption?.let(Mentions::readable))
             kind is MsgLikeKind.Sticker -> kind.body
             kind is MsgLikeKind.Redacted || kind is MsgLikeKind.UnableToDecrypt -> null
             else -> previewText(content)

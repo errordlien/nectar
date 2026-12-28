@@ -1,5 +1,8 @@
 package app.nectar.core.matrix.scheduling
 
+import app.nectar.core.matrix.mentions.MentionDraft
+import app.nectar.core.matrix.mentions.MentionSpan
+import app.nectar.core.matrix.mentions.MentionText
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
@@ -17,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientException
@@ -43,7 +47,7 @@ class PermanentSendException(message: String) : IllegalStateException(message)
  *
  * Both paths send a plain-text `m.room.message`. The SDK's Markdown helper
  * returns an opaque content object, not JSON, so formatting isn't carried
- * over yet.
+ * over yet; only mentions are.
  */
 class MessageScheduler internal constructor(
     private val client: Client,
@@ -86,19 +90,24 @@ class MessageScheduler internal constructor(
     }
 
     /**
-     * Schedules [text] for [roomId] at [sendAtMillis]. Sends straight away if
+     * Schedules [text], naming the people in [mentions], for [roomId] at [sendAtMillis]. Sends straight away if
      * that's in the past or within a few seconds. Throws if nothing was
      * scheduled or sent, so the caller can keep the draft.
      */
-    suspend fun schedule(roomId: String, text: String, sendAtMillis: Long): ScheduledMessage? = lock.withLock {
-        scheduleLocked(roomId, text, sendAtMillis)
+    suspend fun schedule(
+        roomId: String,
+        text: String,
+        sendAtMillis: Long,
+        mentions: List<MentionSpan> = emptyList(),
+    ): ScheduledMessage? = lock.withLock {
+        scheduleLocked(roomId, MentionText(text, mentions), sendAtMillis)
     }
 
-    /** Changes the text and/or time. Server-held messages can't be edited in place, so they're cancelled and re-scheduled. */
+    /** Changes the text and/or time. People still named in the text stay mentioned. Server-held messages can't be edited in place, so they're cancelled and re-scheduled. */
     suspend fun update(id: String, text: String, sendAtMillis: Long): ScheduledMessage? = lock.withLock {
         val existing = find(id)
-        val body = text.trim()
-        require(body.isNotEmpty()) { "Nothing to send" }
+        val body = MentionDraft(MentionText(existing.body, existing.mentions)).apply { sync(text) }.current.trimmed()
+        require(body.text.isNotEmpty()) { "Nothing to send" }
         when (val d = existing.delivery) {
             is ScheduledMessage.Delivery.Server -> {
                 cancelOnServer(id, d.delayId)
@@ -106,7 +115,7 @@ class MessageScheduler internal constructor(
                 scheduleLocked(existing.roomId, body, sendAtMillis)
             }
             is ScheduledMessage.Delivery.Device -> {
-                val updated = existing.copy(body = body, sendAtMillis = sendAtMillis, lastError = null)
+                val updated = existing.copy(body = body.text, mentions = body.mentions, sendAtMillis = sendAtMillis, lastError = null)
                 mutate { list -> list.map { if (it.id == id) updated else it } }
                 if (ScheduleTiming.shouldSendNow(sendAtMillis, now())) {
                     sendDeviceLocked(updated)
@@ -214,10 +223,10 @@ class MessageScheduler internal constructor(
 
     // --- internals, all called with [lock] held ---
 
-    private suspend fun scheduleLocked(roomId: String, text: String, sendAtMillis: Long): ScheduledMessage? {
+    private suspend fun scheduleLocked(roomId: String, text: MentionText, sendAtMillis: Long): ScheduledMessage? {
         check(!shutDown) { "Signing out, so nothing new can be scheduled." }
-        val body = text.trim()
-        require(body.isNotEmpty()) { "Nothing to send" }
+        val body = text.trimmed()
+        require(body.text.isNotEmpty()) { "Nothing to send" }
         val room = room(roomId)
         if (ScheduleTiming.shouldSendNow(sendAtMillis, now())) {
             sendRaw(room, body)
@@ -230,7 +239,7 @@ class MessageScheduler internal constructor(
         return message
     }
 
-    private suspend fun place(room: Room, roomId: String, body: String, sendAtMillis: Long): ScheduledMessage {
+    private suspend fun place(room: Room, roomId: String, body: MentionText, sendAtMillis: Long): ScheduledMessage {
         val id = UUID.randomUUID().toString()
         val name = room.displayName() ?: roomId
         val delivery: ScheduledMessage.Delivery = if (serverSupported == false) {
@@ -251,12 +260,12 @@ class MessageScheduler internal constructor(
                 ScheduledMessage.Delivery.Device(e.fallbackReason())
             }
         }
-        return ScheduledMessage(id, roomId, name, body, sendAtMillis, delivery)
+        return ScheduledMessage(id, roomId, name, body.text, sendAtMillis, delivery, mentions = body.mentions)
     }
 
     private suspend fun sendDeviceLocked(message: ScheduledMessage) {
         try {
-            sendRaw(room(message.roomId), message.body)
+            sendRaw(room(message.roomId), MentionText(message.body, message.mentions))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -278,7 +287,7 @@ class MessageScheduler internal constructor(
         }
     }
 
-    private suspend fun sendRaw(room: Room, body: String) {
+    private suspend fun sendRaw(room: Room, body: MentionText) {
         room.sendRaw(MESSAGE_TYPE, textContent(body))
     }
 
@@ -305,19 +314,28 @@ class MessageScheduler internal constructor(
             .getOrDefault(emptyList())
             .sortedBy { it.sendAtMillis }
 
-    private companion object {
-        const val MESSAGE_TYPE = "m.room.message"
-        const val UNSUPPORTED = "Your server doesn't support scheduled sending"
+    internal companion object {
+        private const val MESSAGE_TYPE = "m.room.message"
+        private const val UNSUPPORTED = "Your server doesn't support scheduled sending"
 
-        fun textContent(body: String): String =
-            JSONObject().put("msgtype", "m.text").put("body", body).toString()
+        fun textContent(message: MentionText): String {
+            val content = JSONObject().put("msgtype", "m.text").put("body", message.text)
+            message.html()?.let { content.put("format", "org.matrix.custom.html").put("formatted_body", it) }
+            if (message.mentions.isNotEmpty()) {
+                val who = JSONObject()
+                if (message.userIds.isNotEmpty()) who.put("user_ids", JSONArray(message.userIds))
+                if (message.mentionsEveryone) who.put("room", true)
+                content.put("m.mentions", who)
+            }
+            return content.toString()
+        }
 
-        fun sha256(s: String): String =
+        private fun sha256(s: String): String =
             MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
-        fun ClientException.isNotFound(): Boolean = this is ClientException.MatrixApi && code == "M_NOT_FOUND"
+        private fun ClientException.isNotFound(): Boolean = this is ClientException.MatrixApi && code == "M_NOT_FOUND"
 
-        fun Exception.fallbackReason(): String = when {
+        private fun Exception.fallbackReason(): String = when {
             this is ClientException.MatrixApi -> when (code) {
                 "M_UNRECOGNIZED" -> UNSUPPORTED
                 "M_MAX_DELAY_EXCEEDED" -> "Further ahead than your server will hold messages"
@@ -326,7 +344,7 @@ class MessageScheduler internal constructor(
             else -> "Couldn't reach your server"
         }
 
-        fun Exception.describe(): String = when (this) {
+        private fun Exception.describe(): String = when (this) {
             is ClientException.MatrixApi -> msg.ifBlank { code }
             else -> message ?: toString()
         }

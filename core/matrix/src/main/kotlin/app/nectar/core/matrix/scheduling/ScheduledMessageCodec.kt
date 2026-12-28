@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.scheduling
 
+import app.nectar.core.matrix.mentions.MentionSpan
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -28,6 +29,7 @@ internal object ScheduledMessageCodec {
         .put("body", body)
         .put("sendAt", sendAtMillis)
         .put("lastError", lastError ?: JSONObject.NULL)
+        .put("mentions", JSONArray().apply { mentions.forEach { put(JSONObject().put("start", it.start).put("end", it.end).put("userId", it.userId)) } })
         .put(
             "delivery",
             when (val d = delivery) {
@@ -50,6 +52,10 @@ internal object ScheduledMessageCodec {
             sendAtMillis = getLong("sendAt"),
             delivery = delivery,
             lastError = optStringOrNull("lastError"),
+            // Missing in messages saved by older versions.
+            mentions = optJSONArray("mentions")?.let { list ->
+                (0 until list.length()).map { i -> list.getJSONObject(i).run { MentionSpan(getInt("start"), getInt("end"), getString("userId")) } }
+            }.orEmpty(),
         )
     }
 

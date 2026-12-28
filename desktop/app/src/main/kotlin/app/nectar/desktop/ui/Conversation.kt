@@ -74,6 +74,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -114,6 +115,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.contacts.ChatListItem
+import app.nectar.core.matrix.mentions.MentionCandidate
+import app.nectar.core.matrix.mentions.MentionDraft
+import app.nectar.core.matrix.mentions.MentionQuery
+import app.nectar.core.matrix.mentions.MentionText
+import app.nectar.core.matrix.mentions.Mentions
 import app.nectar.core.matrix.rooms.RoomSummary
 import app.nectar.core.matrix.search.MessageTarget
 import app.nectar.core.matrix.timeline.AttachmentKind
@@ -982,8 +988,9 @@ private fun MessageContent(session: MatrixSession, conversation: MergedConversat
     val scope = rememberCoroutineScope()
     when (val body = message.body) {
         is MessageBody.Text -> SelectionContainer {
+            val mentionColor = MaterialTheme.colorScheme.primary
             Text(
-                if (body.style == TextStyle.Emote) "* ${body.body}" else body.body,
+                remember(body, mentionColor) { withMentions(body, mentionColor) },
                 style = MaterialTheme.typography.bodyMedium,
                 fontStyle = if (body.style == TextStyle.Notice) FontStyle.Italic else FontStyle.Normal,
             )
@@ -1171,7 +1178,16 @@ private fun Composer(
     val scope = rememberCoroutineScope()
     var draft by remember(chatKey) { mutableStateOf(TextFieldValue("")) }
     // What was typed before Edit took over the box, restored on cancel.
-    var savedDraft by remember(chatKey) { mutableStateOf<TextFieldValue?>(null) }
+    var savedDraft by remember(chatKey) { mutableStateOf<MentionText?>(null) }
+    val mentions = remember(chatKey) { MentionDraft() }
+    fun fill(message: MentionText) {
+        draft = TextFieldValue(message.text, selection = TextRange(message.text.length))
+        mentions.load(message)
+    }
+
+    /** What's typed and who's mentioned in it, with a last emoticon that never got the space that converts it. */
+    fun outgoing(): MentionText =
+        MentionDraft(mentions.current).apply { if (DesktopPrefs.autoEmoji) sync(Emoticons.finish(draft.text)) }.current.trimmed()
     var error by remember(chatKey) { mutableStateOf<String?>(null) }
     var scheduling by remember(chatKey) { mutableStateOf(false) }
     var addMenu by remember(chatKey) { mutableStateOf(false) }
@@ -1207,14 +1223,14 @@ private fun Composer(
     }
 
     fun startEdit(message: TimelineEntry.Message) {
-        val text = (message.body as? MessageBody.Text)?.body ?: return
-        if (savedDraft == null) savedDraft = draft
-        draft = TextFieldValue(text, selection = TextRange(text.length))
+        val body = message.body as? MessageBody.Text ?: return
+        if (savedDraft == null) savedDraft = mentions.current
+        fill(MentionText(body.body, Mentions.inMessage(body)))
         onModeChange(ComposerMode.Edit(message))
     }
 
     fun cancel() {
-        if (mode is ComposerMode.Edit) draft = savedDraft ?: TextFieldValue("")
+        if (mode is ComposerMode.Edit) fill(savedDraft ?: MentionText(""))
         savedDraft = null
         onModeChange(ComposerMode.New)
     }
@@ -1224,8 +1240,7 @@ private fun Composer(
     LaunchedEffect(staged.unsentText, mode is ComposerMode.Edit) {
         val unsent = staged.unsentText
         if (unsent == null || mode is ComposerMode.Edit) return@LaunchedEffect
-        val restored = listOf(unsent, draft.text).filter { it.isNotEmpty() }.joinToString("\n")
-        draft = TextFieldValue(restored, selection = TextRange(restored.length))
+        fill(if (draft.text.isEmpty()) unsent else unsent.withLine(mentions.current))
         staged.unsentText = null
     }
 
@@ -1236,20 +1251,20 @@ private fun Composer(
     }
 
     fun send() {
-        // An emoticon at the very end never got the space that converts it.
-        val text = (if (DesktopPrefs.autoEmoji) Emoticons.finish(draft.text) else draft.text).trim()
+        val message = outgoing()
+        val text = message.text
         val current = mode
         // An edit changes text only, so files wait for the next message.
         val withFiles = current !is ComposerMode.Edit && !staged.isEmpty
         val canSend = if (withFiles) staged.isReady else text.isNotEmpty()
         if (!canSend) return
-        val restore = draft
-        draft = TextFieldValue(savedDraft?.text.takeIf { current is ComposerMode.Edit } ?: "")
+        val restore = mentions.current
+        fill(savedDraft?.takeIf { current is ComposerMode.Edit } ?: MentionText(""))
         savedDraft = null
         onModeChange(ComposerMode.New)
         if (withFiles) {
             val replyTo = ((current as? ComposerMode.Reply)?.message?.id as? EventRef.Remote)?.eventId
-            staged.send(conversation, text, replyTo) { reason, withReply ->
+            staged.send(conversation, message, replyTo) { reason, withReply ->
                 error = reason
                 if (withReply && current is ComposerMode.Reply && latestMode == ComposerMode.New) onModeChange(current)
             }
@@ -1258,17 +1273,42 @@ private fun Composer(
         scope.launch {
             runCatching {
                 when (current) {
-                    is ComposerMode.Reply -> (current.message.id as? EventRef.Remote)?.let { conversation.reply(text, it.eventId) }
-                        ?: conversation.sendText(text)
-                    is ComposerMode.Edit -> conversation.edit(current.message.id, text)
-                    ComposerMode.New -> conversation.sendText(text)
+                    is ComposerMode.Reply -> (current.message.id as? EventRef.Remote)?.let { conversation.reply(text, it.eventId, message.mentions) }
+                        ?: conversation.sendText(text, message.mentions)
+                    is ComposerMode.Edit -> conversation.edit(current.message.id, text, message.mentions)
+                    ComposerMode.New -> conversation.sendText(text, message.mentions)
                 }
             }.onFailure {
-                draft = restore
+                fill(restore)
                 onModeChange(current)
                 error = it.message ?: "Couldn't send."
             }
         }
+    }
+
+    val mentioning = remember(draft) { if (draft.selection.collapsed) MentionQuery.at(draft.text, draft.selection.end) else null }
+    var people by remember(conversation) { mutableStateOf<List<MentionCandidate>>(emptyList()) }
+    // Asked again for each "@", so people who've joined since are there too.
+    LaunchedEffect(conversation, mentioning != null) {
+        if (mentioning == null) return@LaunchedEffect
+        try {
+            people = conversation.mentionCandidates()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = "Couldn't load who's in this chat: ${e.message}"
+        }
+    }
+    // Esc closes the list for the "@" it's open for.
+    var closedFor by remember(chatKey, mentioning == null) { mutableStateOf<Int?>(null) }
+    val suggestions = remember(mentioning, people, closedFor) {
+        mentioning?.takeIf { it.start != closedFor && !mentions.isDone(it) }?.matches(people).orEmpty()
+    }
+    var selected by remember(suggestions) { mutableIntStateOf(0) }
+    fun mention(person: MentionCandidate) {
+        val cursor = mentions.pick(mentioning ?: return, person)
+        draft = TextFieldValue(mentions.current.text, selection = TextRange(cursor))
+        runCatching { focus.requestFocus() }
     }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
@@ -1296,6 +1336,7 @@ private fun Composer(
             RecordingBar(recorder, onCancel = { recording = false; recorder.cancel() }, onSend = ::finishRecording)
             return@Column
         }
+        if (suggestions.isNotEmpty()) MentionPicker(suggestions, selected, session.media, ::mention)
         val showFiles = mode !is ComposerMode.Edit && !staged.isEmpty
         if (showFiles) StagedFilesBar(staged)
         Row(verticalAlignment = Alignment.Bottom) {
@@ -1323,6 +1364,7 @@ private fun Composer(
                     val typed = v.text.length > draft.text.length && v.selection.collapsed
                     draft = (if (typed && DesktopPrefs.autoEmoji) Emoticons.afterTyping(v.text, v.selection.start) else null)
                         ?.let { (t, c) -> v.copy(text = t, selection = TextRange(c)) } ?: v
+                    mentions.sync(draft.text, draft.selection.end)
                     error = null
                 },
                 placeholder = { Text(if (showFiles) "Add a message, or press Enter to send" else placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -1340,6 +1382,13 @@ private fun Composer(
                     .onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when {
+                            suggestions.isNotEmpty() && !e.isShiftPressed && !e.isCtrlPressed && when (e.key) {
+                                Key.DirectionDown -> { selected = (selected + 1) % suggestions.size; true }
+                                Key.DirectionUp -> { selected = (selected + suggestions.size - 1) % suggestions.size; true }
+                                Key.Enter, Key.NumPadEnter, Key.Tab -> { mention(suggestions[selected]); true }
+                                Key.Escape -> { closedFor = mentioning?.start; true }
+                                else -> false
+                            } -> true
                             (e.key == Key.Enter || e.key == Key.NumPadEnter) && !e.isShiftPressed -> { send(); true }
                             e.key == Key.V && e.isCtrlPressed && !e.isShiftPressed && mode !is ComposerMode.Edit ->
                                 stageFromClipboard(staged) { error = it }
@@ -1407,12 +1456,12 @@ private fun Composer(
             onDismiss = { scheduling = false },
             onSchedule = { at ->
                 scheduling = false
-                val text = (if (DesktopPrefs.autoEmoji) Emoticons.finish(draft.text) else draft.text).trim()
-                draft = TextFieldValue("")
+                val message = outgoing()
+                fill(MentionText(""))
                 val roomId = conversation.roomFor()
                 scope.launch {
-                    runCatching { session.scheduler.schedule(roomId, text, at) }.onFailure {
-                        draft = TextFieldValue(text, selection = TextRange(text.length))
+                    runCatching { session.scheduler.schedule(roomId, message.text, at, message.mentions) }.onFailure {
+                        fill(message)
                         error = it.message ?: "Couldn't schedule that message."
                     }
                 }

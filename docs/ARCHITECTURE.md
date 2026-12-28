@@ -632,6 +632,21 @@ on Windows it's a panel beside the chat (Ctrl+Shift+F).
 - It opens its own live timeline, but the SDK shares each room's loaded history,
   so an open chat gets longer too while a search goes back through it.
 
+## Mentions
+
+Typing "@" in a chat's message box lists the people in it, most recent writers
+first (core `mentions/`, `MentionPicker` in each app). `MentionDraft` keeps
+track of which characters are a mention while the text changes around them.
+
+- A mention goes out as a matrix.to link plus `m.mentions`. Both matter: the
+  bridges turn the link into the network's own mention, and `m.mentions` is
+  what notifies people on Matrix. Captions, edits and scheduled messages carry
+  them too.
+- Such a message's plain text holds the link as Markdown, as Element X's does.
+  `Mentions.readable` turns it back into the name wherever it's shown.
+- "@room" is only offered in plain Matrix rooms where you may use it.
+- Merged chats don't offer mentions: they're with one person.
+
 ## Pinned messages
 
 `ConversationTimeline.setPinned` pins or unpins, and every message says whether
