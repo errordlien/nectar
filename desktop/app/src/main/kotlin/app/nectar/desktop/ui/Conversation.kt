@@ -707,6 +707,7 @@ private fun MessageBubble(
 ) {
     val scope = rememberCoroutineScope()
     val own = message.isOwn
+    val chat by conversation.parts.first().timeline.info.collectAsState()
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     var picker by remember { mutableStateOf(false) }
@@ -801,7 +802,12 @@ private fun MessageBubble(
             }
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = if (own) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                color = when {
+                    own -> MaterialTheme.colorScheme.primaryContainer
+                    // With one other person every reply counts as a mention, so it says nothing.
+                    message.mentionsMe && !chat.isDirect -> MaterialTheme.colorScheme.tertiaryContainer
+                    else -> MaterialTheme.colorScheme.surfaceVariant
+                },
             ) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     message.inReplyTo?.let { reply ->

@@ -56,6 +56,7 @@ object PhotoAlbums {
         sendState = if (album.any { it.sendState == SendState.Sending }) SendState.Sending else SendState.Sent,
         readBy = album.asReversed().flatMap { it.readBy }.distinct(),
         isPinned = album.any { it.isPinned },
+        mentionsMe = album.any { it.mentionsMe },
         // Drawn on each photo instead.
         reactions = emptyList(),
         album = album,

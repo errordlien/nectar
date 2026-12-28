@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.mentions
 
+import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.scheduling.MessageScheduler
 import app.nectar.core.matrix.timeline.MessageBody
 import org.json.JSONObject
@@ -144,5 +145,20 @@ class MentionsTest {
         assertTrue(who.getBoolean("room"))
         val everyone = JSONObject(MessageScheduler.textContent(MentionText("@room", listOf(MentionSpan(0, 5, EVERYONE)))))
         assertFalse(everyone.has("formatted_body"))
+    }
+
+    @Test
+    fun `knows when a message mentions you`() {
+        assertTrue(Mentions.include(listOf(bob.userId, ana.userId), room = false, userId = ana.userId))
+        assertTrue(Mentions.include(emptyList(), room = true, userId = ana.userId))
+        assertFalse(Mentions.include(listOf(bob.userId), room = false, userId = ana.userId))
+    }
+
+    @Test
+    fun `everyone is only offered where the bridge passes it on`() {
+        assertTrue(Mentions.canReachEveryone(null))
+        assertTrue(Mentions.canReachEveryone(Network.WhatsApp))
+        assertFalse(Mentions.canReachEveryone(Network.Signal))
+        assertFalse(Mentions.canReachEveryone(Network.Messenger))
     }
 }

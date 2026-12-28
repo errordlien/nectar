@@ -96,8 +96,12 @@ internal object TimelineMapper {
                 .sortedByDescending { it.value.timestamp?.toLong() ?: 0L }
                 .map { it.key },
             inThread = msgLike.threadRoot != null,
+            mentionsMe = !event.isOwn && mentions(msgLike.kind, ownUserId),
         )
     }
+
+    private fun mentions(kind: MsgLikeKind, userId: String): Boolean =
+        (kind as? MsgLikeKind.Message)?.content?.mentions?.let { Mentions.include(it.userIds, it.room, userId) } == true
 
     /** What a message says, and whether it was edited. */
     private fun bodyOf(kind: MsgLikeKind, ownUserId: String): Pair<MessageBody, Boolean> = when (kind) {
@@ -138,6 +142,7 @@ internal object TimelineMapper {
             isEdited = edited,
             reactions = emptyList(),
             sendState = SendState.Sent,
+            mentionsMe = event.sender != ownUserId && mentions(kind, ownUserId),
         )
     }
 

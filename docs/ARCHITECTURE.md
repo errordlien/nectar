@@ -644,7 +644,12 @@ track of which characters are a mention while the text changes around them.
   them too.
 - Such a message's plain text holds the link as Markdown, as Element X's does.
   `Mentions.readable` turns it back into the name wherever it's shown.
-- "@room" is only offered in plain Matrix rooms where you may use it.
+- "@room" is offered where you may use it, in plain Matrix rooms and in
+  WhatsApp and Slack groups. Not every bridge passes it on; see
+  `Mentions.canReachEveryone`.
+- `TimelineEntry.Message.mentionsMe` marks messages that name you or everyone,
+  and both apps give those a different bubble colour in groups. The bridges put your
+  Matrix id in `m.mentions`, so this and the push rules work the same there.
 - Merged chats don't offer mentions: they're with one person.
 
 ## Pinned messages
