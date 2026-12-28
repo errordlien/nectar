@@ -134,13 +134,13 @@ class MentionsTest {
     @Test
     fun `scheduled messages say who to notify`() {
         val plain = JSONObject(MessageScheduler.textContent(MentionText("hi")))
-        assertEquals(setOf("msgtype", "body"), plain.keySet())
+        assertEquals(setOf("msgtype", "body"), plain.keys().asSequence().toSet())
         val both = MentionText("@Ana Li @room", listOf(MentionSpan(0, 7, ana.userId), MentionSpan(8, 13, EVERYONE)))
         val content = JSONObject(MessageScheduler.textContent(both))
         assertEquals("@Ana Li @room", content.getString("body"))
         assertTrue(content.getString("formatted_body").endsWith("</a> @room"))
         val who = content.getJSONObject("m.mentions")
-        assertEquals(listOf(ana.userId), who.getJSONArray("user_ids").toList())
+        assertEquals("[\"${ana.userId}\"]", who.getJSONArray("user_ids").toString())
         assertTrue(who.getBoolean("room"))
         val everyone = JSONObject(MessageScheduler.textContent(MentionText("@room", listOf(MentionSpan(0, 5, EVERYONE)))))
         assertFalse(everyone.has("formatted_body"))
