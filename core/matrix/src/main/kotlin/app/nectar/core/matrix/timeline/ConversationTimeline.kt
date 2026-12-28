@@ -9,6 +9,7 @@ import app.nectar.core.matrix.mentions.EVERYONE
 import app.nectar.core.matrix.mentions.MentionCandidate
 import app.nectar.core.matrix.mentions.MentionSpan
 import app.nectar.core.matrix.mentions.MentionText
+import app.nectar.core.matrix.mentions.Mentions as MentionReader
 import app.nectar.core.matrix.pins.PinNotices
 import app.nectar.core.matrix.pins.PinRecords
 import app.nectar.core.matrix.pins.RoomPins
@@ -298,8 +299,7 @@ class ConversationTimeline internal constructor(
             .filter { it.userId != ownUserId && !it.isInvited && !it.isService && !looksLikeBridgeBot(it.userId) }
             .sortedWith(compareByDescending<RoomMember> { lastWrote[it.userId] ?: -1 }.thenBy { it.name.lowercase() })
             .map { MentionCandidate(it.userId, it.name, it.avatarUrl) }
-        // Bridges don't reliably pass this on, so it would only look as if everyone was told.
-        val everyone = people.size > 1 && _info.value.network == null &&
+        val everyone = people.size > 1 && MentionReader.canReachEveryone(_info.value.network) &&
             runCatching { room.roomInfo().powerLevels?.use { it.canOwnUserTriggerRoomNotification() } }.getOrNull() == true
         if (everyone) people + MentionCandidate(EVERYONE, "Everyone", null) else people
     }

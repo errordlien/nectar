@@ -78,4 +78,10 @@ class PhotoAlbumsTest {
         val rows = PhotoAlbums.group(listOf(TimelineEntry.TimelineStart("s"), photo("a", 0), photo("b", 1)))
         assertEquals(1, MessageTarget("!r", "b", 1).indexIn(rows))
     }
+
+    @Test
+    fun `an album mentions you when one of its photos does`() {
+        val album = PhotoAlbums.group(listOf(photo("a", 0, caption = "@you").copy(mentionsMe = true), photo("b", 1))).single()
+        assertEquals(true, (album as TimelineEntry.Message).mentionsMe)
+    }
 }

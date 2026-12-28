@@ -847,8 +847,13 @@ private fun MessageRow(
     }
     var confirmEndPoll by remember { mutableStateOf(false) }
     val showAvatarColumn = !isDirect && !own
-    val bubbleColor = if (own) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
-    val textColor = if (own) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+    val colors = MaterialTheme.colorScheme
+    val (bubbleColor, textColor) = when {
+        own -> colors.primaryContainer to colors.onPrimaryContainer
+        // With one other person every reply counts as a mention, so it says nothing.
+        entry.mentionsMe && !isDirect -> colors.tertiaryContainer to colors.onTertiaryContainer
+        else -> colors.surfaceContainerHigh to colors.onSurface
+    }
     val big = 18.dp
     val small = 4.dp
     val shape = if (own) {

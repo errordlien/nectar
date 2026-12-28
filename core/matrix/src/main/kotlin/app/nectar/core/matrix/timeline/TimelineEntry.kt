@@ -44,6 +44,11 @@ sealed interface TimelineEntry {
         val readBy: List<String> = emptyList(),
         /** Part of a thread (shown inline for now). */
         val inThread: Boolean = false,
+        /**
+         * Somebody else's message that mentions you or everyone. Most apps count
+         * a reply to your message as mentioning you, so those are included.
+         */
+        val mentionsMe: Boolean = false,
         /** Pinned in this chat, for everyone or just for you. */
         val isPinned: Boolean = false,
         /**

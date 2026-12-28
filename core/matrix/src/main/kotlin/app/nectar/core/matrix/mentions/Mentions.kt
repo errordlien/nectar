@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.mentions
 
+import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.timeline.Forwarding
 import app.nectar.core.matrix.timeline.MessageBody
 import java.net.URLDecoder
@@ -111,6 +112,18 @@ object Mentions {
     fun readable(body: String): String =
         if (!body.contains(PREFIX, ignoreCase = true)) body
         else body.replace(MARKDOWN_LINK) { it.groupValues[1].replace(ESCAPED, "$1") }
+
+    /** Whether a message naming [userIds], or everyone if [room], mentions [userId]. */
+    fun include(userIds: List<String>, room: Boolean, userId: String): Boolean = room || userId in userIds
+
+    /**
+     * Whether "@room" reaches everyone in a chat on [network] (null: a plain
+     * Matrix room). The WhatsApp and Slack bridges turn it into "@all" and
+     * "@channel", and set who may use it in the room's power levels. Meta's does
+     * so for Instagram but not Messenger, which look the same from here.
+     */
+    fun canReachEveryone(network: Network?): Boolean =
+        network == null || network == Network.WhatsApp || network == Network.Slack
 
     /** Where [body] names the people its HTML links to. */
     fun inMessage(body: MessageBody.Text): List<MentionSpan> {
