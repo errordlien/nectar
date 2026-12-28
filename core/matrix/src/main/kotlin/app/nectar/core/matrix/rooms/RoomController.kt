@@ -101,13 +101,7 @@ class RoomController internal constructor(
 
     /** Loads the member list (fetching it from the server if needed). */
     suspend fun loadMembers() {
-        val iterator = room.members()
-        val all = ArrayList<RoomMember>()
-        while (true) {
-            val chunk = iterator.nextChunk(200u) ?: break
-            chunk.mapNotNullTo(all) { it.toModel() }
-        }
-        _members.value = all.sortedWith(compareBy<RoomMember>({ it.isInvited }, { it.role.ordinal }, { it.name.lowercase() }))
+        _members.value = room.allMembers().sortedWith(compareBy<RoomMember>({ it.isInvited }, { it.role.ordinal }, { it.name.lowercase() }))
     }
 
     suspend fun setFavourite(favourite: Boolean) = room.setIsFavourite(favourite, null)
@@ -195,6 +189,16 @@ class RoomController internal constructor(
         heroes = heroes.map { RoomHero(it.userId, it.displayName, it.avatarUrl) },
         serviceMemberIds = serviceMembers,
     )
+}
+
+/** Everyone in the room or invited to it, fetched from the server if needed. */
+internal suspend fun Room.allMembers(): List<RoomMember> = members().use { iterator ->
+    val all = ArrayList<RoomMember>()
+    while (true) {
+        val chunk = iterator.nextChunk(200u) ?: break
+        chunk.mapNotNullTo(all) { it.toModel() }
+    }
+    all
 }
 
 private fun FfiRoomMember.toModel(): RoomMember? {

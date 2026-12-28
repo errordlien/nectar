@@ -10,6 +10,8 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.nectar.core.matrix.MatrixSession
+import app.nectar.core.matrix.mentions.MentionCandidate
+import app.nectar.core.matrix.mentions.MentionText
 import app.nectar.core.matrix.scheduling.ScheduledMessage
 import app.nectar.core.matrix.search.MessageTarget
 import kotlin.coroutines.cancellation.CancellationException
@@ -464,6 +466,19 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         return fallback ?: MemberInfo(userId, null, null)
     }
 
+    /**
+     * The people you can mention in this chat. None in a merged one: that's one
+     * person, with a different account on each network.
+     */
+    suspend fun mentionCandidates(): List<MentionCandidate> = try {
+        parts.value.singleOrNull()?.timeline?.mentionCandidates().orEmpty()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        report("Couldn't load who's in this chat", e)
+        emptyList()
+    }
+
     /** Fetches the message [message] quotes, from the room they're both in. */
     fun loadReplyDetails(message: TimelineEntry.Message) {
         val quoted = message.inReplyTo?.eventId ?: return
@@ -500,11 +515,11 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     }
 
     /** Edits your own message. */
-    fun edit(target: EventRef, text: String, onFailed: (String) -> Unit) {
+    fun edit(target: EventRef, message: MentionText, onFailed: () -> Unit) {
         val c = timelineOf(target) ?: return
         viewModelScope.launch {
-            runCatching { c.edit(target, text) }.onFailure {
-                onFailed(text)
+            runCatching { c.edit(target, message.text, message.mentions) }.onFailure {
+                onFailed()
                 report("Couldn't edit", it)
             }
         }
@@ -519,16 +534,18 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     }
 
     /**
-     * Queues [text]. Returns false (and sends nothing) if the chat isn't open
-     * yet; [onFailed] gets the text back if queueing fails, to restore the draft.
+     * Queues [message]. Returns false (and sends nothing) if the chat isn't open
+     * yet; [onFailed] runs if queueing fails, to restore the draft.
      */
-    fun send(text: String, replyTo: String? = null, onFailed: (String) -> Unit): Boolean {
+    fun send(message: MentionText, replyTo: String? = null, onFailed: () -> Unit): Boolean {
         val c = partFor(replyTo)?.timeline ?: return false
         leaveFocus()
         viewModelScope.launch {
             c.setTyping(false)
-            runCatching { if (replyTo != null) c.reply(text, replyTo) else c.sendText(text) }.onFailure {
-                onFailed(text)
+            runCatching {
+                if (replyTo != null) c.reply(message.text, replyTo, message.mentions) else c.sendText(message.text, message.mentions)
+            }.onFailure {
+                onFailed()
                 report("Couldn't send", it)
             }
         }
@@ -634,14 +651,14 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     }
 
     /**
-     * Schedules [text] for [atMillis] (sends now if that's already passed).
+     * Schedules [message] for [atMillis] (sends now if that's already passed).
      * [onDone] runs only on success, so the composer keeps the draft otherwise.
      */
-    fun schedule(text: String, atMillis: Long, onDone: () -> Unit) {
+    fun schedule(message: MentionText, atMillis: Long, onDone: () -> Unit) {
         val s = session ?: return
         val id = sendPart()?.roomId ?: roomId ?: return
         viewModelScope.launch {
-            runCatching { s.scheduler.schedule(id, text, atMillis) }
+            runCatching { s.scheduler.schedule(id, message.text, atMillis, message.mentions) }
                 .onSuccess { onDone() }
                 .onFailure { if (it !is CancellationException) report("Couldn't schedule", it) }
         }
@@ -832,7 +849,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
      * box; if that includes the first, so does the caption, and [onFailed] runs
      * so the reply can be put back too.
      */
-    fun sendAttachments(caption: String, replyTo: String? = null, onFailed: () -> Unit): Boolean {
+    fun sendAttachments(caption: MentionText, replyTo: String? = null, onFailed: () -> Unit): Boolean {
         val room = roomId ?: return false
         val items = pendingAttachments.value
         val files = items.map { OutgoingFile(it.file ?: return false, it.mimetype, it.width, it.height) }
@@ -842,10 +859,11 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         leaveFocus()
         val ids = items.mapTo(HashSet()) { it.id }
         roomsOf(openRoom.value, openRoomIds.value).forEach { r -> updatePending(r) { list -> list.filter { it.id !in ids } } }
-        val text = caption.trim()
+        val message = caption.trimmed()
+        val text = message.text
         viewModelScope.launch {
             runCatching {
-                c.sendAttachments(files, text.ifEmpty { null }, replyTo)
+                c.sendAttachments(files, text.ifEmpty { null }, replyTo, message.mentions)
                 c.setTyping(false)
             }.onFailure { failure ->
                 if (failure is CancellationException) throw failure

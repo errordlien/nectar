@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.search
 
+import app.nectar.core.matrix.mentions.Mentions
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -97,7 +98,7 @@ internal class ServerSearch(private val client: Client) {
                 senderId = sender,
                 senderName = profile?.takeUnless { it.isNull("displayname") }?.optString("displayname", "")?.ifBlank { null },
                 timestampMillis = event.optLong("origin_server_ts"),
-                text = body,
+                text = Mentions.readable(body),
             )
         }
     }

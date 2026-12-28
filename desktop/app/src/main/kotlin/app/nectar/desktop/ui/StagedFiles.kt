@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.nectar.core.matrix.MatrixSession
+import app.nectar.core.matrix.mentions.MentionText
 import app.nectar.core.matrix.timeline.AttachmentsNotSent
 import app.nectar.core.matrix.timeline.MergedConversation
 import app.nectar.core.matrix.timeline.OutgoingFile
@@ -77,7 +78,7 @@ class StagedFiles private constructor() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     /** The text of a send that failed, until the message box takes it back. */
-    var unsentText by mutableStateOf<String?>(null)
+    var unsentText by mutableStateOf<MentionText?>(null)
 
     private val list = mutableStateListOf<StagedFile>()
 
@@ -120,19 +121,19 @@ class StagedFiles private constructor() {
      * What fails goes back in the box, and [onFailed] gets the reason and
      * whether that includes the first file.
      */
-    fun send(conversation: MergedConversation, text: String, replyTo: String?, onFailed: (String, Boolean) -> Unit) {
+    fun send(conversation: MergedConversation, text: MentionText, replyTo: String?, onFailed: (String, Boolean) -> Unit) {
         if (!isReady) return
         val files = take()
         scope.launch {
             try {
                 val outgoing = files.map { OutgoingFile(checkNotNull(it.file), it.mimetype, it.width, it.height) }
-                conversation.sendAttachments(outgoing, text.ifEmpty { null }, replyTo)
+                conversation.sendAttachments(outgoing, text.text.ifEmpty { null }, replyTo, text.mentions)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val sent = (e as? AttachmentsNotSent)?.sent ?: 0
                 list.addAll(0, files.drop(sent))
-                if (sent == 0 && text.isNotEmpty()) unsentText = listOfNotNull(unsentText, text).joinToString("\n")
+                if (sent == 0 && text.text.isNotEmpty()) unsentText = unsentText?.let { it.withLine(text) } ?: text
                 onFailed("Couldn't send ${files[sent].name}: ${e.message}", sent == 0)
             }
         }

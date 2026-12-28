@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.push
 
+import app.nectar.core.matrix.mentions.Mentions
 import app.nectar.core.matrix.calls.NotificationCalls
 import app.nectar.core.matrix.contacts.customNameOf
 import app.nectar.core.matrix.honeycomb.BridgeAlert
@@ -274,9 +275,9 @@ class MatrixPush(
         /** Plain-text preview of [content], or null if it isn't worth a notification. */
         internal fun preview(content: MessageLikeEventContent): String? = when (content) {
             is MessageLikeEventContent.RoomMessage -> when (val type = content.messageType) {
-                is MessageType.Text -> type.content.body
-                is MessageType.Notice -> type.content.body
-                is MessageType.Emote -> "* ${type.content.body}"
+                is MessageType.Text -> Mentions.readable(type.content.body)
+                is MessageType.Notice -> Mentions.readable(type.content.body)
+                is MessageType.Emote -> "* ${Mentions.readable(type.content.body)}"
                 is MessageType.Image -> "Sent a photo"
                 is MessageType.Video -> "Sent a video"
                 is MessageType.Audio -> "Sent an audio message"

@@ -3,10 +3,17 @@ package app.nectar.core.matrix.timeline
 import app.nectar.core.matrix.util.AnimatedImages
 import app.nectar.core.matrix.util.DeferredClose
 import app.nectar.core.matrix.contacts.Network
+import app.nectar.core.matrix.contacts.looksLikeBridgeBot
 import app.nectar.core.matrix.media.MediaRef
+import app.nectar.core.matrix.mentions.EVERYONE
+import app.nectar.core.matrix.mentions.MentionCandidate
+import app.nectar.core.matrix.mentions.MentionSpan
+import app.nectar.core.matrix.mentions.MentionText
 import app.nectar.core.matrix.pins.PinNotices
 import app.nectar.core.matrix.pins.PinRecords
 import app.nectar.core.matrix.pins.RoomPins
+import app.nectar.core.matrix.rooms.RoomMember
+import app.nectar.core.matrix.rooms.allMembers
 import app.nectar.core.matrix.util.apply
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
@@ -30,13 +37,17 @@ import org.matrix.rustcomponents.sdk.EditedContent
 import org.matrix.rustcomponents.sdk.EventOrTransactionId
 import org.matrix.rustcomponents.sdk.TypingNotificationsListener
 import org.matrix.rustcomponents.sdk.FileInfo
+import org.matrix.rustcomponents.sdk.FormattedBody
 import org.matrix.rustcomponents.sdk.ImageInfo
+import org.matrix.rustcomponents.sdk.Mentions
+import org.matrix.rustcomponents.sdk.MessageFormat
 import org.matrix.rustcomponents.sdk.PaginationStatusListener
 import org.matrix.rustcomponents.sdk.PollKind
 import org.matrix.rustcomponents.sdk.ReceiptType
 import org.matrix.rustcomponents.sdk.Room
 import org.matrix.rustcomponents.sdk.RoomInfo
 import org.matrix.rustcomponents.sdk.RoomInfoListener
+import org.matrix.rustcomponents.sdk.RoomMessageEventContentWithoutRelation
 import org.matrix.rustcomponents.sdk.SendTarget
 import org.matrix.rustcomponents.sdk.TaskHandle
 import org.matrix.rustcomponents.sdk.Timeline
@@ -255,18 +266,42 @@ class ConversationTimeline internal constructor(
         }
     }
 
-    /** Sends [text] as Markdown (rendered to HTML when it has formatting). */
-    suspend fun sendText(text: String) {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        timeline.send(messageEventContentFromMarkdown(trimmed))
+    /** Sends [text] as Markdown (rendered to HTML when it has formatting), notifying the people in [mentions]. */
+    suspend fun sendText(text: String, mentions: List<MentionSpan> = emptyList()) {
+        timeline.send(markdown(text, mentions) ?: return)
     }
 
     /** Replies to [eventId] with [text] (Markdown). */
-    suspend fun reply(text: String, eventId: String) {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        timeline.sendReply(messageEventContentFromMarkdown(trimmed), eventId)
+    suspend fun reply(text: String, eventId: String, mentions: List<MentionSpan> = emptyList()) {
+        timeline.sendReply(markdown(text, mentions) ?: return, eventId)
+    }
+
+    /** The message to send for [text], or null if there's nothing in it. */
+    private fun markdown(text: String, mentions: List<MentionSpan>): RoomMessageEventContentWithoutRelation? {
+        val message = MentionText(text, mentions).trimmed()
+        if (message.text.isEmpty()) return null
+        val content = messageEventContentFromMarkdown(message.markdown())
+        val who = message.toFfi() ?: return content
+        return content.use { it.withMentions(who) }
+    }
+
+    private fun MentionText.toFfi(): Mentions? = if (mentions.isEmpty()) null else Mentions(userIds, mentionsEveryone)
+
+    /**
+     * The people you can mention here, those who wrote most recently first, and
+     * everyone at once where that's allowed. Fetches the member list if needed.
+     */
+    suspend fun mentionCandidates(): List<MentionCandidate> = withContext(Dispatchers.Default) {
+        val lastWrote = HashMap<String, Int>()
+        entries.value.forEachIndexed { i, entry -> if (entry is TimelineEntry.Message) lastWrote[entry.senderId] = i }
+        val people = room.allMembers()
+            .filter { it.userId != ownUserId && !it.isInvited && !it.isService && !looksLikeBridgeBot(it.userId) }
+            .sortedWith(compareByDescending<RoomMember> { lastWrote[it.userId] ?: -1 }.thenBy { it.name.lowercase() })
+            .map { MentionCandidate(it.userId, it.name, it.avatarUrl) }
+        // Bridges don't reliably pass this on, so it would only look as if everyone was told.
+        val everyone = people.size > 1 && _info.value.network == null &&
+            runCatching { room.roomInfo().powerLevels?.use { it.canOwnUserTriggerRoomNotification() } }.getOrNull() == true
+        if (everyone) people + MentionCandidate(EVERYONE, "Everyone", null) else people
     }
 
     /**
@@ -347,10 +382,8 @@ class ConversationTimeline internal constructor(
     }
 
     /** Replaces the text of your own message [target]. */
-    suspend fun edit(target: EventRef, text: String) {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        timeline.edit(target.toFfi(), EditedContent.RoomMessage(messageEventContentFromMarkdown(trimmed)))
+    suspend fun edit(target: EventRef, text: String, mentions: List<MentionSpan> = emptyList()) {
+        timeline.edit(target.toFfi(), EditedContent.RoomMessage(markdown(text, mentions) ?: return))
     }
 
     /**
@@ -481,12 +514,15 @@ class ConversationTimeline internal constructor(
         width: Int? = null,
         height: Int? = null,
         inReplyTo: String? = null,
+        /** The people named in [caption]. */
+        mentions: List<MentionSpan> = emptyList(),
     ) = withContext(Dispatchers.IO) {
+        val text = caption?.takeIf { it.isNotBlank() }?.let { MentionText(it, mentions) }
         val params = UploadParameters(
             source = UploadSource.File(file.path),
-            caption = caption?.takeIf { it.isNotBlank() },
-            formattedCaption = null,
-            mentions = null,
+            caption = text?.text,
+            formattedCaption = text?.html()?.let { FormattedBody(MessageFormat.Html, it) },
+            mentions = text?.toFfi(),
             inReplyTo = inReplyTo,
         )
         val size = file.length().toULong()
@@ -537,11 +573,19 @@ class ConversationTimeline internal constructor(
      * the first. Finishes even if the chat is closed meanwhile. Throws
      * [AttachmentsNotSent] if one can't be queued; the ones after it aren't tried.
      */
-    suspend fun sendAttachments(files: List<OutgoingFile>, caption: String?, inReplyTo: String?) = closer.hold {
+    suspend fun sendAttachments(
+        files: List<OutgoingFile>,
+        caption: String?,
+        inReplyTo: String?,
+        mentions: List<MentionSpan> = emptyList(),
+    ) = closer.hold {
         files.forEachIndexed { i, item ->
             val first = i == 0
             try {
-                sendAttachment(item.file, item.mimetype, caption.takeIf { first }, item.width, item.height, inReplyTo.takeIf { first })
+                sendAttachment(
+                    item.file, item.mimetype, caption.takeIf { first }, item.width, item.height,
+                    inReplyTo.takeIf { first }, mentions.takeIf { first }.orEmpty(),
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
