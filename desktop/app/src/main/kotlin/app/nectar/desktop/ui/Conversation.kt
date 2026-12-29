@@ -1303,7 +1303,7 @@ private fun Composer(
     LaunchedEffect(conversation, mentioning != null) {
         if (mentioning == null) return@LaunchedEffect
         try {
-            people = conversation.mentionCandidates()
+            conversation.mentionCandidates().collect { people = it }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

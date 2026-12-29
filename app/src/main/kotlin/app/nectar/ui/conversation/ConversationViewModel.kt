@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -470,14 +471,11 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
      * The people you can mention in this chat. None in a merged one: that's one
      * person, with a different account on each network.
      */
-    suspend fun mentionCandidates(): List<MentionCandidate> = try {
-        parts.value.singleOrNull()?.timeline?.mentionCandidates().orEmpty()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        report("Couldn't load who's in this chat", e)
-        emptyList()
-    }
+    fun mentionCandidates(): Flow<List<MentionCandidate>> =
+        (parts.value.singleOrNull()?.timeline?.mentionCandidates() ?: flowOf(emptyList())).catch { e ->
+            report("Couldn't load who's in this chat", e)
+            emit(emptyList())
+        }
 
     /** Fetches the message [message] quotes, from the room they're both in. */
     fun loadReplyDetails(message: TimelineEntry.Message) {

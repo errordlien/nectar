@@ -143,15 +143,15 @@ internal class BridgeLookup(private val client: Client) {
         /**
          * Reads "@room" support from the features bridgev2 bridges publish in
          * each room (`event.RoomFeatures` in mautrix-go). Levels above 0 mean
-         * it works; bridges leave out what they don't support. Null if no
-         * bridge published any.
+         * it works. Null if none is given: that can also be a bridge that does
+         * support it but doesn't say so yet, as WhatsApp's was until v26.12.
          */
         fun parseEveryoneMention(state: JSONArray): Boolean? = (0 until state.length())
             .mapNotNull { state.optJSONObject(it) }
             .filter { it.optString("type") == "com.beeper.room_features" }
-            .mapNotNull { it.optJSONObject("content") }
-            .filter { it.length() > 0 }
-            .map { (it.optJSONObject("formatting")?.optInt("at_room_mention", 0) ?: 0) > 0 }
+            .mapNotNull { it.optJSONObject("content")?.optJSONObject("formatting") }
+            .filter { it.has("at_room_mention") }
+            .map { it.optInt("at_room_mention") > 0 }
             .takeIf { it.isNotEmpty() }?.any { it }
 
         /** Picks the bridge info out of a full room state array, or null if it isn't a portal. */

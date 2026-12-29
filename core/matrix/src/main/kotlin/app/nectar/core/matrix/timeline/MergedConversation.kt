@@ -13,6 +13,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -176,8 +177,8 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
      * The people you can mention here. None in a merged chat: that's one
      * person, with a different account on each network.
      */
-    suspend fun mentionCandidates(): List<MentionCandidate> =
-        if (isMerged) emptyList() else parts.first().timeline.mentionCandidates()
+    fun mentionCandidates(): Flow<List<MentionCandidate>> =
+        if (isMerged) flowOf(emptyList()) else parts.first().timeline.mentionCandidates()
 
     suspend fun sendText(text: String, mentions: List<MentionSpan> = emptyList()) = sendPart().sendText(text, mentions)
 

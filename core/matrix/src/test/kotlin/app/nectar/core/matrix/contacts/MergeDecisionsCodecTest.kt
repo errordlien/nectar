@@ -29,9 +29,9 @@ class MergeDecisionsCodecTest {
         fun features(content: String) =
             BridgeLookup.parseEveryoneMention(JSONArray("""[{"type":"m.room.name","content":{}},{"type":"com.beeper.room_features","state_key":"x","content":$content}]"""))
         assertEquals(true, features("""{"id":"ig","formatting":{"bold":2,"at_room_mention":2}}"""))
-        assertEquals(false, features("""{"id":"fb","formatting":{"bold":2}}"""))
+        assertNull(features("""{"id":"fb","formatting":{"bold":2}}"""))
         assertEquals(false, features("""{"id":"x","formatting":{"at_room_mention":-2}}"""))
-        assertEquals(false, features("""{"id":"x"}"""))
+        assertNull(features("""{"id":"x"}"""))
         assertNull(features("{}"))
         assertNull(BridgeLookup.parseEveryoneMention(JSONArray("[]")))
     }

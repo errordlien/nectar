@@ -203,6 +203,7 @@ import app.nectar.ui.scheduled.formatScheduleTime
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -1469,7 +1470,7 @@ private fun Composer(
     onSend: (message: MentionText, onFailed: () -> Unit) -> Boolean,
     onSchedule: (message: MentionText, atMillis: Long, onDone: () -> Unit) -> Unit,
     /** The people an "@" can be about. */
-    mentionCandidates: suspend () -> List<MentionCandidate>,
+    mentionCandidates: () -> Flow<List<MentionCandidate>>,
     /** Files waiting to go out with the next message. */
     attachments: List<PendingAttachment>,
     onAttach: (uri: Uri, declaredType: String?, permission: Any?) -> Unit,
@@ -1652,7 +1653,7 @@ private fun Composer(
         derivedStateOf { if (field.selection.collapsed) MentionQuery.at(field.text.toString(), field.selection.end) else null }
     }
     // Asked again for each "@", so people who've joined since are there too.
-    LaunchedEffect(chat, enabled, mentioning != null) { if (enabled && mentioning != null) people = mentionCandidates() }
+    LaunchedEffect(chat, enabled, mentioning != null) { if (enabled && mentioning != null) mentionCandidates().collect { people = it } }
     val suggestions = remember(mentioning, people) { mentioning?.takeIf { !mentions.isDone(it) }?.matches(people).orEmpty() }
     fun mention(person: MentionCandidate) {
         val query = mentioning ?: return

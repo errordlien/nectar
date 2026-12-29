@@ -22,6 +22,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -33,9 +34,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.matrix.rustcomponents.sdk.AssetType
 import org.matrix.rustcomponents.sdk.AudioInfo
 import org.matrix.rustcomponents.sdk.EditedContent
@@ -295,31 +297,35 @@ class ConversationTimeline internal constructor(
 
     @Volatile private var everyoneLookup: Deferred<BridgeLookup.Lookup<Boolean>>? = null
 
-    /** What the bridge says about "@room" here. Null if it doesn't say, or not soon enough to hold up the list. */
+    /** What the bridge says about "@room" here; null if it doesn't say or can't be asked. */
+    @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun bridgePassesEveryone(): Boolean? {
-        val lookup = everyoneLookup ?: scope.async { bridges.everyoneMention(room.id()) }.also { everyoneLookup = it }
-        val answer = withTimeoutOrNull(BRIDGE_ANSWER_MS) { lookup.await() }
-        if (answer == BridgeLookup.Lookup.Failed) everyoneLookup = null // ask again next time
-        return (answer as? BridgeLookup.Lookup.Found)?.value
+        // One that failed is asked again, the others are kept.
+        val lookup = everyoneLookup?.takeUnless { it.isCompleted && it.getCompleted() == BridgeLookup.Lookup.Failed }
+            ?: scope.async { bridges.everyoneMention(room.id()) }.also { everyoneLookup = it }
+        return (lookup.await() as? BridgeLookup.Lookup.Found)?.value
     }
 
     /**
      * The people you can mention here, those who wrote most recently first, and
      * everyone at once where that's allowed. Fetches the member list if needed.
+     * Comes a second time if the bridge's answer about "Everyone" changes it,
+     * so a slow server doesn't hold up the people.
      */
-    suspend fun mentionCandidates(): List<MentionCandidate> = withContext(Dispatchers.Default) {
+    fun mentionCandidates(): Flow<List<MentionCandidate>> = flow {
         val lastWrote = HashMap<String, Int>()
         entries.value.forEachIndexed { i, entry -> if (entry is TimelineEntry.Message) lastWrote[entry.senderId] = i }
         val people = room.allMembers()
             .filter { it.userId != ownUserId && !it.isInvited && !it.isService && !looksLikeBridgeBot(it.userId) }
             .sortedWith(compareByDescending<RoomMember> { lastWrote[it.userId] ?: -1 }.thenBy { it.name.lowercase() })
             .map { MentionCandidate(it.userId, it.name, it.avatarUrl) }
+        val allowed = people.size > 1 &&
+            runCatching { room.roomInfo().powerLevels?.use { it.canOwnUserTriggerRoomNotification() } }.getOrNull() == true
+        fun list(everyone: Boolean) = if (allowed && everyone) people + MentionCandidate(EVERYONE, "Everyone", null) else people
         val network = _info.value.network
-        val everyone = people.size > 1 &&
-            runCatching { room.roomInfo().powerLevels?.use { it.canOwnUserTriggerRoomNotification() } }.getOrNull() == true &&
-            MentionReader.canReachEveryone(network, if (network == null) null else bridgePassesEveryone())
-        if (everyone) people + MentionCandidate(EVERYONE, "Everyone", null) else people
-    }
+        emit(list(MentionReader.canReachEveryone(network)))
+        if (allowed && network != null) emit(list(MentionReader.canReachEveryone(network, bridgePassesEveryone())))
+    }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     /**
      * Shares a location. [isSenderLocation] marks it as "where I am" rather
@@ -715,6 +721,5 @@ class ConversationTimeline internal constructor(
     private companion object {
         const val RETRY_PAUSE_MS = 3_000L
         const val PINS_REFRESH_MS = 30_000L
-        const val BRIDGE_ANSWER_MS = 1_500L
     }
 }
