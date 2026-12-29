@@ -23,17 +23,18 @@ import app.nectar.core.matrix.push.PushNotification
  * Notifications are keyed by tag (`msg:<account>|<roomId>`), so they never collide with
  * call redirect's numeric ids.
  *
- * A notification stays until the user swipes it away, taps it, or opens that
- * chat in Nectar ([clearRoom]). New messages are added to it, never replace
- * it, and nothing else (read receipts from other devices, sync, push) clears it.
+ * A notification stays until the user swipes it away, taps it, marks it as
+ * read, or opens that chat in Nectar ([clearRoom]). New messages are added to
+ * it, never replace it, and nothing else (read receipts from other devices,
+ * sync, push) clears it.
  *
  * Chats marked low priority always go to the quiet channel (Android's
  * "Silent" section: no sound, no pop-up), mentions included, and move an
  * existing loud notification there too. They still stay until dismissed.
  *
  * Each one carries a Reply action (inline in the shade, by voice in Android
- * Auto) and an invisible Mark-as-read action that only Android Auto shows.
- * Both are what Android Auto needs to read the chat aloud in the car.
+ * Auto) and a Mark as read action, which clears it without opening the chat.
+ * Both are also what Android Auto needs to read the chat aloud in the car.
  *
  * With [hideContent] on, a room's notification is only its name and a count of
  * new messages, without the actions: nobody should answer a message they can't see.
@@ -288,7 +289,7 @@ class MessageNotifier(
                 if (!hidden) {
                     setSubText(profile)
                     addAction(replyAction(chat))
-                    addInvisibleAction(markReadAction(chat))
+                    addAction(markReadAction(chat, newestEventId(style, eventIds)))
                     person?.let(::addPerson)
                 }
             }
@@ -321,7 +322,7 @@ class MessageNotifier(
         return true
     }
 
-    /** The room was opened: its notifications have been seen. */
+    /** The room was opened or marked as read: its notifications have been seen. */
     fun clearRoom(chat: ChatKey) {
         // Also one that didn't know whose chat it was.
         for (key in setOf(chat, chat.anyAccount)) {
@@ -376,12 +377,23 @@ class MessageNotifier(
             .build()
     }
 
-    /** Shown only by Android Auto (invisible on the phone): marks the chat read and clears this notification. */
-    private fun markReadAction(chat: ChatKey): NotificationCompat.Action {
+    /**
+     * The newest message from someone else in the notification: how far Mark as read
+     * reads. Null if it only has messages without an id.
+     */
+    private fun newestEventId(style: NotificationCompat.MessagingStyle, eventIds: List<String>): String? {
+        // Your own replies, and Nectar's note that one failed, aren't in the chat under an id we know.
+        val newest = style.messages.lastOrNull { it.person != null && it.person?.key != NECTAR_SENDER.key }
+        return newest?.extras?.getString(EXTRA_PLACEHOLDER_FOR) ?: eventIds.lastOrNull()
+    }
+
+    /** Marks the chat read up to [upToEventId] and clears this notification, without opening Nectar. */
+    private fun markReadAction(chat: ChatKey, upToEventId: String?): NotificationCompat.Action {
         val intent = Intent(context, MessageActionReceiver::class.java)
             .setAction(MessageActionReceiver.ACTION_MARK_READ)
             .putExtra(MessageActionReceiver.EXTRA_ROOM_ID, chat.roomId)
             .putExtra(MessageActionReceiver.EXTRA_ACCOUNT_ID, chat.accountId)
+            .putExtra(MessageActionReceiver.EXTRA_EVENT_ID, upToEventId)
         val pending = PendingIntent.getBroadcast(
             context,
             requestCode(chat, REQUEST_MARK_READ),

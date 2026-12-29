@@ -20,7 +20,8 @@ import kotlin.coroutines.cancellation.CancellationException
  * (that's how Android and Android Auto know it went), and the chat is marked
  * read, as replying means you've seen it. The notification itself stays, per
  * the rule that only a swipe, a tap or opening the chat removes it.
- * Mark-as-read is the user saying they've seen it, so that one does clear it.
+ * Mark-as-read is the user saying they've seen it, so that one does clear it,
+ * already when tapped (see [MessageActionReceiver]).
  */
 class MessageActionWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
@@ -36,8 +37,7 @@ class MessageActionWorker(context: Context, params: WorkerParameters) : Coroutin
         val account = chat.accountId.ifEmpty { app.accounts.whoHas(roomId)?.userId }
         val session = account?.let { app.accounts.awaitSession(it, SESSION_TIMEOUT_MS) }
         if (session == null) {
-            if (action == REPLY) notifier.showReplyFailed(chat)
-            return Result.failure()
+            return failed(action, chat)
         }
 
         val publicReceipts = AppPrefs.get(applicationContext).state.value.sendReadReceipts
@@ -47,17 +47,26 @@ class MessageActionWorker(context: Context, params: WorkerParameters) : Coroutin
                     conversation.sendText(text)
                     notifier.showOwnReply(chat, text)
                 }
-                conversation.markAsRead(public = publicReceipts)
+                if (action == MARK_READ) {
+                    conversation.markAsReadUpTo(inputData.getString(KEY_EVENT_ID), public = publicReceipts)
+                } else {
+                    conversation.markAsRead(public = publicReceipts)
+                }
             }
-            if (action == MARK_READ) notifier.clearRoom(chat)
             Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Not retried: a reply sent minutes late, after the driver has moved on, is worse than a clear failure.
-            if (action == REPLY) notifier.showReplyFailed(chat)
-            Result.failure()
+            failed(action, chat)
         }
+    }
+
+    private fun failed(action: String, chat: ChatKey): Result {
+        // Safe to do late: it only reads up to the message the notification showed.
+        if (action == MARK_READ) return if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.failure()
+        // Not retried: a reply sent minutes late, after the driver has moved on, is worse than a clear failure.
+        (applicationContext as NectarApplication).messageNotifier.showReplyFailed(chat)
+        return Result.failure()
     }
 
     /** Only used when expedited work runs as a foreground service (Android 11 and older). */
@@ -70,7 +79,7 @@ class MessageActionWorker(context: Context, params: WorkerParameters) : Coroutin
         }
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_send)
-            .setContentTitle("Sending your reply")
+            .setContentTitle(if (inputData.getString(KEY_ACTION) == MARK_READ) "Marking as read" else "Sending your reply")
             .setOngoing(true)
             .build()
         return ForegroundInfo(NOTIFICATION_ID, notification)
@@ -81,10 +90,12 @@ class MessageActionWorker(context: Context, params: WorkerParameters) : Coroutin
         const val KEY_ROOM_ID = "room_id"
         const val KEY_ACCOUNT_ID = "account_id"
         const val KEY_TEXT = "text"
+        const val KEY_EVENT_ID = "event_id"
         const val REPLY = "reply"
         const val MARK_READ = "mark_read"
         private const val CHANNEL = "message_actions"
         private const val NOTIFICATION_ID = 4141
+        private const val MAX_RETRIES = 5
         private const val SESSION_TIMEOUT_MS = 30_000L
     }
 }

@@ -413,6 +413,9 @@ on de-Googled phones. Users switch in Settings → Notifications.
    (`MessageNotifier`), silent when push rules say so, never for the chat on
    screen, and cleared when the chat is opened or a badge-only push says
    everything was read.
+   It has Reply and Mark as read. Mark as read clears it at once and sends the
+   receipt for the newest message it showed (retried if that fails), so a
+   message that arrives meanwhile stays unread and keeps its notification.
 
 **Self-hosting:** run ntfy (or any UnifiedPush server that is also a Matrix
 gateway) and point the ntfy Android app at it; nothing else is needed. Synapse
