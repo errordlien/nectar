@@ -25,6 +25,17 @@ class MergeDecisionsCodecTest {
         )
     }
 
+    @Test fun `bridges say whether everyone can be mentioned`() {
+        fun features(content: String) =
+            BridgeLookup.parseEveryoneMention(JSONArray("""[{"type":"m.room.name","content":{}},{"type":"com.beeper.room_features","state_key":"x","content":$content}]"""))
+        assertEquals(true, features("""{"id":"ig","formatting":{"bold":2,"at_room_mention":2}}"""))
+        assertNull(features("""{"id":"fb","formatting":{"bold":2}}"""))
+        assertEquals(false, features("""{"id":"x","formatting":{"at_room_mention":-2}}"""))
+        assertNull(features("""{"id":"x"}"""))
+        assertNull(features("{}"))
+        assertNull(BridgeLookup.parseEveryoneMention(JSONArray("[]")))
+    }
+
     @Test fun `profile fields from bridgev2 are parsed`() {
         val profile = BridgeLookup.parseProfile(
             org.json.JSONObject(

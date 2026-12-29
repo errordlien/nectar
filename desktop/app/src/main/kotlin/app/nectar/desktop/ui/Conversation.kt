@@ -491,6 +491,9 @@ private fun Timeline(
     val entries by conversation.entries.collectAsState()
     val reachedStart by conversation.reachedStart.collectAsState()
     val typing by conversation.typing.collectAsState()
+    // Read once here for all the messages, and only when it changes.
+    val info = conversation.parts.first().timeline.info
+    val isDirect by remember(info) { info.map { it.isDirect }.distinctUntilChanged() }.collectAsState(info.value.isDirect)
     // Newest at the bottom.
     val reversed = remember(entries) { PhotoAlbums.group(entries).asReversed() }
     val listState = rememberLazyListState()
@@ -556,6 +559,7 @@ private fun Timeline(
                                 conversation,
                                 entry,
                                 grouped = grouped,
+                                isDirect = isDirect,
                                 isTarget = i == targetIndex,
                                 onReply = onReply,
                                 onEdit = onEdit,
@@ -625,6 +629,7 @@ private fun TimelineRow(
     conversation: MergedConversation,
     entry: TimelineEntry,
     grouped: Boolean,
+    isDirect: Boolean,
     isTarget: Boolean,
     onReply: (TimelineEntry.Message) -> Unit,
     onEdit: (TimelineEntry.Message) -> Unit,
@@ -653,7 +658,7 @@ private fun TimelineRow(
             modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
             textAlign = TextAlign.Center,
         )
-        is TimelineEntry.Message -> MessageBubble(session, conversation, entry, grouped, isTarget, onReply, onEdit, onDelete)
+        is TimelineEntry.Message -> MessageBubble(session, conversation, entry, grouped, isDirect, isTarget, onReply, onEdit, onDelete)
     }
 }
 
@@ -699,6 +704,7 @@ private fun MessageBubble(
     conversation: MergedConversation,
     message: TimelineEntry.Message,
     grouped: Boolean,
+    isDirect: Boolean,
     /** This is the message a search was opened at. */
     isTarget: Boolean,
     onReply: (TimelineEntry.Message) -> Unit,
@@ -707,7 +713,6 @@ private fun MessageBubble(
 ) {
     val scope = rememberCoroutineScope()
     val own = message.isOwn
-    val chat by conversation.parts.first().timeline.info.collectAsState()
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     var picker by remember { mutableStateOf(false) }
@@ -805,7 +810,7 @@ private fun MessageBubble(
                 color = when {
                     own -> MaterialTheme.colorScheme.primaryContainer
                     // With one other person every reply counts as a mention, so it says nothing.
-                    message.mentionsMe && !chat.isDirect -> MaterialTheme.colorScheme.tertiaryContainer
+                    message.mentionsMe && !isDirect -> MaterialTheme.colorScheme.tertiaryContainer
                     else -> MaterialTheme.colorScheme.surfaceVariant
                 },
             ) {
@@ -1298,7 +1303,7 @@ private fun Composer(
     LaunchedEffect(conversation, mentioning != null) {
         if (mentioning == null) return@LaunchedEffect
         try {
-            people = conversation.mentionCandidates()
+            conversation.mentionCandidates().collect { people = it }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

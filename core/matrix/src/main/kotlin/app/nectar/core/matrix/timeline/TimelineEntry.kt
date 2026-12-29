@@ -45,8 +45,9 @@ sealed interface TimelineEntry {
         /** Part of a thread (shown inline for now). */
         val inThread: Boolean = false,
         /**
-         * Somebody else's message that mentions you or everyone. Most apps count
-         * a reply to your message as mentioning you, so those are included.
+         * Somebody else's message whose `m.mentions` names you or everyone. A
+         * reply to you counts only if the sender's app or bridge listed you
+         * there: Matrix leaves that to them since v1.16 (MSC4142).
          */
         val mentionsMe: Boolean = false,
         /** Pinned in this chat, for everyone or just for you. */

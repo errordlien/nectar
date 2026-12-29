@@ -160,5 +160,9 @@ class MentionsTest {
         assertTrue(Mentions.canReachEveryone(Network.WhatsApp))
         assertFalse(Mentions.canReachEveryone(Network.Signal))
         assertFalse(Mentions.canReachEveryone(Network.Messenger))
+        // The bridge knows better, either way.
+        assertTrue(Mentions.canReachEveryone(Network.Messenger, advertised = true))
+        assertFalse(Mentions.canReachEveryone(Network.WhatsApp, advertised = false))
+        assertTrue(Mentions.canReachEveryone(null, advertised = false))
     }
 }

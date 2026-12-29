@@ -118,12 +118,13 @@ object Mentions {
 
     /**
      * Whether "@room" reaches everyone in a chat on [network] (null: a plain
-     * Matrix room). The WhatsApp and Slack bridges turn it into "@all" and
-     * "@channel", and set who may use it in the room's power levels. Meta's does
-     * so for Instagram but not Messenger, which look the same from here.
+     * Matrix room). [advertised] is what the bridge itself says about this
+     * room (see [BridgeLookup.everyoneMention][app.nectar.core.matrix.contacts.BridgeLookup.everyoneMention]).
+     * Without that, only the networks whose bridges are known to pass it on
+     * count: WhatsApp ("@all") and Slack ("@channel").
      */
-    fun canReachEveryone(network: Network?): Boolean =
-        network == null || network == Network.WhatsApp || network == Network.Slack
+    fun canReachEveryone(network: Network?, advertised: Boolean? = null): Boolean =
+        network == null || (advertised ?: (network == Network.WhatsApp || network == Network.Slack))
 
     /** Where [body] names the people its HTML links to. */
     fun inMessage(body: MessageBody.Text): List<MentionSpan> {

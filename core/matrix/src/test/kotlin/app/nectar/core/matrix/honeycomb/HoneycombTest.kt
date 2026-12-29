@@ -43,6 +43,19 @@ class HoneycombTest {
         assertEquals("https://hc.example.com/_honeycomb/client/v1", hc(fake).discover())
     }
 
+    @Test fun ignoresAWellKnownWithoutHttps() = runBlocking {
+        for (api in listOf("http://hc.example.com/api", "hc.example.com/api", "https:/api", "ftp://hc.example.com/api")) {
+            val fake = Fake(
+                mapOf(
+                    "GET https://example.com/.well-known/matrix/client" to (200 to """{"net.hive.honeycomb":{"api":"$api"}}"""),
+                    "GET $api/info" to (200 to """{"name":"honeycomb"}"""),
+                ),
+            )
+            assertNull(api, hc(fake).discover())
+            assertTrue(api, fake.calls.none { it.startsWith("GET $api") })
+        }
+    }
+
     @Test fun noHoneycomb() = runBlocking {
         assertNull(hc(Fake(emptyMap())).discover())
     }
