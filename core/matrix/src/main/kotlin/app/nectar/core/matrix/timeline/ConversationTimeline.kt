@@ -511,6 +511,17 @@ class ConversationTimeline internal constructor(
     }
 
     /**
+     * Marks the chat read up to [eventId], or to the end if null, and drops a
+     * manual "unread" mark. For when the chat isn't on screen: messages after
+     * [eventId] stay unread, and unlike [markAsRead] it throws if it fails.
+     */
+    suspend fun markAsReadUpTo(eventId: String?, public: Boolean = true) {
+        val type = if (public) ReceiptType.READ else ReceiptType.READ_PRIVATE
+        if (eventId != null) timeline.sendReadReceipt(type, eventId) else timeline.markAsRead(type)
+        if (room.roomInfo().isMarkedUnread) room.setUnreadFlag(false)
+    }
+
+    /**
      * Retries a message that failed to send. Re-enables the room's send queue
      * first, since a failure disables it; recoverable failures then go out by
      * themselves and unrecoverable ones are explicitly retried.
