@@ -95,6 +95,7 @@ class MatrixSession private constructor(
     /** Honeycomb's API, on servers that run it: bridge logins from inside Nectar. */
     val honeycomb = Honeycomb(client, userId)
 
+    private val bridges = BridgeLookup(client)
     private val pins = PinStore(client::accountData, client::setAccountData, scope)
     private var sendQueueHandle: TaskHandle? = null
     private val pendingReenables = ConcurrentHashMap<String, Job>()
@@ -150,7 +151,7 @@ class MatrixSession private constructor(
                 reportUtds = false,
             ),
         )
-        val conversation = ConversationTimeline(room, timeline, userId, isLive = focus is TimelineFocus.Live, pins.room(roomId)) { conversations.remove(it) }
+        val conversation = ConversationTimeline(room, timeline, userId, isLive = focus is TimelineFocus.Live, pins.room(roomId), bridges) { conversations.remove(it) }
         conversations += conversation
         try {
             conversation.start()

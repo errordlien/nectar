@@ -45,6 +45,10 @@ internal class BridgeLookup(private val client: Client) {
     suspend fun roomBridge(roomId: String): Lookup<RoomBridge> =
         get("/_matrix/client/v3/rooms/${encode(roomId)}/state") { body -> parseRoomBridge(JSONArray(body)) }
 
+    /** Whether the bridge of [roomId] says it passes "@room" on; [Lookup.None] if it doesn't say. */
+    suspend fun everyoneMention(roomId: String): Lookup<Boolean> =
+        get("/_matrix/client/v3/rooms/${encode(roomId)}/state") { body -> parseEveryoneMention(JSONArray(body)) }
+
     /** Whether [roomId] is the space a bridge keeps one of your accounts' chats in. */
     suspend fun accountSpace(roomId: String): Lookup<AccountSpace> =
         get("/_matrix/client/v3/rooms/${encode(roomId)}/state/m.bridge") { body -> parseAccountSpace(JSONObject(body)) }
@@ -135,6 +139,20 @@ internal class BridgeLookup(private val client: Client) {
             // Taking a room out of a space leaves an event without servers behind.
             .filter { it.optString("type") == "m.space.child" && (it.optJSONObject("content")?.optJSONArray("via")?.length() ?: 0) > 0 }
             .mapTo(LinkedHashSet()) { it.optString("state_key") }
+
+        /**
+         * Reads "@room" support from the features bridgev2 bridges publish in
+         * each room (`event.RoomFeatures` in mautrix-go). Levels above 0 mean
+         * it works; bridges leave out what they don't support. Null if no
+         * bridge published any.
+         */
+        fun parseEveryoneMention(state: JSONArray): Boolean? = (0 until state.length())
+            .mapNotNull { state.optJSONObject(it) }
+            .filter { it.optString("type") == "com.beeper.room_features" }
+            .mapNotNull { it.optJSONObject("content") }
+            .filter { it.length() > 0 }
+            .map { (it.optJSONObject("formatting")?.optInt("at_room_mention", 0) ?: 0) > 0 }
+            .takeIf { it.isNotEmpty() }?.any { it }
 
         /** Picks the bridge info out of a full room state array, or null if it isn't a portal. */
         fun parseRoomBridge(state: JSONArray): RoomBridge? {

@@ -24,8 +24,8 @@ fun interface HoneycombTransport {
  * Messenger and the rest without the person opening Honeycomb's web page.
  *
  * Found at `<homeserver>/_honeycomb/client/v1`, or wherever the server's
- * `.well-known/matrix/client` points with `net.hive.honeycomb.api`. Every
- * call carries the session's own Matrix access token.
+ * `.well-known/matrix/client` points with `net.hive.honeycomb.api`, which has
+ * to be https. Every call carries the session's own Matrix access token.
  */
 class Honeycomb internal constructor(
     private val homeserverUrl: () -> String,
@@ -48,7 +48,7 @@ class Honeycomb internal constructor(
             add(homeserverUrl().trimEnd('/') + PATH)
             runCatching {
                 val (status, body) = transport.request("GET", "https://$serverName/.well-known/matrix/client", null, null, SHORT_TIMEOUT_MS)
-                if (status == 200) JSONObject(body).optJSONObject("net.hive.honeycomb")?.optStringOrNull("api")?.let { add(it.trimEnd('/')) }
+                if (status == 200) JSONObject(body).optJSONObject("net.hive.honeycomb")?.optStringOrNull("api")?.takeIf(::isSecure)?.let { add(it.trimEnd('/')) }
             }
         }.distinct()
         for (base in candidates) {
@@ -112,6 +112,10 @@ class Honeycomb internal constructor(
         const val PATH = "/_honeycomb/client/v1"
         private const val SHORT_TIMEOUT_MS = 8_000
         private const val TIMEOUT_MS = 30_000
+        /** The access token goes to this address, so it must never travel in the clear. */
+        private fun isSecure(url: String): Boolean =
+            runCatching { URI(url) }.getOrNull()?.let { it.scheme.equals("https", ignoreCase = true) && it.host != null } == true
+
         /** Bridges hold a QR step open for a few minutes. */
         private const val WAIT_TIMEOUT_MS = 6 * 60_000
     }

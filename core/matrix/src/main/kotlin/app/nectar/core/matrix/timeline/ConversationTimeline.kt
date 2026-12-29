@@ -2,6 +2,7 @@ package app.nectar.core.matrix.timeline
 
 import app.nectar.core.matrix.util.AnimatedImages
 import app.nectar.core.matrix.util.DeferredClose
+import app.nectar.core.matrix.contacts.BridgeLookup
 import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.contacts.looksLikeBridgeBot
 import app.nectar.core.matrix.media.MediaRef
@@ -19,8 +20,10 @@ import app.nectar.core.matrix.util.apply
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -32,6 +35,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.matrix.rustcomponents.sdk.AssetType
 import org.matrix.rustcomponents.sdk.AudioInfo
 import org.matrix.rustcomponents.sdk.EditedContent
@@ -114,6 +118,7 @@ class ConversationTimeline internal constructor(
     /** False for a view of older history around one message; see [paginateForwards]. */
     val isLive: Boolean,
     private val pins: RoomPins,
+    private val bridges: BridgeLookup,
     private val onClosed: (ConversationTimeline) -> Unit,
 ) : AutoCloseable {
 
@@ -288,6 +293,16 @@ class ConversationTimeline internal constructor(
 
     private fun MentionText.toFfi(): Mentions? = if (mentions.isEmpty()) null else Mentions(userIds, mentionsEveryone)
 
+    @Volatile private var everyoneLookup: Deferred<BridgeLookup.Lookup<Boolean>>? = null
+
+    /** What the bridge says about "@room" here. Null if it doesn't say, or not soon enough to hold up the list. */
+    private suspend fun bridgePassesEveryone(): Boolean? {
+        val lookup = everyoneLookup ?: scope.async { bridges.everyoneMention(room.id()) }.also { everyoneLookup = it }
+        val answer = withTimeoutOrNull(BRIDGE_ANSWER_MS) { lookup.await() }
+        if (answer == BridgeLookup.Lookup.Failed) everyoneLookup = null // ask again next time
+        return (answer as? BridgeLookup.Lookup.Found)?.value
+    }
+
     /**
      * The people you can mention here, those who wrote most recently first, and
      * everyone at once where that's allowed. Fetches the member list if needed.
@@ -299,8 +314,10 @@ class ConversationTimeline internal constructor(
             .filter { it.userId != ownUserId && !it.isInvited && !it.isService && !looksLikeBridgeBot(it.userId) }
             .sortedWith(compareByDescending<RoomMember> { lastWrote[it.userId] ?: -1 }.thenBy { it.name.lowercase() })
             .map { MentionCandidate(it.userId, it.name, it.avatarUrl) }
-        val everyone = people.size > 1 && MentionReader.canReachEveryone(_info.value.network) &&
-            runCatching { room.roomInfo().powerLevels?.use { it.canOwnUserTriggerRoomNotification() } }.getOrNull() == true
+        val network = _info.value.network
+        val everyone = people.size > 1 &&
+            runCatching { room.roomInfo().powerLevels?.use { it.canOwnUserTriggerRoomNotification() } }.getOrNull() == true &&
+            MentionReader.canReachEveryone(network, if (network == null) null else bridgePassesEveryone())
         if (everyone) people + MentionCandidate(EVERYONE, "Everyone", null) else people
     }
 
@@ -698,5 +715,6 @@ class ConversationTimeline internal constructor(
     private companion object {
         const val RETRY_PAUSE_MS = 3_000L
         const val PINS_REFRESH_MS = 30_000L
+        const val BRIDGE_ANSWER_MS = 1_500L
     }
 }
