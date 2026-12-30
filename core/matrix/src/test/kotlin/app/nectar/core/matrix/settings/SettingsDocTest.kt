@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.settings
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -18,13 +19,20 @@ class SettingsDocTest {
             val a = SettingsDoc.parse(case.getJSONObject("a").toString())
             val b = SettingsDoc.parse(case.getJSONObject("b").toString())
             for (merged in listOf(a.merge(b), b.merge(a), a.merge(b).merge(b))) {
-                assertTrue(case.getString("name"), JSONObject(merged.encode()).similar(case.getJSONObject("expected")))
+                assertEquals(case.getString("name"), plain(case.getJSONObject("expected")), plain(JSONObject(merged.encode())))
                 assertTrue(merged.has(a) && merged.has(b))
             }
         }
     }
 
-    private fun org.json.JSONArray.objects() = (0 until length()).map(::getJSONObject)
+    private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
+
+    /** As maps and lists, which can be compared. Android's JSONObject can't. */
+    private fun plain(json: Any?): Any? = when (json) {
+        is JSONObject -> json.keys().asSequence().associateWith { plain(json.get(it)) }
+        is JSONArray -> (0 until json.length()).map { plain(json.get(it)) }
+        else -> json
+    }
 
     @Test
     fun `a change here wins over a clock that's ahead`() {
