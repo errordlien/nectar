@@ -28,6 +28,7 @@ sourceSets {
     test {
         // The same pure-Kotlin unit tests run on the desktop JVM too.
         kotlin.srcDir(shared.resolve("test/kotlin"))
+        resources.srcDir(shared.resolve("test/resources"))
     }
 }
 

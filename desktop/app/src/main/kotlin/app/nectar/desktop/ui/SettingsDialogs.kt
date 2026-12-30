@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.MaterialTheme
@@ -14,6 +15,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.nectar.desktop.DesktopPrefs
+import app.nectar.desktop.ThemeMode
 import app.nectar.desktop.isWindows
 import java.awt.Desktop
 import java.net.URI
@@ -76,30 +79,74 @@ private fun openWindowsNotificationSettings() {
         .recoverCatching { Desktop.getDesktop().browse(URI("ms-settings:notifications")) }
 }
 
+/** Settings → General: theme, read receipts and syncing. Changes count at once. */
+@Composable
+fun GeneralSettingsDialog(
+    /** Whose Matrix account the settings sync with, when there are several. */
+    account: String?,
+    onDismiss: () -> Unit,
+) {
+    val settings by DesktopPrefs.general.collectAsState()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("General") },
+        text = {
+            Column(Modifier.widthIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Theme", style = MaterialTheme.typography.bodyLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThemeMode.entries.forEach { mode ->
+                        FilterChip(settings.theme == mode, onClick = { DesktopPrefs.update { it.copy(theme = mode) } }, label = { Text(mode.label) })
+                    }
+                }
+                HorizontalDivider()
+                SwitchRow(
+                    "Read receipts",
+                    "Let people see when you've read their messages. Off sends private receipts, which still sync your devices.",
+                    settings.sendReadReceipts,
+                ) { on -> DesktopPrefs.update { it.copy(sendReadReceipts = on) } }
+                HorizontalDivider()
+                SwitchRow(
+                    "Sync settings",
+                    "Keep the theme, read receipts and emoticons the same in your other Hive apps, through " +
+                        "${account?.let { "$it's" } ?: "your"} Matrix account.",
+                    settings.syncSettings,
+                ) { on -> DesktopPrefs.update { it.copy(syncSettings = on) } }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+@Composable
+private fun SwitchRow(title: String, explanation: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onChange(!checked) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(explanation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
 /** Settings → Sending: emoticon conversion and the GIF search key. */
 @Composable
 fun SendingSettingsDialog(onDismiss: () -> Unit) {
     var key by remember { mutableStateOf(DesktopPrefs.klipyKeyOverride.orEmpty()) }
-    var autoEmoji by remember { mutableStateOf(DesktopPrefs.autoEmoji) }
+    var autoEmoji by remember { mutableStateOf(DesktopPrefs.general.value.autoEmoji) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Sending") },
         text = {
             Column(Modifier.widthIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    Modifier.fillMaxWidth().clickable { autoEmoji = !autoEmoji },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Emoticons to emoji", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            "Turn :) :P :D ;) and friends into emoji as you type. Code and links are left alone.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = autoEmoji, onCheckedChange = { autoEmoji = it })
-                }
+                SwitchRow(
+                    "Emoticons to emoji",
+                    "Turn :) :P :D ;) and friends into emoji as you type. Code and links are left alone.",
+                    autoEmoji,
+                ) { autoEmoji = it }
                 HorizontalDivider()
                 Text("GIFs", style = MaterialTheme.typography.titleSmall)
                 Text(
@@ -127,7 +174,7 @@ fun SendingSettingsDialog(onDismiss: () -> Unit) {
         confirmButton = {
             TextButton(onClick = {
                 DesktopPrefs.klipyKeyOverride = key.ifBlank { null }
-                DesktopPrefs.autoEmoji = autoEmoji
+                DesktopPrefs.update { it.copy(autoEmoji = autoEmoji) }
                 onDismiss()
             }) { Text("Save") }
         },

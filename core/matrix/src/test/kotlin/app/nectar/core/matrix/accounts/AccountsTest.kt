@@ -6,6 +6,7 @@ import app.nectar.core.matrix.SessionController
 import app.nectar.core.matrix.SessionStore
 import app.nectar.core.matrix.StoredSession
 import app.nectar.core.matrix.scheduling.DeviceScheduler
+import app.nectar.core.matrix.settings.forSettings
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -60,6 +61,18 @@ class AccountsTest {
     fun `starts with the account that was on screen last`() {
         assertEquals("b", accounts("a", "b", last = "b").current.value.id)
         assertEquals("a", accounts("a", "b", last = "gone").current.value.id)
+    }
+
+    @Test
+    fun `settings sync with the account signed in longest, even if another starts quicker`() {
+        val accounts = accounts("a", "b")
+        val seen = ArrayList<String?>()
+        scope.launch { accounts.forSettings.collect { seen += it?.id } }
+        signIn("b", "@b:x")
+        assertEquals(listOf(null), seen)
+        signIn("a", "@a:x")
+        signOut("a")
+        assertEquals(listOf(null, "a", "b"), seen)
     }
 
     @Test

@@ -435,6 +435,16 @@ must be able to reach the gateway URL.
 - `ProfileSwitcher` joins the profiles of all accounts into the list both apps show, opens a chat in a profile that has it (`reveal`), and names the profile in notifications. Android: `ui/profiles/`; Windows: `ui/Profiles.kt` and the button on the rail. Signed-in screens sit in `key(slot, profile)`, so no state crosses over.
 - A group that two accounts on the same bridge are both in is one Matrix room, so it shows in both their profiles.
 
+## Synced settings
+
+`core/matrix/settings/`. Some app settings follow the person's Matrix account to their other devices and to Honeycomb, Swarm and later Hive apps. The format and its rules are in Honeycomb's [SETTINGS-SYNC.md](https://github.com/errordlien/Honeycomb/blob/main/docs/SETTINGS-SYNC.md); `core/matrix/src/test/resources/settings-sync-vectors.json` is a copy of its test data.
+
+- **`SettingsDoc`** is one account data event (`net.hive.settings.shared` or `.nectar`), where each setting carries its own time. **`SettingsSync`** keeps a copy per device, notices what the person changed by comparing with it (also changes made while Nectar was closed or offline), and puts back what another device overwrote. It asks the server only when the SDK's synced copy changed or something here did.
+- **What syncs:** `SettingName` lists it. The app maps it in `Prefs.synced()`/`with()` (Android) and `GeneralSettings` (Windows, which has the theme, emoticons and read receipts).
+- **What must not:** the server can read and change these settings. So nothing secret, nothing that protects from the server (previews in encrypted chats: turning previews on from elsewhere even turns those off), and nothing about one device (app lock, screen security, notifications, downloads).
+- The settings are the whole app's, so with several logins they follow the account signed in longest (`Accounts.forSettings`). Settings from one account are never added to another.
+- **Sync settings** turns it off per device, in Settings > Account on Android and Settings > General on Windows.
+
 ## Sharing into Nectar ("Share via")
 
 Nectar is a share target for text, links, photos, videos and any file

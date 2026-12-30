@@ -22,6 +22,8 @@ import app.nectar.core.matrix.search.MessageSearch
 import app.nectar.core.matrix.search.SearchIndexFiles
 import app.nectar.core.matrix.honeycomb.Honeycomb
 import app.nectar.core.matrix.security.SecurityManager
+import app.nectar.core.matrix.settings.AccountDataSettings
+import app.nectar.core.matrix.settings.SettingsStore
 import app.nectar.core.matrix.timeline.ConversationTimeline
 import java.io.File
 import java.util.Collections
@@ -94,6 +96,9 @@ class MatrixSession private constructor(
 
     /** Honeycomb's API, on servers that run it: bridge logins from inside Nectar. */
     val honeycomb = Honeycomb(client, userId)
+
+    /** App settings kept in this account, for the person's other devices and Hive apps. */
+    val settings: SettingsStore = AccountDataSettings(client)
 
     private val bridges = BridgeLookup(client)
     private val pins = PinStore(client::accountData, client::setAccountData, scope)

@@ -5,7 +5,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import app.nectar.desktop.DesktopPrefs
+import app.nectar.desktop.ThemeMode
 
 // Same honey-amber brand colours as the Android app's fallback scheme.
 private val LightBrand = lightColorScheme(
@@ -31,8 +35,18 @@ private val DarkBrand = darkColorScheme(
     tertiary = Color(0xFFC0CC9A),
 )
 
-/** Follows the Windows light/dark app mode. */
+/** Follows the Windows light/dark app mode, unless the person picked one. */
+@Composable
+fun isNectarDark(): Boolean {
+    val settings by DesktopPrefs.general.collectAsState()
+    return when (settings.theme) {
+        ThemeMode.System -> isSystemInDarkTheme()
+        ThemeMode.Light -> false
+        ThemeMode.Dark -> true
+    }
+}
+
 @Composable
 fun NectarTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkBrand else LightBrand, content = content)
+    MaterialTheme(colorScheme = if (isNectarDark()) DarkBrand else LightBrand, content = content)
 }

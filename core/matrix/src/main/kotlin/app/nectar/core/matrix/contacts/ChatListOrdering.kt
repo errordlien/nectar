@@ -4,12 +4,16 @@ import java.text.Collator
 import java.util.Locale
 
 /** How the chat list is ordered. [Recent] is the SDK's own order. */
-enum class ChatListSort(val label: String) {
-    Recent("Recent"),
-    Unread("Unread first"),
-    NameAscending("Name A–Z"),
-    NameDescending("Name Z–A"),
-    Oldest("Oldest first"),
+enum class ChatListSort(
+    val label: String,
+    /** What it's called in synced settings, so it can't change. */
+    val id: String,
+) {
+    Recent("Recent", "recent"),
+    Unread("Unread first", "unread"),
+    NameAscending("Name A–Z", "nameAscending"),
+    NameDescending("Name Z–A", "nameDescending"),
+    Oldest("Oldest first", "oldest"),
     ;
 
     /** Every order except [Recent] needs the whole list loaded to be right. */

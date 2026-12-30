@@ -23,6 +23,7 @@ import app.nectar.core.matrix.accounts.AccountSlot
 import app.nectar.core.matrix.accounts.Accounts
 import app.nectar.core.matrix.net.PostQuantumTls
 import app.nectar.core.matrix.profiles.ProfileSwitcher
+import app.nectar.core.matrix.settings.syncSettings
 import app.nectar.desktop.ui.CallProblemDialog
 import app.nectar.desktop.ui.IncomingCallWindow
 import app.nectar.desktop.ui.LocalDesktopCalls
@@ -34,6 +35,7 @@ import app.nectar.desktop.ui.NectarTheme
 import java.awt.Desktop
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
+import java.io.File
 import java.net.URI
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -102,6 +104,7 @@ fun main() {
     }
     val profiles = ProfileSwitcher(accounts, DesktopPrefs::pendingProfile, DesktopPrefs::setPendingProfile)
     scope.launch { profiles.nameNewAccounts() }
+    scope.launch { accounts.syncSettings(DesktopPrefsSync(scope), File(dirs.data, "synced-settings.json")) }
     val notifier = DesktopNotifier(scope, accounts, profiles, dirs.data)
     val calls = DesktopCalls(scope, accounts, dirs.cache)
     val updates = DesktopUpdates.create(scope, dirs, notifier, calls)
