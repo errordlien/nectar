@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -21,6 +22,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -106,14 +108,21 @@ internal fun rememberPhoneCamera(
             left = false
             back = false
             tripRoom = from
+            PhoneCameraService.start(context, newest)
+            // The banner is a notification. Without those, say it once.
+            if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                Toast.makeText(context, "Go back when you're done. Your shots will be in the message box.", Toast.LENGTH_LONG).show()
+            }
             try {
                 launcher.launch(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
             } catch (e: ActivityNotFoundException) {
                 Log.w(TAG, "No camera app", e)
+                PhoneCameraService.stop(context)
                 tripRoom = null
                 onUnavailable()
             } catch (e: SecurityException) {
                 Log.w(TAG, "The camera app won't open for us", e)
+                PhoneCameraService.stop(context)
                 tripRoom = null
                 onUnavailable()
             }
@@ -126,11 +135,11 @@ private const val LOOKS = 10
 private const val LOOK_AGAIN_MS = 1_000L
 
 /** What camera apps saved to the gallery. */
-private object CameraRoll {
+internal object CameraRoll {
 
     class Shot(val id: Long, val uri: Uri)
 
-    private val gallery: Uri = MediaStore.Files.getContentUri("external")
+    val gallery: Uri = MediaStore.Files.getContentUri("external")
     private const val IS_MEDIA =
         "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE}, ${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO})"
 
