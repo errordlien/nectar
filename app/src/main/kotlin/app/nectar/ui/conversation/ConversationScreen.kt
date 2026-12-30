@@ -1565,16 +1565,17 @@ private fun Composer(
     var pickingMedia by rememberSaveable { mutableStateOf(false) }
     var cameraOpen by rememberSaveable { mutableStateOf(false) }
     val openPhoneCamera = rememberPhoneCamera(ready = enabled, room = room, onTaken = { onAttach(it, null, null) })
-    // The phone's own camera app has all its features, but its shots only reach
-    // Nectar through the gallery. Without access to that, Nectar's camera steps in.
-    fun openCamera() {
+    // The phone's own camera app has more features, but no way to say "done", and
+    // its shots only reach Nectar through the gallery. So it's a button in ours.
+    fun openCamera(phones: Boolean = false) {
         pickingMedia = false
-        if (PhotoAccess.of(context) == PhotoAccess.All) openPhoneCamera { cameraOpen = true } else cameraOpen = true
+        cameraOpen = !phones
+        if (phones) openPhoneCamera { notice = "There's no camera app on this phone that Nectar can open." }
     }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         // Only the live preview and Nectar's own camera need this.
         if (granted || PhotoAccess.of(context) == PhotoAccess.All) {
-            openCamera()
+            openCamera(phones = !granted)
         } else {
             pickingMedia = false
             notice = "Nectar needs camera access for this. You can allow it in Android's settings, under Apps > Nectar > Permissions."
@@ -1583,7 +1584,21 @@ private fun Composer(
     if (cameraOpen) {
         // Access can be taken away while Nectar is in the background.
         if (isGranted(context, Manifest.permission.CAMERA)) {
-            CameraScreen(target = captureTarget, onError = { notice = it }, onDismiss = { cameraOpen = false })
+            CameraScreen(
+                target = captureTarget,
+                onPicked = { uris -> uris.forEach { onAttach(it, null, null) } },
+                onGallery = {
+                    cameraOpen = false
+                    pickingMedia = true
+                },
+                onPhoneCamera = if (PhotoAccess.of(context) == PhotoAccess.All) {
+                    { openCamera(phones = true) }
+                } else {
+                    null
+                },
+                onError = { notice = it },
+                onDismiss = { cameraOpen = false },
+            )
         } else {
             LaunchedEffect(Unit) { cameraOpen = false }
         }

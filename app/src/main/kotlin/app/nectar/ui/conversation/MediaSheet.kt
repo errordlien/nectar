@@ -127,9 +127,9 @@ internal fun MediaSheet(
                         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 when {
-                                    access == PhotoAccess.Some -> "Only the photos you've allowed are shown. Allow all to use your phone's own camera app here."
+                                    access == PhotoAccess.Some -> "Only the photos you've allowed are shown."
                                     refused -> "Nectar can't see your photos. You can allow it in Android's settings, or use Browse all."
-                                    else -> "Allow all photos to see your latest ones here and use your phone's own camera app."
+                                    else -> "Allow all photos to see your latest ones here and in the camera."
                                 },
                                 Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -175,7 +175,7 @@ private fun CameraTile(allowed: Boolean, onClick: () -> Unit) {
 
 /** [position] is its place among the chosen ones, or -1. */
 @Composable
-private fun MediaTile(media: RecentMedia, position: Int, onToggle: () -> Unit) {
+internal fun MediaTile(media: RecentMedia, position: Int, modifier: Modifier = Modifier, onToggle: () -> Unit) {
     val resolver = LocalContext.current.contentResolver
     val thumbnail by produceState<ImageBitmap?>(null, media.uri) {
         value = withContext(thumbnailLoading) { runCatching { media.thumbnail(resolver)?.asImageBitmap() }.getOrNull() }
@@ -183,7 +183,7 @@ private fun MediaTile(media: RecentMedia, position: Int, onToggle: () -> Unit) {
     val chosen = position >= 0
     val description = if (media.isVideo) "Video" else "Photo"
     Box(
-        Modifier
+        modifier
             .aspectRatio(1f)
             .clip(TileShape)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
@@ -257,7 +257,7 @@ internal enum class PhotoAccess {
 }
 
 /** A photo or video in the phone's gallery. */
-private class RecentMedia(private val id: Long, val isVideo: Boolean, val durationMillis: Long?) {
+internal class RecentMedia(private val id: Long, val isVideo: Boolean, val durationMillis: Long?) {
     val uri: Uri = ContentUris.withAppendedId(
         if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
         id,
