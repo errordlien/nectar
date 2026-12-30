@@ -485,6 +485,8 @@ preview until Send, and the text typed with them becomes the caption
   videos, and can refuse HDR10. Opened normally it returns nothing, so on the
   way back Nectar attaches what's new in the gallery's DCIM folder, leaving out
   screenshots and raw files. The shots stay in the gallery, and go out as shot.
+  `PhoneCameraService` shows a "Back to Nectar" banner when the camera opens and
+  after each shot, since the camera app has no "done" button in this mode.
 - **Nectar's own camera (Android):** `ui/conversation/CameraScreen` steps in
   without full photo access, or without a camera app. Videos are 8-bit SDR at
   up to 1080p. Its shots go to Nectar's cache, not the gallery, and carry no

@@ -28,6 +28,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- The "Back to Nectar" banner over the phone's camera app. Granted without asking. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Ring for incoming calls, full screen over the lock screen. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
@@ -157,6 +159,14 @@
             android:name=".calls.matrix.MatrixCallService"
             android:exported="false"
             android:foregroundServiceType="microphone|camera|mediaProjection" />
+        <service
+            android:name=".ui.conversation.PhoneCameraService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="While the camera app is open for a chat, counts new shots and shows the way back" />
+        </service>
         <receiver
             android:name=".calls.CallActionReceiver"
             android:exported="false" />

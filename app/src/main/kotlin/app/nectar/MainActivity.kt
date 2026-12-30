@@ -22,6 +22,7 @@ import app.nectar.lock.LockableActivity
 import app.nectar.share.IncomingShares
 import app.nectar.ui.NectarApp
 import app.nectar.ui.NectarTheme
+import app.nectar.ui.conversation.PhoneCameraService
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity(), LockableActivity {
@@ -63,6 +64,12 @@ class MainActivity : ComponentActivity(), LockableActivity {
         if (requestCode >= 0) (application as NectarApplication).appLock.onLaunchForResult()
         @Suppress("DEPRECATION")
         super.startActivityForResult(intent, requestCode, options)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Back from the camera, so its "Back to Nectar" banner has done its job.
+        PhoneCameraService.stop(this)
     }
 
     // launchMode="singleTask": the OAuth redirect comes back to this instance.
