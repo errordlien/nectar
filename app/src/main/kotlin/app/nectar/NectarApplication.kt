@@ -20,9 +20,11 @@ import app.nectar.core.matrix.accounts.Accounts
 import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.core.matrix.net.PostQuantumTls
 import app.nectar.core.matrix.profiles.ProfileSwitcher
+import app.nectar.core.matrix.settings.syncSettings
 import app.nectar.lock.AppLock
 import app.nectar.lock.LockableActivity
 import app.nectar.prefs.AppPrefs
+import app.nectar.prefs.PrefsSync
 import app.nectar.push.BridgeAlertNotifier
 import app.nectar.push.GooglePush
 import app.nectar.push.MessageNotifier
@@ -243,6 +245,7 @@ class NectarApplication : Application() {
             savePending = { slotId, pending -> saved.edit().putString("name:$slotId", pending).apply() },
         )
         appScope.launch { profiles.nameNewAccounts() }
+        appScope.launch(Dispatchers.Default) { accounts.syncSettings(PrefsSync(prefs, appScope), File(filesDir, "synced-settings.json")) }
         matrixCalls = MatrixCallController(appScope, accounts)
         callNotifier = CallNotifier(this, appScope, isInCall = { matrixCalls.current.value?.chat == it })
         messageNotifier = MessageNotifier(this, hideContent = { prefs.state.value.hidesNotificationText(appLock.isClosed) })

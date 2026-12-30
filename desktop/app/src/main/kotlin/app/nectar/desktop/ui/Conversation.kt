@@ -522,7 +522,9 @@ private fun Timeline(
             .collect { last -> if (!reachedStart && last >= reversed.size - 5) conversation.paginateBackwards() }
     }
     if (target == null) {
-        LaunchedEffect(conversation, entries.lastOrNull()?.key) { conversation.markAsRead() }
+        LaunchedEffect(conversation, entries.lastOrNull()?.key) {
+            conversation.markAsRead(public = DesktopPrefs.general.value.sendReadReceipts)
+        }
     } else {
         LaunchedEffect(conversation, entries.size, placed, reachedEnd) {
             if (!placed) return@LaunchedEffect
@@ -1198,7 +1200,7 @@ private fun Composer(
 
     /** What's typed and who's mentioned in it, with a last emoticon that never got the space that converts it. */
     fun outgoing(): MentionText =
-        MentionDraft(mentions.current).apply { if (DesktopPrefs.autoEmoji) sync(Emoticons.finish(draft.text)) }.current.trimmed()
+        MentionDraft(mentions.current).apply { if (DesktopPrefs.general.value.autoEmoji) sync(Emoticons.finish(draft.text)) }.current.trimmed()
     var error by remember(chatKey) { mutableStateOf<String?>(null) }
     var scheduling by remember(chatKey) { mutableStateOf(false) }
     var addMenu by remember(chatKey) { mutableStateOf(false) }
@@ -1373,7 +1375,7 @@ private fun Composer(
                 onValueChange = { v ->
                     // ":P " becomes "😛 " once the space is typed (only when text was added at the cursor).
                     val typed = v.text.length > draft.text.length && v.selection.collapsed
-                    draft = (if (typed && DesktopPrefs.autoEmoji) Emoticons.afterTyping(v.text, v.selection.start) else null)
+                    draft = (if (typed && DesktopPrefs.general.value.autoEmoji) Emoticons.afterTyping(v.text, v.selection.start) else null)
                         ?.let { (t, c) -> v.copy(text = t, selection = TextRange(c)) } ?: v
                     mentions.sync(draft.text, draft.selection.end)
                     error = null

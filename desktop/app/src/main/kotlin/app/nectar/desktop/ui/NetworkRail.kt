@@ -84,6 +84,7 @@ fun NetworkRail(
     onEncryptStorage: (() -> Unit)?,
     onShowNotifications: () -> Unit,
     onShowSettings: () -> Unit,
+    onShowGeneral: () -> Unit,
     /** Null when the server doesn't run Honeycomb. */
     onShowBridges: (() -> Unit)?,
     onShowUpdates: () -> Unit,
@@ -148,6 +149,7 @@ fun NetworkRail(
                     onEncryptStorage?.let { encrypt ->
                         DropdownMenuItem(text = { Text("Encrypt messages on this PC") }, onClick = { menu = false; encrypt() })
                     }
+                    DropdownMenuItem(text = { Text("General") }, onClick = { menu = false; onShowGeneral() })
                     DropdownMenuItem(text = { Text("Notifications") }, onClick = { menu = false; onShowNotifications() })
                     DropdownMenuItem(text = { Text("Sending, emoji and GIFs") }, onClick = { menu = false; onShowSettings() })
                     onShowBridges?.let { show -> DropdownMenuItem(text = { Text("Bridges") }, onClick = { menu = false; show() }) }

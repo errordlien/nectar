@@ -1,7 +1,6 @@
 package app.nectar.desktop.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,7 +62,7 @@ fun CallButtons(session: MatrixSession, item: ChatListItem) {
     val calls = LocalDesktopCalls.current ?: return
     val room = remember(item) { MatrixCalls.roomFor(item, session.userId) } ?: return
     val current by calls.current.collectAsState()
-    val dark = isSystemInDarkTheme()
+    val dark = isNectarDark()
     if (current?.isFor(session.userId, room.roomId) == true) return // The banner has "Hang up".
     RailTooltip("Voice call") {
         IconButton(onClick = { calls.start(room.roomId, video = false, dark = dark) }) { Icon(Icons.Default.Call, "Voice call") }
@@ -140,7 +139,7 @@ fun CallBanner(session: MatrixSession, item: ChatListItem, chatHidden: Boolean, 
     val ongoing by remember(session, roomId) {
         session.matrixCalls.callIn(roomId).catch { emit(RoomCall.None) }
     }.collectAsState(RoomCall.None)
-    val dark = isSystemInDarkTheme()
+    val dark = isNectarDark()
     val mine = current?.takeIf { it.isFor(session.userId, roomId) }
     if (mine == null && !ongoing.active) return
     val people = ongoing.participants.distinct().size
@@ -166,7 +165,7 @@ fun CallBanner(session: MatrixSession, item: ChatListItem, chatHidden: Boolean, 
 @Composable
 fun CallProblemDialog(calls: DesktopCalls) {
     val problem by calls.problem.collectAsState()
-    val dark = isSystemInDarkTheme()
+    val dark = isNectarDark()
     when (val p = problem) {
         null -> Unit
         is CallProblem.Message -> AlertDialog(
@@ -203,7 +202,7 @@ fun IncomingCallWindow(calls: DesktopCalls, icon: Painter, onAnswered: (ChatKey)
         state = rememberWindowState(size = DpSize(420.dp, 220.dp), position = WindowPosition(Alignment.BottomEnd)),
     ) {
         NectarTheme {
-            val dark = isSystemInDarkTheme()
+            val dark = isNectarDark()
             fun answer(video: Boolean) {
                 calls.answer(ring, video, dark)
                 onAnswered(ChatKey(ring.accountId, ring.roomId))

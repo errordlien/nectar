@@ -58,6 +58,7 @@ import java.io.File
 import kotlinx.coroutines.delay
 import app.nectar.core.matrix.security.DeviceTrust
 import app.nectar.core.matrix.security.VerificationStep
+import app.nectar.core.matrix.settings.forSettings
 
 @Composable
 fun NectarDesktopApp(
@@ -72,6 +73,10 @@ fun NectarDesktopApp(
     onTestNotification: () -> Boolean,
 ) {
     val slot by accounts.current.collectAsState()
+    val slots by accounts.slots.collectAsState()
+    val settingsSlot by remember(accounts) { accounts.forSettings }.collectAsState(null)
+    // Worth naming only when there's a choice.
+    val settingsAccount = settingsSlot?.userId?.takeIf { slots.size > 1 }
     // Nothing on screen may carry over from one account to another.
     key(slot.id) {
         val controller = slot.controller
@@ -105,7 +110,7 @@ fun NectarDesktopApp(
                                 key(profile.id) {
                                     SignedIn(
                                         s, current, profile.id, controller, profiles, shortcuts, onVisibleChatsChanged,
-                                        openRequests, onOpenRequestHandled, onOpenChat, notificationsSupported, onTestNotification,
+                                        openRequests, onOpenRequestHandled, onOpenChat, notificationsSupported, onTestNotification, settingsAccount,
                                     )
                                 }
                             }
@@ -141,6 +146,7 @@ private fun SignedIn(
     onOpenChat: (ChatKey) -> Unit,
     notificationsSupported: Boolean,
     onTestNotification: () -> Boolean,
+    settingsAccount: String?,
 ) {
     var selected by remember(session) { mutableStateOf<ChatListItem?>(null) }
     /** A found message [selected] is open at, instead of at its latest messages. */
@@ -155,6 +161,7 @@ private fun SignedIn(
     var showShortcuts by remember { mutableStateOf(false) }
     var showNotifications by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showGeneral by remember { mutableStateOf(false) }
     var showUpdates by remember { mutableStateOf(false) }
     var showBridges by remember { mutableStateOf(false) }
     val profileEntries by profiles.entries.collectAsState(emptyList())
@@ -291,6 +298,7 @@ private fun SignedIn(
                 onEncryptStorage = if (session.storageEncrypted) null else ({ showEncrypt = true }),
                 onShowNotifications = { showNotifications = true },
                 onShowSettings = { showSettings = true },
+                onShowGeneral = { showGeneral = true },
                 onShowBridges = if (honeycomb != null) ({ showBridges = true }) else null,
                 onShowUpdates = { showUpdates = true },
                 onSignOut = { controller.logout() },
@@ -411,6 +419,7 @@ private fun SignedIn(
     if (showNotifications) {
         NotificationsDialog(supported = notificationsSupported, onTest = onTestNotification, onDismiss = { showNotifications = false })
     }
+    if (showGeneral) GeneralSettingsDialog(settingsAccount, onDismiss = { showGeneral = false })
     if (showSettings) SendingSettingsDialog(onDismiss = { showSettings = false })
     if (showUpdates) UpdatesDialog(onDismiss = { showUpdates = false })
     if (showBridges) BridgesDialog(session, onDismiss = { showBridges = false })

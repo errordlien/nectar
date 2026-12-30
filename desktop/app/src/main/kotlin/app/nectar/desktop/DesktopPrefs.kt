@@ -1,6 +1,9 @@
 package app.nectar.desktop
 
 import java.util.prefs.Preferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Small per-user settings (the Windows registry under HKCU\Software\JavaSoft\Prefs). */
 object DesktopPrefs {
@@ -27,15 +30,34 @@ object DesktopPrefs {
     /** The key GIF search uses, or null when there isn't one. */
     val klipyKey: String? get() = klipyKeyOverride ?: bundledKlipyKey
 
-    /** Turn typed emoticons like :P or :) into emoji in the composer. On unless turned off. */
-    var autoEmoji: Boolean
-        get() = runCatching { prefs.getBoolean(KEY_AUTO_EMOJI, true) }.getOrDefault(true)
-        set(value) {
-            runCatching {
-                prefs.putBoolean(KEY_AUTO_EMOJI, value)
-                prefs.flush()
-            }
+    private val _general by lazy { MutableStateFlow(readGeneral()) }
+
+    /** The settings with a switch or choice of their own. */
+    val general: StateFlow<GeneralSettings> get() = _general.asStateFlow()
+
+    /** Returns the settings as they are then. */
+    @Synchronized
+    fun update(change: (GeneralSettings) -> GeneralSettings): GeneralSettings {
+        val next = change(_general.value)
+        runCatching {
+            prefs.putBoolean(KEY_SYNC, next.syncSettings)
+            prefs.put(KEY_THEME, next.theme.id)
+            prefs.putBoolean(KEY_AUTO_EMOJI, next.autoEmoji)
+            prefs.putBoolean(KEY_READ_RECEIPTS, next.sendReadReceipts)
+            prefs.flush()
         }
+        _general.value = next
+        return next
+    }
+
+    private fun readGeneral() = runCatching {
+        GeneralSettings(
+            syncSettings = prefs.getBoolean(KEY_SYNC, true),
+            theme = ThemeMode.of(prefs.get(KEY_THEME, null)),
+            autoEmoji = prefs.getBoolean(KEY_AUTO_EMOJI, true),
+            sendReadReceipts = prefs.getBoolean(KEY_READ_RECEIPTS, true),
+        )
+    }.getOrDefault(GeneralSettings())
 
     /** The account that was on screen last, by slot. */
     var currentAccount: String?
@@ -59,4 +81,7 @@ object DesktopPrefs {
     private const val KEY_PROFILE = "profile_name_"
     private const val KEY_KLIPY = "klipy_key"
     private const val KEY_AUTO_EMOJI = "auto_emoji"
+    private const val KEY_SYNC = "sync_settings"
+    private const val KEY_THEME = "theme"
+    private const val KEY_READ_RECEIPTS = "send_read_receipts"
 }

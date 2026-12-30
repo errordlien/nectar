@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.EmojiEmotions
@@ -63,8 +64,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.compose.runtime.produceState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.nectar.NectarApplication
 import app.nectar.core.matrix.AppState
 import app.nectar.core.matrix.MatrixSession
+import app.nectar.core.matrix.settings.forSettings
 import app.nectar.lock.AppLockSettings
 import app.nectar.prefs.AppPrefs
 import app.nectar.prefs.ThemeMode
@@ -102,6 +105,12 @@ fun SettingsScreen(
     val runner = rememberActionRunner()
     // Only servers that run Honeycomb get the Bridges row.
     val honeycomb by produceState<String?>(null, session) { value = session.honeycomb.discover() }
+
+    // Worth naming only when there's a choice.
+    val accounts = (context.applicationContext as NectarApplication).accounts
+    val slots by accounts.slots.collectAsStateWithLifecycle()
+    val settingsSlot by remember(accounts) { accounts.forSettings }.collectAsStateWithLifecycle(null)
+    val settingsAccount = settingsSlot?.userId?.takeIf { slots.size > 1 }
 
     var editingName by remember { mutableStateOf(false) }
     var pickingTheme by remember { mutableStateOf(false) }
@@ -245,6 +254,13 @@ fun SettingsScreen(
                 "Switch, add or change profiles, and pick the bridges each one shows",
                 onClick = onOpenProfiles,
             )
+            SwitchRow(
+                Icons.Outlined.Devices,
+                "Sync settings",
+                "Keep the theme, chat and privacy settings the same in your other Hive apps, through " +
+                    "${settingsAccount?.let { "$it's" } ?: "your"} Matrix account. App lock and other settings for this phone stay here.",
+                prefs.syncSettings,
+            ) { v -> prefsStore.update { it.copy(syncSettings = v) } }
             SettingsRow(Icons.Outlined.Notifications, "Notifications", "Push via Google, or a UnifiedPush app", onClick = onOpenNotifications)
             SettingsRow(
                 Icons.Outlined.Security,

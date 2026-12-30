@@ -3,12 +3,16 @@ package app.nectar.prefs
 import android.content.Context
 import android.content.SharedPreferences
 import app.nectar.core.matrix.contacts.ChatListSort
+import app.nectar.core.matrix.settings.SettingName
 import app.nectar.lock.LockAfter
+import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeMode { System, Light, Dark }
+
+private val ThemeMode.id: String get() = name.lowercase(Locale.ROOT)
 
 /** Whether message notifications say what the message is. */
 enum class NotificationText(val label: String) {
@@ -17,8 +21,13 @@ enum class NotificationText(val label: String) {
     AlwaysHide("Always hide"),
 }
 
-/** App-wide, per-device settings. Not synced: they're about this phone. */
+/**
+ * App-wide settings. Those in [synced] follow the person's Matrix account. The
+ * others are about this phone, or protect from the server that syncing goes through.
+ */
 data class Prefs(
+    /** Keep the settings in [synced] the same on the person's other devices. */
+    val syncSettings: Boolean = true,
     val theme: ThemeMode = ThemeMode.System,
     /** Signal-style screen security: hides content in recents and blocks screenshots. */
     val screenSecurity: Boolean = false,
@@ -47,15 +56,54 @@ data class Prefs(
         NotificationText.AlwaysShow -> false
         NotificationText.AlwaysHide -> true
     }
+
+    /** What syncs, as in the shared format. Null is the default. */
+    fun synced(): Map<SettingName, Any?> {
+        val default = Prefs()
+        fun <T> changed(of: (Prefs) -> T, id: (T) -> Any? = { it }): Any? = of(this).takeIf { it != of(default) }?.let(id)
+        return mapOf(
+            SettingName.THEME to changed({ it.theme }) { it.id },
+            SettingName.READ_RECEIPTS to changed({ it.sendReadReceipts }),
+            SettingName.TYPING to changed({ it.sendTypingNotifications }),
+            SettingName.LINK_PREVIEWS to changed({ it.showLinkPreviews }),
+            SettingName.AUTO_EMOJI to changed({ it.autoEmoji }),
+            SettingName.GROUP_CONTACTS to changed({ it.mergeContactsInChatList }),
+            SettingName.CHAT_SORT to changed({ it.chatListSort }) { it.id },
+            SettingName.TRANSLATE_TO to translateTo,
+        )
+    }
+
+    /** With a setting changed on another device. What can't be used becomes the default. */
+    fun with(name: SettingName, value: Any?, languages: Collection<String>): Prefs {
+        val default = Prefs()
+        return when (name) {
+            SettingName.THEME -> copy(theme = ThemeMode.entries.firstOrNull { it.id == value } ?: default.theme)
+            SettingName.READ_RECEIPTS -> copy(sendReadReceipts = value as? Boolean ?: default.sendReadReceipts)
+            SettingName.TYPING -> copy(sendTypingNotifications = value as? Boolean ?: default.sendTypingNotifications)
+            SettingName.LINK_PREVIEWS -> {
+                val on = value as? Boolean ?: default.showLinkPreviews
+                // The server could have turned this on itself. That mustn't show it the links in encrypted chats.
+                copy(showLinkPreviews = on, previewsInEncryptedChats = previewsInEncryptedChats && (showLinkPreviews || !on))
+            }
+            SettingName.AUTO_EMOJI -> copy(autoEmoji = value as? Boolean ?: default.autoEmoji)
+            SettingName.GROUP_CONTACTS -> copy(mergeContactsInChatList = value as? Boolean ?: default.mergeContactsInChatList)
+            SettingName.CHAT_SORT -> copy(chatListSort = ChatListSort.entries.firstOrNull { it.id == value } ?: default.chatListSort)
+            SettingName.TRANSLATE_TO -> copy(translateTo = (value as? String)?.takeIf { it in languages })
+            else -> this
+        }
+    }
 }
 
 class AppPrefs private constructor(private val sp: SharedPreferences) {
     private val _state = MutableStateFlow(read())
     val state: StateFlow<Prefs> = _state.asStateFlow()
 
-    fun update(change: (Prefs) -> Prefs) {
+    /** Returns the settings as they are then. */
+    @Synchronized
+    fun update(change: (Prefs) -> Prefs): Prefs {
         val next = change(_state.value)
         sp.edit()
+            .putBoolean(SYNC, next.syncSettings)
             .putString(THEME, next.theme.name)
             .putBoolean(SCREEN_SECURITY, next.screenSecurity)
             .putBoolean(APP_LOCK, next.appLock)
@@ -71,9 +119,11 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
             .putString(TRANSLATE_TO, next.translateTo)
             .apply()
         _state.value = next
+        return next
     }
 
     private fun read() = Prefs(
+        syncSettings = sp.getBoolean(SYNC, true),
         theme = runCatching { ThemeMode.valueOf(sp.getString(THEME, null) ?: "") }.getOrDefault(ThemeMode.System),
         screenSecurity = sp.getBoolean(SCREEN_SECURITY, false),
         appLock = sp.getBoolean(APP_LOCK, false),
@@ -92,6 +142,7 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
     )
 
     companion object {
+        private const val SYNC = "sync_settings"
         private const val THEME = "theme"
         private const val SCREEN_SECURITY = "screen_security"
         private const val APP_LOCK = "app_lock"
