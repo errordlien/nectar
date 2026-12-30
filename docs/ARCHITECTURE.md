@@ -488,19 +488,21 @@ preview until Send, and the text typed with them becomes the caption
   first, then the phone's 300 newest photos and videos. Photo access is
   optional and asked for from the sheet; "Browse all" is Android's own picker,
   which needs none.
-- **Camera (Android):** the sheet's first card is a live preview (CameraX).
-  Tapping it opens the phone's own camera app (`ui/conversation/PhoneCamera`)
-  as the home screen would, so all its modes, 4K and HDR work. Asking it for a
-  single capture (`ACTION_IMAGE_CAPTURE`) doesn't: that takes either photos or
-  videos, and can refuse HDR10. Opened normally it returns nothing, so on the
-  way back Nectar attaches what's new in the gallery's DCIM folder, leaving out
-  screenshots and raw files. The shots stay in the gallery, and go out as shot.
-  `PhoneCameraService` shows a "Back to Nectar" banner when the camera opens and
-  after each shot, since the camera app has no "done" button in this mode.
-- **Nectar's own camera (Android):** `ui/conversation/CameraScreen` steps in
-  without full photo access, or without a camera app. Videos are 8-bit SDR at
-  up to 1080p. Its shots go to Nectar's cache, not the gallery, and carry no
-  location. A recording cut short by leaving Nectar or by the app lock is kept.
+- **Camera (Android):** the sheet's first card is a live preview; tapping it
+  opens Nectar's own camera (`ui/conversation/CameraScreen`, CameraX), laid out
+  like WhatsApp's: newest photos above the shutter, gallery and switch camera
+  beside it, Video and Photo below. Videos are 8-bit SDR at up to 1080p. Shots
+  go to Nectar's cache, not the gallery, and carry no location. A recording cut
+  short by leaving Nectar or by the app lock is kept.
+- **The phone's camera app (Android):** a button in Nectar's camera opens it
+  (`ui/conversation/PhoneCamera`) as the home screen would, so night mode, 4K
+  and HDR work. Asking it for a single capture (`ACTION_IMAGE_CAPTURE`) doesn't:
+  that takes either photos or videos, and can refuse HDR10. Opened normally it
+  returns nothing, so on the way back Nectar attaches what's new in the
+  gallery's DCIM folder, leaving out screenshots and raw files. It has no "done"
+  button for us, so `PhoneCameraService` shows a "Back to Nectar" banner; Android
+  hides that after a few seconds, which is why this isn't the default. It needs
+  full photo access.
 - **Turned photos (Android):** `ui/media/ImageOrientation` applies EXIF
   orientation, which `BitmapFactory` ignores, to everything Nectar draws and
   to the size sent with a photo.

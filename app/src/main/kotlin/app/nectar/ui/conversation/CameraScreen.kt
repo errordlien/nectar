@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.text.format.DateUtils
 import android.util.Log
 import androidx.activity.compose.LocalActivity
@@ -33,9 +34,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,6 +50,9 @@ import androidx.compose.material.icons.outlined.Cameraswitch
 import androidx.compose.material.icons.outlined.FlashAuto
 import androidx.compose.material.icons.outlined.FlashOff
 import androidx.compose.material.icons.outlined.FlashOn
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -57,6 +66,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -81,14 +91,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Takes a finished photo or video and its type. */
 internal typealias CaptureTarget = (file: File, type: String) -> Unit
 
 /**
- * Nectar's own camera, for when the phone's ([rememberPhoneCamera]) can't be
- * used. Over the whole screen: a photo or a video, then back
- * to the chat with it waiting in the message box. Needs the CAMERA permission.
+ * Nectar's own camera, over the whole screen: a photo or a video, then back
+ * to the chat with it waiting in the message box. Laid out like WhatsApp's,
+ * with the newest photos above the shutter. Needs the CAMERA permission.
  *
  * Videos are recorded in ordinary (8-bit SDR) colour, which every network and
  * phone can play, whatever the phone's camera app is set to.
@@ -97,6 +109,12 @@ internal typealias CaptureTarget = (file: File, type: String) -> Unit
 internal fun CameraScreen(
     /** The chat this goes to, asked when a capture starts so switching chats meanwhile can't redirect it. Null if none is open. */
     target: () -> CaptureTarget?,
+    /** Puts photos and videos from the strip in the message box, in the order they were tapped. */
+    onPicked: (List<Uri>) -> Unit,
+    /** Opens the rest of the gallery instead. */
+    onGallery: () -> Unit,
+    /** Opens the phone's own camera app instead, for night mode, 4K and the like. Null if it can't be used. */
+    onPhoneCamera: (() -> Unit)?,
     onError: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -122,6 +140,16 @@ internal fun CameraScreen(
     LaunchedEffect(isFront) { controller.cameraSelector = lens(isFront) }
     LaunchedEffect(flash) { controller.imageCaptureFlashMode = flash }
     LaunchedEffect(torch, isFront, isVideo) { controller.enableTorch(torch && isVideo && !isFront) }
+
+    val recent by produceState(emptyList<RecentMedia>()) {
+        if (PhotoAccess.of(context) == PhotoAccess.None) return@produceState
+        value = withContext(Dispatchers.IO) { runCatching { RecentMedia.load(context.contentResolver) }.getOrDefault(emptyList()) }
+    }
+    var chosen by remember { mutableStateOf(listOf<Uri>()) }
+    fun addChosen() {
+        if (chosen.isNotEmpty()) onPicked(chosen)
+        chosen = emptyList()
+    }
 
     // Turning the phone would restart the screen and cut the video short.
     val activity = LocalActivity.current
@@ -226,6 +254,10 @@ internal fun CameraScreen(
                         )
                         Spacer(Modifier.weight(1f))
                     }
+                    if (!isRecording && onPhoneCamera != null) {
+                        RoundButton({ Icon(Icons.Outlined.PhotoCamera, "Open your phone's camera app", tint = Color.White) }, enabled = !saving, onClick = onPhoneCamera)
+                        Spacer(Modifier.width(12.dp))
+                    }
                     if (!isFront) {
                         val on = if (isVideo) torch else flash != ImageCapture.FLASH_MODE_OFF
                         val automatic = !isVideo && flash == ImageCapture.FLASH_MODE_AUTO
@@ -261,23 +293,53 @@ internal fun CameraScreen(
                         textAlign = TextAlign.Center,
                     )
                 }
-                if (!isRecording) {
-                    Row(Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ModeChip("Photo", selected = !isVideo, enabled = !saving) { isVideo = false }
-                        ModeChip("Video", selected = isVideo, enabled = !saving) {
-                            isVideo = true
-                            if (!hasMic) askForMic.launch(Manifest.permission.RECORD_AUDIO)
+                if (!isRecording && recent.isNotEmpty()) {
+                    LazyRow(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(recent, key = { it.uri.toString() }) { media ->
+                            MediaTile(media, chosen.indexOf(media.uri), Modifier.height(72.dp)) {
+                                if (!saving) chosen = if (media.uri in chosen) chosen - media.uri else chosen + media.uri
+                            }
                         }
                     }
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(Modifier.weight(1f))
-                    Shutter(isVideo, isRecording, saving) {
-                        if (isRecording) stopVideo() else if (isVideo) startVideo() else takePhoto()
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (!isRecording) {
+                            RoundButton({ Icon(Icons.Outlined.Image, "Gallery", tint = Color.White) }, enabled = !saving, onClick = onGallery)
+                        }
                     }
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Shutter(isVideo, isRecording, saving) {
+                        if (isRecording) {
+                            stopVideo()
+                        } else {
+                            // Taking one more doesn't drop what's picked already.
+                            addChosen()
+                            if (isVideo) startVideo() else takePhoto()
+                        }
+                    }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                         if (!isRecording && hasLens(context, front = true) && hasLens(context, front = false)) {
                             RoundButton({ Icon(Icons.Outlined.Cameraswitch, "Switch camera", tint = Color.White) }, enabled = !saving) { isFront = !isFront }
+                        }
+                    }
+                }
+                // Keeps its height, so the shutter doesn't jump when recording starts.
+                Box(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                    when {
+                        isRecording -> Unit
+                        chosen.isNotEmpty() -> Button(
+                            onClick = {
+                                addChosen()
+                                onDismiss()
+                            },
+                            enabled = !saving,
+                        ) { Text("Add ${chosen.size}") }
+                        else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ModeChip("Video", selected = isVideo, enabled = !saving) {
+                                isVideo = true
+                                if (!hasMic) askForMic.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                            ModeChip("Photo", selected = !isVideo, enabled = !saving) { isVideo = false }
                         }
                     }
                 }
