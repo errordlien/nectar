@@ -81,4 +81,16 @@ class PushPayloadTest {
         assertEquals("m1abc", PushPayload.fromData(mapOf("event_id" to "\$e", "room_id" to "!r", "nectar_account" to "m1abc"))!!.slotId)
         assertNull(PushPayload.fromData(mapOf("event_id" to "\$e", "room_id" to "!r"))!!.slotId)
     }
+
+    @Test
+    fun `another device asks to be verified`() {
+        val body = """{"notification":{"prio":"high","devices":[{"app_id":"a","pushkey":"k",
+            "data":{"default_payload":{"nectar_account":"m1abc","nectar_wake":"verify"}}}]}}"""
+        for (payload in listOf(PushPayload.parse(body)!!, PushPayload.fromData(mapOf("nectar_account" to "m1abc", "nectar_wake" to "verify", "prio" to "high"))!!)) {
+            assertTrue(payload.wakesToVerify)
+            assertEquals("m1abc", payload.slotId)
+        }
+        assertFalse(PushPayload.fromData(mapOf("unread" to "1"))!!.wakesToVerify)
+        assertNull(PushPayload.fromData(mapOf("nectar_wake" to "something else")))
+    }
 }

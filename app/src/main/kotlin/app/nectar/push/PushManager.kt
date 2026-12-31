@@ -441,6 +441,10 @@ class PushManager(
             return
         }
         prefs.edit().putLong(KEY_LAST_PUSH_AT, System.currentTimeMillis()).apply()
+        if (payload.wakesToVerify) {
+            VerificationWorker.enqueue(context, payload.slotId)
+            return
+        }
         // Badge-only pushes (unread counts changing, e.g. read on another device or
         // by a bridge) never clear notifications: only a swipe or opening the chat does.
         if (payload.isBadgeOnly) return

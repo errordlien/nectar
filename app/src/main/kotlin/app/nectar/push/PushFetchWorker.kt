@@ -36,22 +36,7 @@ class PushFetchWorker(context: Context, params: WorkerParameters) : CoroutineWor
         return Result.success()
     }
 
-    /** Only used when expedited work runs as a foreground service (Android 11 and older). */
-    override suspend fun getForegroundInfo(): ForegroundInfo {
-        val nm = applicationContext.getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Checking for new messages", NotificationManager.IMPORTANCE_MIN),
-            )
-        }
-        val notification = NotificationCompat.Builder(applicationContext, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("Checking for new messages")
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .setOngoing(true)
-            .build()
-        return ForegroundInfo(NOTIFICATION_ID, notification)
-    }
+    override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo(applicationContext)
 
     companion object {
         private const val KEY_ROOM_ID = "room_id"
@@ -59,6 +44,23 @@ class PushFetchWorker(context: Context, params: WorkerParameters) : CoroutineWor
         private const val KEY_SLOT_ID = "slot_id"
         private const val CHANNEL = "push_fetch"
         private const val NOTIFICATION_ID = 4242
+
+        /** Only used when expedited work runs as a foreground service (Android 11 and older). */
+        fun foregroundInfo(context: Context): ForegroundInfo {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(CHANNEL, "Checking for new messages", NotificationManager.IMPORTANCE_MIN),
+                )
+            }
+            val notification = NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setContentTitle("Checking for new messages")
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setOngoing(true)
+                .build()
+            return ForegroundInfo(NOTIFICATION_ID, notification)
+        }
 
         /** Queues the fetch of one pushed event for one account. A repeat push for the same event is ignored. */
         fun enqueue(context: Context, slotId: String?, roomId: String, eventId: String) {

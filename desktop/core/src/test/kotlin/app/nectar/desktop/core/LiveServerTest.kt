@@ -4,6 +4,9 @@ import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.MatrixSessionManager
 import app.nectar.core.matrix.SessionStore
 import app.nectar.core.matrix.StoredSession
+import app.nectar.core.matrix.push.MatrixPush
+import app.nectar.core.matrix.push.PushGateway
+import app.nectar.core.matrix.push.PushPayload
 import app.nectar.core.matrix.scheduling.DeviceScheduler
 import app.nectar.core.matrix.security.DeviceTrust
 import app.nectar.core.matrix.security.VerificationStep
@@ -11,9 +14,13 @@ import app.nectar.core.matrix.timeline.ConversationTimeline
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.core.matrix.timeline.SendState
 import app.nectar.core.matrix.timeline.TimelineEntry
+import com.sun.net.httpserver.HttpServer
 import java.io.File
+import java.net.InetSocketAddress
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assume.assumeTrue
@@ -124,6 +131,51 @@ class LiveServerTest {
         pc.close()
     }
 
+    /**
+     * The same, but the phone gets pushes. The request itself wakes it, and is
+     * repeated by itself once the phone knows the PC. Then it's seen through.
+     */
+    @Test
+    fun verifyWithPhoneWokenByPush() = step("verify") {
+        val phone = Person("frank", "phone").signIn()
+        val pushes = MutableStateFlow(emptyList<PushPayload>())
+        val gateway = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext(PushGateway.NOTIFY_PATH) { call ->
+                PushPayload.parse(call.requestBody.readBytes().decodeToString())?.let { payload -> pushes.update { it + payload } }
+                val answer = """{"rejected":[]}""".toByteArray()
+                call.sendResponseHeaders(200, answer.size.toLong())
+                call.responseBody.use { it.write(answer) }
+            }
+            start()
+        }
+        try {
+            phone.push().registerPusher("phone", "http://127.0.0.1:${gateway.address.port}${PushGateway.NOTIFY_PATH}", "Phone", "en", slotId = "main")
+            delay(3_000)
+            phone.pause()
+            val pc = Person("frank", "pc").signIn()
+            waitFor("the push that the PC is there") { pushes.first { it.any(PushPayload::wakesToVerify) } }
+            // As if that one got lost.
+            pc.askToVerify()
+            waitFor("the push that the PC asks") { pushes.first { it.count(PushPayload::wakesToVerify) >= 2 } }
+            check(pushes.value.all { it.slotId == "main" }) { "Pushes: ${pushes.value}" }
+            phone.push().reconnect()
+            phone.waitForRequest()
+
+            val here = phone.session.security.verification
+            val there = pc.session.security.verification
+            here.accept()
+            val shown = listOf(here, there).map { flow -> waitFor("the emojis") { flow.step.first { it is VerificationStep.Compare } } }
+            check(shown[0] == shown[1]) { "Different emojis: $shown" }
+            here.confirm()
+            there.confirm()
+            waitFor("the PC to be verified") { pc.session.security.state.first { it.device == DeviceTrust.Verified } }
+            phone.close()
+            pc.close()
+        } finally {
+            gateway.stop(0)
+        }
+    }
+
     private suspend fun Person.askToVerify() {
         waitFor("$name's PC to know it isn't verified") {
             session.security.state.first { it.device == DeviceTrust.Unverified && it.hasOtherDevices == true }
@@ -218,6 +270,8 @@ class LiveServerTest {
             sync = client.syncService().withOfflineMode().finish()
             session = MatrixSession.start(client, sync, home.resolve("scheduled"), NoScheduler, manager.searchIndexFiles(), manager.storageEncrypted())
         }
+
+        fun push() = MatrixPush(client, sync)
 
         suspend fun pause() = sync.stop()
 
