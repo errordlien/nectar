@@ -51,6 +51,32 @@ internal object WidgetMessages {
     fun isReplyTo(message: String, requestId: String): Boolean =
         parse(message)?.let { it.has("response") && it.optString("requestId") == requestId } ?: false
 
+    /** A message from Nectar's own scripts in the page, as opposed to Element Call. */
+    fun ownMessage(message: String): JSONObject? = if (message.startsWith("{\"nectar\"")) parse(message) else null
+
+    class PrivateMessage(val sender: String, val content: JSONObject)
+
+    /** A private Matrix message of [type] that the SDK hands to the page. */
+    fun privateMessage(message: String, type: String): PrivateMessage? {
+        if (type !in message) return null
+        val json = parse(message)?.takeIf { it.optString("api") == "toWidget" && it.optString("action") == SEND_TO_DEVICE } ?: return null
+        val data = json.optJSONObject("data")?.takeIf { it.optString("type") == type } ?: return null
+        return PrivateMessage(data.optString("sender"), data.optJSONObject("content") ?: return null)
+    }
+
+    /**
+     * Asks the SDK to send a private Matrix message to one device, as if the
+     * page had. Put together by hand, because the SDK can't read `data` when it
+     * comes before `action`, and JSONObject keeps no order.
+     */
+    fun sendToDevice(widgetId: String, requestId: String, type: String, to: CallDevice, content: JSONObject): String {
+        val messages = JSONObject().put(to.userId, JSONObject().put(to.deviceId, content))
+        return """{"api":"fromWidget","action":"$SEND_TO_DEVICE","widgetId":${JSONObject.quote(widgetId)},""" +
+            """"requestId":${JSONObject.quote(requestId)},"data":{"type":${JSONObject.quote(type)},"messages":$messages}}"""
+    }
+
+    private const val SEND_TO_DEVICE = "send_to_device"
+
     private fun parse(message: String): JSONObject? = try {
         JSONObject(message)
     } catch (_: JSONException) {

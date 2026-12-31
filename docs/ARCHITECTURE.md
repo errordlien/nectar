@@ -356,6 +356,24 @@ Matrix rooms only; bridges can't carry calls.
   while the call's chat isn't open. A child window covers anything Compose
   draws, so dialogs and menus come from `ui/Overlays.kt`, which hides the call
   while one is open. Without WebView2 the page opens in an Edge app window.
+- **Drawing on and controlling a shared screen** (`ScreenSharing`, scripts in
+  `SharePage`). Element Call has neither, so Nectar adds its own layer over the
+  shared picture.
+  - *Who is who:* asking, allowing and stopping travel as encrypted
+    device-to-device messages (`io.github.errordlien.nectar.screen_share`), so
+    Matrix proves the sender. The sharer answers only people in the call.
+  - *Strokes and input* go over the call's LiveKit data channel, sealed with
+    AES-GCM under a key made for that one viewer, with a counter against
+    replays (`SharePackets`). Without that channel they go as device messages.
+  - *Consent:* only the sharing app can start control. One person at a time,
+    encrypted rooms only; it ends with the share, the call, or 12 seconds of
+    silence.
+  - *Windows* sends the input with `SendInput` (`desktop/webview`
+    `control.rs`), checks every spot against what is shared, and refuses
+    Nectar's own windows. `ShareWindows` is the always-on-top bar,
+    `DrawingOverlay` the see-through window; neither is in the shared picture.
+  - *Android* can draw and control, but not be controlled: that would need an
+    accessibility service. `SharedDrawings` shows strokes over other apps.
 - **Ringing** uses the same path as bridged calls. Declining tells the caller
   and your other devices; answering elsewhere stops the ring.
 - **If an app dies mid-call**, the homeserver removes it from the call through

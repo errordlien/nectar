@@ -99,15 +99,17 @@ runs:
     - name: Media and updater tests on Windows
       shell: bash
       run: ./gradlew -p desktop :media:test :update:test --stacktrace
-    - name: Test calls inside the window
+    - name: Test calls inside the window and shared screens
       shell: bash
       env:
         WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --use-fake-device-for-media-stream --auto-select-desktop-capture-source=Entire
       run: |
         export NECTAR_SDK_LIB_DIR="$(cygpath -w "$PWD/desktop/app/resources/windows-x64")"
         ./gradlew -p desktop :app:test --stacktrace
-        grep -q 'skipped="0" failures="0" errors="0"' desktop/app/build/test-results/test/*CallStageTest.xml \
-          || { echo "::error::The call test didn't run or failed"; exit 1; }
+        for test in CallStageTest ScreenControlTest; do
+          grep -q 'skipped="0" failures="0" errors="0"' desktop/app/build/test-results/test/*$test.xml \
+            || { echo "::error::$test didn't run or failed"; exit 1; }
+        done
     - name: Build in the GIF search key
       if: inputs.klipy-key != ''
       shell: bash

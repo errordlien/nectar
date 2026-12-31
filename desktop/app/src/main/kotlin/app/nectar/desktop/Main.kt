@@ -31,6 +31,7 @@ import app.nectar.desktop.ui.LocalUpdates
 import app.nectar.desktop.ui.MissingSdkScreen
 import app.nectar.desktop.ui.NectarDesktopApp
 import app.nectar.desktop.ui.OpenVideo
+import app.nectar.desktop.ui.ShareWindows
 import app.nectar.desktop.ui.ShortcutRouter
 import app.nectar.desktop.ui.NectarTheme
 import java.awt.Desktop
@@ -198,5 +199,6 @@ fun main() {
             visible = true
             bringToFront = true
         })
+        ShareWindows(calls, icon)
     }
 }

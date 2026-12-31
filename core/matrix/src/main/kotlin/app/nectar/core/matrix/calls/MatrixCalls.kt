@@ -3,18 +3,23 @@ package app.nectar.core.matrix.calls
 import app.nectar.core.matrix.contacts.BridgeLookup
 import app.nectar.core.matrix.contacts.ChatListItem
 import app.nectar.core.matrix.contacts.Network
+import app.nectar.core.matrix.contacts.customNameOf
 import app.nectar.core.matrix.rooms.RoomListRepository
 import app.nectar.core.matrix.rooms.RoomSummary
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientProperties
@@ -24,6 +29,7 @@ import org.matrix.rustcomponents.sdk.RoomInfoListener
 import org.matrix.rustcomponents.sdk.WidgetCapabilities
 import org.matrix.rustcomponents.sdk.WidgetCapabilitiesProvider
 import org.matrix.rustcomponents.sdk.WidgetDriverAndHandle
+import org.matrix.rustcomponents.sdk.WidgetEventFilter
 import org.matrix.rustcomponents.sdk.generateWebviewUrl
 import org.matrix.rustcomponents.sdk.getElementCallRequiredPermissions
 import org.matrix.rustcomponents.sdk.makeWidgetDriver
@@ -173,7 +179,10 @@ class MatrixCalls internal constructor(
                 widgetId = widgetId,
                 room = room,
                 driver = makeWidgetDriver(settings),
-                capabilities = capabilities,
+                capabilities = capabilities.withScreenSharing(),
+                me = CallDevice(ownUserId, client.deviceId()),
+                encrypted = encrypted,
+                customName = { client.customNameOf(it) },
             )
         } catch (t: Throwable) {
             room.destroy()
@@ -220,6 +229,12 @@ class MatrixCalls internal constructor(
     }
 }
 
+/** Lets the call carry Nectar's own private messages about a shared screen, next to Element Call's. */
+private fun WidgetCapabilities.withScreenSharing(): WidgetCapabilities {
+    val ours = WidgetEventFilter.ToDevice(ScreenSharing.EVENT)
+    return copy(read = read + ours, send = send + ours)
+}
+
 internal fun RoomInfo.roomCall(): RoomCall =
     if (hasRoomCall) RoomCall(activeRoomCallParticipants) else RoomCall.None
 
@@ -234,6 +249,10 @@ class MatrixCallSession internal constructor(
     private val room: Room,
     private val driver: WidgetDriverAndHandle,
     private val capabilities: WidgetCapabilities,
+    me: CallDevice,
+    encrypted: Boolean,
+    /** The name you gave someone, if you did. */
+    private val customName: suspend (userId: String) -> String?,
 ) : AutoCloseable {
 
     enum class Event {
@@ -252,6 +271,32 @@ class MatrixCallSession internal constructor(
     private val hangUpId = "nectar-${UUID.randomUUID()}"
     private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    private val privately = Channel<Pair<CallDevice, JSONObject>>(Channel.UNLIMITED)
+    private val namesWanted = Channel<String>(Channel.UNLIMITED)
+    @Volatile private var privateReply: CompletableDeferred<Unit>? = null
+
+    /** Drawing on shared screens and controlling them. */
+    val sharing = ScreenSharing(
+        me,
+        encrypted,
+        object : ScreenSharing.Line {
+            override fun toDevice(to: CallDevice, content: JSONObject) {
+                privately.trySend(to to content)
+            }
+
+            override fun toPage(message: JSONObject) {
+                outgoing.trySend(message.toString())
+            }
+
+            override fun isInCall(userId: String): Boolean =
+                !closed.get() && runCatching { userId in room.activeRoomCallParticipants() }.getOrDefault(false)
+
+            override fun lookUpName(userId: String) {
+                namesWanted.trySend(userId)
+            }
+        },
+    )
+
     /** Messages to hand to the page, in order. For one collector. */
     val toPage: Flow<String> = outgoing.receiveAsFlow()
 
@@ -261,7 +306,18 @@ class MatrixCallSession internal constructor(
     /** Connects the page to Matrix. Suspends for as long as the call page lives. */
     suspend fun run() = coroutineScope {
         val receiving = launch {
-            while (true) outgoing.trySend(driver.handle.recv() ?: break)
+            while (true) {
+                val message = driver.handle.recv() ?: break
+                if (!takePrivateMessage(message)) outgoing.trySend(message)
+            }
+        }
+        val extras = launch {
+            launch { privately.consumeEach { (to, content) -> sendPrivately(to, content) } }
+            launch { namesWanted.consumeEach { lookUpName(it) } }
+            while (true) {
+                delay(1_000)
+                sharing.tick()
+            }
         }
         driver.driver.run(
             room,
@@ -271,11 +327,44 @@ class MatrixCallSession internal constructor(
             },
         )
         receiving.cancel()
+        extras.cancel()
+    }
+
+    /** Private messages go one at a time, so they arrive in order. */
+    private suspend fun sendPrivately(to: CallDevice, content: JSONObject) {
+        val sent = CompletableDeferred<Unit>()
+        privateReply = sent
+        driver.handle.send(WidgetMessages.sendToDevice(widgetId, PRIVATE_ID, ScreenSharing.EVENT, to, content))
+        withTimeoutOrNull(PRIVATE_WAIT_MS) { sent.await() }
+    }
+
+    /** Takes what the SDK says about our own private messages, which the page knows nothing of. */
+    private fun takePrivateMessage(message: String): Boolean {
+        if (WidgetMessages.isReplyTo(message, PRIVATE_ID)) {
+            privateReply?.complete(Unit)
+            return true
+        }
+        val received = WidgetMessages.privateMessage(message, ScreenSharing.EVENT) ?: return false
+        driver.handle.send(WidgetMessages.acknowledge(message))
+        sharing.onToDevice(received.sender, received.content)
+        return true
+    }
+
+    private suspend fun lookUpName(userId: String) {
+        val name = try {
+            customName(userId) ?: room.member(userId).displayName
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null // Their Matrix id will do.
+        }
+        if (!name.isNullOrBlank()) sharing.named(userId, name)
     }
 
     /** Takes a message from the page. */
     fun fromPage(message: String) {
         if (closed.get() || WidgetMessages.isReplyTo(message, hangUpId)) return
+        WidgetMessages.ownMessage(message)?.let { return sharing.onPage(it) }
         val notice = WidgetMessages.noticeOf(message)
         if (notice == null) {
             driver.handle.send(message)
@@ -300,10 +389,16 @@ class MatrixCallSession internal constructor(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        sharing.close()
         outgoing.close()
         notices.close()
         driver.destroy()
         room.destroy()
+    }
+
+    private companion object {
+        const val PRIVATE_ID = "nectar-private"
+        const val PRIVATE_WAIT_MS = 10_000L
     }
 }
 
