@@ -113,7 +113,12 @@ internal fun MediaSheet(
         Column {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Photos and videos", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = onBrowse) { Text("Browse all") }
+                // Up here because the sheet opens halfway, with its bottom edge off the screen.
+                if (chosen.isEmpty()) {
+                    TextButton(onClick = onBrowse) { Text("Browse all") }
+                } else {
+                    Button(onClick = { onPicked(chosen) }) { Text("Add ${chosen.size}") }
+                }
             }
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(104.dp),
@@ -147,13 +152,7 @@ internal fun MediaSheet(
                     }
                 }
             }
-            if (chosen.isNotEmpty()) {
-                Button(onClick = { onPicked(chosen) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Text("Add ${chosen.size}")
-                }
-            } else {
-                Spacer(Modifier.height(8.dp))
-            }
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
