@@ -72,6 +72,7 @@ import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.timeline.AttachmentKind
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.core.matrix.timeline.TimelineEntry
+import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.pow
 import kotlinx.coroutines.Dispatchers
@@ -82,14 +83,14 @@ import org.jetbrains.skia.Data
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
 
-/** Opens a picture message in the viewer. */
+/** Opens a picture or video message in the viewer. */
 val LocalOpenImage = staticCompositionLocalOf<(TimelineEntry.Message) -> Unit> { {} }
 
-/** The picture in this message, or null for anything the viewer doesn't show. */
-internal fun TimelineEntry.Message.picture(): MessageBody.Attachment? =
-    (body as? MessageBody.Attachment)?.takeIf { it.kind == AttachmentKind.Image || it.kind == AttachmentKind.Sticker }
+/** The picture or video in this message, or null for anything the viewer doesn't show. */
+internal fun TimelineEntry.Message.viewable(): MessageBody.Attachment? =
+    (body as? MessageBody.Attachment)?.takeIf { it.kind == AttachmentKind.Image || it.kind == AttachmentKind.Sticker || it.isVideo }
 
-/** Shows [message]'s picture over the whole window, with the chat's other pictures ([images], oldest first) either side. */
+/** Shows [message]'s picture or video over the whole window, with the chat's others ([images], oldest first) either side. */
 @Composable
 fun ImageViewer(
     message: TimelineEntry.Message,
@@ -117,12 +118,13 @@ internal fun ImageViewerContent(
     onOpenElsewhere: suspend (MessageBody.Attachment) -> String?,
     onDismiss: () -> Unit,
 ) {
-    val picture = message.picture() ?: return
+    val picture = message.viewable() ?: return
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     val zoom = remember(message.key) { ZoomState() }
     val openedAt = remember { System.nanoTime() }
     var status by remember(message.key) { mutableStateOf<String?>(null) }
+    var player by remember(message.key) { mutableStateOf<VideoPlayerState?>(null) }
     // -1 once the message is gone from the chat (deleted, say): it stays open, on its own.
     val index = images.indexOfFirst { it.key == message.key }
     val previous = if (index > 0) images[index - 1] else null
@@ -136,6 +138,7 @@ internal fun ImageViewerContent(
             Key.Plus, Key.Equals, Key.NumPadAdd -> zoom.zoomBy(ZOOM_STEP)
             Key.Minus, Key.NumPadSubtract -> zoom.zoomBy(1 / ZOOM_STEP)
             Key.Zero, Key.NumPad0 -> zoom.reset()
+            Key.Spacebar -> player?.toggle() ?: return false
             else -> return false
         }
         return true
@@ -168,8 +171,10 @@ internal fun ImageViewerContent(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            ViewerButton(Icons.Default.ZoomOut, "Zoom out (-)", enabled = zoom.scale > 1f) { zoom.zoomBy(1 / ZOOM_STEP) }
-            ViewerButton(Icons.Default.ZoomIn, "Zoom in (+)", enabled = zoom.scale < MAX_ZOOM) { zoom.zoomBy(ZOOM_STEP) }
+            if (!picture.isVideo) {
+                ViewerButton(Icons.Default.ZoomOut, "Zoom out (-)", enabled = zoom.scale > 1f) { zoom.zoomBy(1 / ZOOM_STEP) }
+                ViewerButton(Icons.Default.ZoomIn, "Zoom in (+)", enabled = zoom.scale < MAX_ZOOM) { zoom.zoomBy(ZOOM_STEP) }
+            }
             ViewerButton(Icons.Default.Download, "Save…") { onSave(picture) { status = it } }
             ViewerButton(Icons.AutoMirrored.Filled.OpenInNew, "Open in another app") {
                 scope.launch { status = onOpenElsewhere(picture) }
@@ -178,10 +183,14 @@ internal fun ImageViewerContent(
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             key(message.key) {
-                Picture(picture, zoom, load, onClickBeside = {
-                    // Not the second half of a double-click on the picture in the chat.
-                    if (System.nanoTime() - openedAt > SETTLE_NANOS) onDismiss()
-                })
+                if (picture.isVideo) {
+                    VideoContent(picture, load, onPlayer = { player = it })
+                } else {
+                    Picture(picture, zoom, load, onClickBeside = {
+                        // Not the second half of a double-click on the picture in the chat.
+                        if (System.nanoTime() - openedAt > SETTLE_NANOS) onDismiss()
+                    })
+                }
             }
             if (previous != null) {
                 Box(Modifier.align(Alignment.CenterStart).padding(12.dp)) {

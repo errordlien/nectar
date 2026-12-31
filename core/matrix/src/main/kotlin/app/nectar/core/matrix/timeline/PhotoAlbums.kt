@@ -37,7 +37,7 @@ object PhotoAlbums {
         return when (body.kind) {
             // GIFs play on their own, and so do keyboard stickers, which are WebP images.
             AttachmentKind.Image -> body.mimetype != "image/gif" && body.mimetype != "image/webp"
-            AttachmentKind.Video -> true
+            AttachmentKind.Video -> !body.isGif
             else -> false
         } && message.sendState != SendState.Failed // Shown alone, so it can be retried.
     }

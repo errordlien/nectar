@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddReaction
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Place
@@ -95,6 +96,7 @@ import androidx.compose.ui.draganddrop.dragData
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -105,13 +107,16 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.contacts.ChatListItem
@@ -595,7 +600,7 @@ private fun Timeline(
     viewing?.let { shown ->
         ImageViewer(
             message = shown,
-            images = remember(entries) { entries.filterIsInstance<TimelineEntry.Message>().filter { it.picture() != null } },
+            images = remember(entries) { entries.filterIsInstance<TimelineEntry.Message>().filter { it.viewable() != null } },
             load = session.media::content,
             onShow = { viewing = it },
             onSave = { picture, report ->
@@ -854,16 +859,7 @@ private fun MessageBubble(
                             picked = target.key.takeIf { hovered || picker },
                             showAll = isTarget,
                             onPick = { picked = it.key },
-                            onOpen = { photo ->
-                                if (photo.picture() != null) {
-                                    openImage(photo)
-                                } else {
-                                    (photo.body as? MessageBody.Attachment)?.let { video ->
-                                        photoStatus = "Opening…"
-                                        scope.launch { photoStatus = openPhoto(session, video) }
-                                    }
-                                }
-                            },
+                            onOpen = openImage,
                         )
                         photoStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
                     } else {
@@ -1135,7 +1131,7 @@ private const val CANT_OPEN = "Nectar only opens documents, pictures, audio and 
 private fun AttachmentContent(session: MatrixSession, body: MessageBody.Attachment, onView: () -> Unit) {
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<String?>(null) }
-    val view = Modifier.pointerHoverIcon(PointerIcon.Hand).clickable(onClickLabel = "Open picture", onClick = onView)
+    val view = Modifier.pointerHoverIcon(PointerIcon.Hand).clickable(onClickLabel = "Open", onClick = onView)
     Column {
         val animated = (body.mimetype == "image/gif" || body.mimetype == "image/webp") &&
             (body.sizeBytes ?: 0L) <= MAX_INLINE_GIF_BYTES
@@ -1158,6 +1154,8 @@ private fun AttachmentContent(session: MatrixSession, body: MessageBody.Attachme
             } else {
                 Box(Modifier.size(200.dp, 140.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surface).then(view))
             }
+        } else if (body.kind == AttachmentKind.Video) {
+            VideoTile(session, body, view)
         } else {
             Text("📎 ${body.filename}" + (body.sizeBytes?.let { " (${formatFileSize(it)})" } ?: ""))
         }
@@ -1168,14 +1166,48 @@ private fun AttachmentContent(session: MatrixSession, body: MessageBody.Attachme
                 status = "Saving…"
                 scope.launch { status = saveAttachment(session, body, target) }
             }) { Text("Save…") }
-            if (body.kind == AttachmentKind.Audio || body.kind == AttachmentKind.Video || body.kind == AttachmentKind.File) {
-                TextButton(onClick = { scope.launch { status = openWithSystem(session, body.media, body.filename) } }) { Text("Open") }
+            if (body.kind == AttachmentKind.Audio || body.kind == AttachmentKind.File) {
+                TextButton(onClick = { if (body.isVideo) onView() else scope.launch { status = openWithSystem(session, body.media, body.filename) } }) { Text("Open") }
             }
             status?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
         }
     }
 }
 
+/** A video in the chat: its still with a play button, or playing by itself if it's a GIF. */
+@Composable
+private fun VideoTile(session: MatrixSession, body: MessageBody.Attachment, modifier: Modifier) {
+    val w = body.width?.takeIf { it > 0 } ?: 320
+    val h = body.height?.takeIf { it > 0 } ?: 180
+    // Never so narrow that the play button doesn't fit.
+    val scale = minOf(320f / w, 320f / h)
+    val size = DpSize((w * scale).coerceAtLeast(120f).dp, (h * scale).coerceAtLeast(120f).dp)
+    val maxPx = with(LocalDensity.current) { 320.dp.roundToPx() }
+    val image = rememberMatrixImage(session.media, body.thumbnail, maxPx, maxPx)
+    val still: @Composable () -> Unit = {
+        if (image != null) Image(image, contentDescription = body.caption ?: body.filename, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+    }
+    val tile = Modifier.size(size).clip(RoundedCornerShape(8.dp)).background(Color.Black).then(modifier)
+    if (body.isGif && (body.sizeBytes ?: 0L) <= MAX_INLINE_GIF_BYTES) {
+        // Still while you're in another program, to leave the PC's processor alone.
+        GifVideo(body, session.media::content, playing = LocalWindowInfo.current.isWindowFocused, tile, still)
+        return
+    }
+    Box(tile, contentAlignment = Alignment.Center) {
+        still()
+        Icon(Icons.Default.PlayCircle, contentDescription = "Play video", modifier = Modifier.size(48.dp), tint = Color.White)
+        if (image == null) {
+            Text(
+                body.filename + (body.sizeBytes?.let { " (${formatFileSize(it)})" } ?: ""),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+            )
+        }
+    }
+}
 
 @Composable
 private fun Composer(

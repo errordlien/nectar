@@ -47,7 +47,6 @@ class ChatSearchPanelTest {
                 media = null,
                 query = state.query,
                 section = state.section,
-                status = null,
                 openMessage = null,
                 focus = focus,
                 onQuery = {},

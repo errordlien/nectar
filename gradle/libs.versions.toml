@@ -34,12 +34,16 @@ junit = "4.13.2"
 # Pure-Java Opus (BSD-3) for Windows voice messages.
 concentus = "1.0.2"
 orgJson = "20261213"
+# Plays videos in the Windows app with Windows' own Media Foundation (MIT). Checked 2026-12-31.
+composeMediaPlayer = "0.11.4"
 # Element Call, the call screen bundled in both apps (AGPL-3.0). Checked 2026-12-22.
 elementCall = "0.30.2"
 # QR codes for bridge logins (Apache-2.0, pure Java). Checked 2026-12-22.
 zxing = "3.6.0"
 # Talks to the call page (binary messages for screen sharing).
 webkit = "1.18.0"
+# Plays videos and the GIFs that bridges send as videos, on Android. Checked 2026-12-31.
+media3 = "1.11.2"
 # Post-quantum TLS for requests made from Kotlin (Apache-2.0). Checked 2026-12-22.
 conscrypt = "2.10.0"
 
@@ -50,6 +54,9 @@ mlkitTranslate = "17.0.3"
 mlkitLanguageId = "17.0.6"
 
 [libraries]
+androidx-media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
+androidx-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
+androidx-media3-ui-compose = { module = "androidx.media3:media3-ui-compose", version.ref = "media3" }
 androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
 androidx-camera-video = { module = "androidx.camera:camera-video", version.ref = "camerax" }
 androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
@@ -87,6 +94,7 @@ kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
 conscrypt-openjdk = { module = "org.conscrypt:conscrypt-openjdk-uber", version.ref = "conscrypt" }
+compose-media-player = { module = "io.github.kdroidfilter:composemediaplayer-jvm", version.ref = "composeMediaPlayer" }
 cmp-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "composeMultiplatform" }
 cmp-material-icons-extended = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "composeMaterialIcons" }
 # Real org.json for JVM unit tests (android.jar only has stubs).

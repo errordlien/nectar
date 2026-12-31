@@ -99,7 +99,7 @@ import app.nectar.ui.media.LocalMediaLoader
 import app.nectar.ui.media.MediaViewer
 import app.nectar.ui.media.downloadToCache
 import app.nectar.ui.media.openFile
-import app.nectar.ui.media.rememberMatrixBitmap
+import app.nectar.ui.media.rememberPreview
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -195,7 +195,7 @@ fun ChatSearchScreen(holder: ChatSearchHolder, onBack: () -> Unit, onOpenMessage
 
     fun open(find: ChatFind) {
         val body = find.attachment ?: return onOpenMessage(find.target)
-        if (body.kind == AttachmentKind.Image || body.kind == AttachmentKind.Sticker) {
+        if (body.kind == AttachmentKind.Image || body.kind == AttachmentKind.Sticker || body.isVideo) {
             viewing = find
             return
         }
@@ -364,10 +364,8 @@ private fun MediaTile(find: ChatFind, onOpen: () -> Unit, onShowInChat: () -> Un
 private fun Thumbnail(find: ChatFind, modifier: Modifier) {
     val body = find.attachment ?: return
     val isVideo = body.kind == AttachmentKind.Video
-    // Videos only have a picture if the sender attached a thumbnail.
-    val ref = if (isVideo) body.thumbnail else body.thumbnail ?: body.media
     val px = with(LocalDensity.current) { 140.dp.roundToPx() }
-    val bitmap = rememberMatrixBitmap(ref, px, px)
+    val bitmap = rememberPreview(body, px, px)
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
         if (bitmap != null) Image(bitmap, contentDescription = body.caption ?: body.filename, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         if (isVideo) Icon(Icons.Outlined.PlayCircle, "Video", Modifier.size(36.dp), tint = if (bitmap != null) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)

@@ -46,6 +46,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -62,8 +63,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Full-screen photo viewer: pinch to zoom, double-tap to zoom in or reset,
- * and share / save / open in another app.
+ * Full-screen viewer for photos, GIFs and videos: pinch to zoom a photo,
+ * double-tap to zoom in or reset, and share / save / open in another app.
  */
 @Composable
 fun MediaViewer(
@@ -77,6 +78,7 @@ fun MediaViewer(
     val context = LocalContext.current
     var bitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var file by remember { mutableStateOf<File?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val transform = rememberTransformableState { zoom, pan, _ ->
@@ -87,12 +89,13 @@ fun MediaViewer(
         try {
             val f = download()
             file = f
+            if (attachment.isVideo) return@LaunchedEffect
             bitmap = withContext(Dispatchers.Default) { decodeLarge(f) }
-            if (bitmap == null) onError("Couldn't show this image")
+            if (bitmap == null) error = "Couldn't show this image"
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
         } catch (e: Exception) {
-            onError("Couldn't load: ${e.message ?: e}")
+            error = "Couldn't load: ${e.message ?: e}"
         }
     }
 
@@ -105,7 +108,21 @@ fun MediaViewer(
             val animation = rememberAnimation(f?.path.orEmpty(), f != null && mayAnimate(attachment.mimetype, attachment.kind == AttachmentKind.Sticker), screenPx) {
                 withContext(Dispatchers.IO) { f?.readBytes() }
             }
-            if (b == null) {
+            val problem = error
+            if (problem != null) {
+                Text(problem, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.Center).padding(32.dp))
+            } else if (attachment.isVideo && f != null) {
+                // Clear of the title bar and the caption, so its controls can be reached.
+                Column(Modifier.fillMaxSize().safeDrawingPadding().padding(top = 48.dp)) {
+                    VideoPlayer(
+                        f,
+                        attachment.isGif,
+                        onError = { error = "Your phone can't play this video. Another app might: use the button at the top right." },
+                        Modifier.fillMaxWidth().weight(1f),
+                    )
+                    attachment.caption?.let { Text(it, color = Color.White, modifier = Modifier.padding(16.dp)) }
+                }
+            } else if (b == null) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
             } else {
                 val description = attachment.caption ?: attachment.filename
@@ -165,7 +182,7 @@ fun MediaViewer(
                     }
                 }
             }
-            attachment.caption?.let {
+            attachment.caption?.takeUnless { attachment.isVideo }?.let {
                 Text(
                     it,
                     color = Color.White,

@@ -30,6 +30,7 @@ import app.nectar.desktop.ui.LocalDesktopCalls
 import app.nectar.desktop.ui.LocalUpdates
 import app.nectar.desktop.ui.MissingSdkScreen
 import app.nectar.desktop.ui.NectarDesktopApp
+import app.nectar.desktop.ui.OpenVideo
 import app.nectar.desktop.ui.ShortcutRouter
 import app.nectar.desktop.ui.NectarTheme
 import java.awt.Desktop
@@ -121,6 +122,7 @@ fun main() {
         fun quit() {
             calls.hangUp()
             redirect.close()
+            OpenVideo.closeAll()
             exitApplication()
         }
         // The installer waits for Nectar to close, then opens the new version.

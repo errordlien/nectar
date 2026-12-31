@@ -20,6 +20,12 @@ dependencies {
     implementation(libs.cmp.material.icons.extended)
     implementation(libs.kotlinx.coroutines.swing)
     implementation(libs.zxing.core)
+    implementation(libs.compose.media.player) {
+        // Only for its file dialogs, which Nectar doesn't use, and newer than the
+        // JNA the Matrix SDK's bindings need.
+        exclude(group = "net.java.dev.jna")
+        exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-test-jvm")
+    }
     // DPAPI (Crypt32) for the session store on Windows.
     implementation(libs.jna.platform)
     testImplementation(libs.junit)

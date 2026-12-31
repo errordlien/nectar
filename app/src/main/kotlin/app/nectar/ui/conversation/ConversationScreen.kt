@@ -193,10 +193,13 @@ import app.nectar.ui.formatDay
 import app.nectar.ui.formatFileSize
 import app.nectar.ui.formatTime
 import app.nectar.ui.media.Avatar
+import app.nectar.ui.media.GifVideo
 import app.nectar.ui.media.MediaViewer
 import app.nectar.core.matrix.timeline.Forwarding
 import app.nectar.ui.share.OutgoingShare
 import app.nectar.ui.media.openFile
+import app.nectar.ui.media.playsInline
+import app.nectar.ui.media.rememberPreview
 import app.nectar.ui.media.rememberMatrixBitmap
 import app.nectar.ui.scheduled.ScheduleDialog
 import app.nectar.ui.scheduled.formatScheduleTime
@@ -278,7 +281,6 @@ fun ConversationScreen(
     var editing by remember { mutableStateOf<TimelineEntry.Message?>(null) }
     var actionsFor by remember { mutableStateOf<TimelineEntry.Message?>(null) }
     var pickingEmojiFor by remember { mutableStateOf<TimelineEntry.Message?>(null) }
-    var viewingImage by remember { mutableStateOf<MessageBody.Attachment?>(null) }
     var confirmDelete by remember { mutableStateOf<TimelineEntry.Message?>(null) }
     var callPicker by remember { mutableStateOf<List<ChatCallOption>?>(null) }
     var pickingLocation by remember { mutableStateOf(false) }
@@ -301,8 +303,8 @@ fun ConversationScreen(
     // guard their call screens with it). Either way, carry on with what we have.
     val callPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { startCall() }
     fun openAttachment(body: MessageBody.Attachment, share: Boolean = false) {
-        if (!share && (body.kind == AttachmentKind.Image || body.kind == AttachmentKind.Sticker)) {
-            viewingImage = body
+        if (!share && (body.kind == AttachmentKind.Image || body.kind == AttachmentKind.Sticker || body.isVideo)) {
+            viewModel.viewing = body
             return
         }
         scope.launch {
@@ -332,12 +334,12 @@ fun ConversationScreen(
         if (reversedIndex >= 0) scope.launch { listState.animateScrollToItem(reversedIndex) } else toast("That message is further back")
     }
 
-    viewingImage?.let { body ->
+    viewModel.viewing?.let { body ->
         MediaViewer(
             attachment = body,
             download = { viewModel.downloadToCache(body.media, body.filename) },
             onError = ::toast,
-            onDismiss = { viewingImage = null },
+            onDismiss = { viewModel.viewing = null },
         )
     }
     translationQuestion?.let { TranslationQuestionDialog(it, translations, downloadedLanguages.orEmpty()) }
@@ -1259,9 +1261,7 @@ private fun Attachment(body: MessageBody.Attachment) {
             val w = body.width
             val h = body.height
             val ratio = if (w != null && h != null && w > 0 && h > 0) (w.toFloat() / h).coerceIn(0.5f, 2f) else 1f
-            // Videos only have a picture if the sender attached a thumbnail.
-            val ref = if (body.kind == AttachmentKind.Video) body.thumbnail else body.thumbnail ?: body.media
-            val bitmap = rememberMatrixBitmap(ref, maxPx, (maxPx / ratio).toInt())
+            val bitmap = rememberPreview(body, maxPx, (maxPx / ratio).toInt())
             val loader = LocalMediaLoader.current
             val animation = rememberAnimation(
                 key = body.media.value,
@@ -1277,14 +1277,16 @@ private fun Attachment(body: MessageBody.Attachment) {
                     .background(MaterialTheme.colorScheme.surfaceDim),
                 contentAlignment = Alignment.Center,
             ) {
-                if (animation != null) {
+                if (playsInline(body)) {
+                    GifVideo(body, still = bitmap, Modifier.fillMaxSize())
+                } else if (animation != null) {
                     AnimatedImage(animation, body.caption ?: body.filename, crop = true, Modifier.fillMaxSize())
                 } else if (bitmap != null) {
                     Image(bitmap, contentDescription = body.caption ?: body.filename, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                } else if (ref != null) {
+                } else if (body.kind != AttachmentKind.Video) {
                     CircularProgressIndicator(Modifier.size(24.dp))
                 }
-                if (body.kind == AttachmentKind.Video) {
+                if (body.kind == AttachmentKind.Video && !playsInline(body)) {
                     Icon(Icons.Outlined.PlayCircle, "Play video", Modifier.size(56.dp), tint = Color.White)
                 }
             }

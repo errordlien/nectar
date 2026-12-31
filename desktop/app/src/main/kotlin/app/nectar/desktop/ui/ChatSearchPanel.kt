@@ -117,7 +117,6 @@ fun ChatSearchPanel(
     var section by remember(search) { mutableStateOf(ChatSection.All) }
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
-    var status by remember(search) { mutableStateOf<String?>(null) }
     var viewing by remember(search) { mutableStateOf<TimelineEntry.Message?>(null) }
 
     LaunchedEffect(opened) { if (opened == ChatPanel.Search) runCatching { focus.requestFocus() } }
@@ -127,7 +126,6 @@ fun ChatSearchPanel(
         media = session.media,
         query = query,
         section = section,
-        status = status,
         openMessage = openMessage,
         focus = focus,
         onQuery = {
@@ -143,13 +141,8 @@ fun ChatSearchPanel(
         onOpenMessage = onOpenMessage,
         onOpenAttachment = { find ->
             val message = find.message
-            val body = find.attachment
             when {
-                message?.picture() != null -> viewing = message
-                body?.kind == AttachmentKind.Video -> {
-                    status = "Opening ${body.filename}…"
-                    scope.launch { status = openPhoto(session, body) }
-                }
+                message?.viewable() != null -> viewing = message
                 else -> onOpenMessage(find.target)
             }
         },
@@ -160,7 +153,7 @@ fun ChatSearchPanel(
     viewing?.let { shown ->
         ImageViewer(
             message = shown,
-            images = remember(state.items) { state.items.asReversed().mapNotNull { f -> f.message?.takeIf { it.picture() != null } } },
+            images = remember(state.items) { state.items.asReversed().mapNotNull { f -> f.message?.takeIf { it.viewable() != null } } },
             load = session.media::content,
             onShow = { viewing = it },
             onSave = { picture, report ->
@@ -183,8 +176,6 @@ internal fun ChatSearchContent(
     media: MediaLoader?,
     query: String,
     section: ChatSection,
-    /** How opening a video went. */
-    status: String?,
     openMessage: MessageTarget?,
     focus: FocusRequester,
     onQuery: (String) -> Unit,
@@ -238,7 +229,6 @@ internal fun ChatSearchContent(
                 FilterChip(selected = s == section, onClick = { onSection(s) }, label = { Text(s.label) })
             }
         }
-        status?.let { Text(it, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
         val asGrid = state.section == ChatSection.Images || state.section == ChatSection.Videos
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyVerticalGrid(
