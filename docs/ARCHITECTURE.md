@@ -524,9 +524,22 @@ preview until Send, and the text typed with them becomes the caption
   sent within a minute of each other into one timeline row, which
   `ui/.../PhotoAlbum` draws as a grid on both platforms. Tap, reply, react,
   forward and delete still act on a single photo.
-- **Viewing on Windows:** `ui/ImageViewer` opens a picture over the whole window
-  (zoom, pan, step through the chat's loaded pictures). It decodes in the app;
-  only "Open in another app", and videos, hand the file to Windows.
+- **Viewing on Windows:** `ui/ImageViewer` opens a picture or video over the whole
+  window (zoom, pan, step through the chat's loaded ones). It decodes in the app;
+  only "Open in another app" hands the file to Windows.
+- **GIFs from other networks are videos.** WhatsApp, Signal, Messenger, Discord
+  and Telegram turn GIFs into MP4s, and the bridges pass them on as `m.video`
+  with `fi.mau.gif` in the event's `info`. The SDK leaves that out, so
+  `GifVideos` reads it from the raw event (`Attachment.isGif`). Up to 12 MB they
+  play in the chat by themselves, on a loop and without sound.
+- **Playing videos:** `ui/media/VideoPlayer` on Android (Media3 ExoPlayer) and
+  `ui/VideoPlayer` on Windows (Compose Media Player, which uses Windows' own
+  Media Foundation, so formats Windows can't play still need another app).
+  Windows needs a file, so a decrypted copy sits in the temp folder while the
+  video is open. Players must be closed before Nectar exits
+  (`OpenVideo.closeAll`), or Windows reports a crash.
+- **Videos without a picture:** many bridges attach none. Android shows the
+  first frame of ones up to 12 MB; Windows shows the file's name instead.
 - Keyboard stickers go out as images (`m.image`), not `m.sticker`. Scheduled
   messages are still text only.
 - Android plays GIF and animated WebP through `ui/media/AnimatedImage`

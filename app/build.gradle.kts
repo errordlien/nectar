@@ -133,6 +133,10 @@ dependencies {
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.video)
     implementation(libs.androidx.camera.view)
+    // Playing videos and GIFs (ui/media/VideoPlayer).
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.ui)
+    implementation(libs.androidx.media3.ui.compose)
     // Translating messages on the phone (translation/).
     implementation(libs.mlkit.translate)
     implementation(libs.mlkit.language.id)

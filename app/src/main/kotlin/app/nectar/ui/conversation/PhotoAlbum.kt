@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.dp
 import app.nectar.core.matrix.timeline.AttachmentKind
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.core.matrix.timeline.TimelineEntry
-import app.nectar.ui.media.rememberMatrixBitmap
+import app.nectar.ui.media.rememberPreview
 
 private val ALBUM_WIDTH = 260.dp
 private val ALBUM_GAP = 3.dp
@@ -95,10 +95,8 @@ private fun AlbumTile(
 ) {
     val body = photo.body as? MessageBody.Attachment ?: return
     val isVideo = body.kind == AttachmentKind.Video
-    // Videos only have a picture if the sender attached a thumbnail.
-    val ref = if (isVideo) body.thumbnail else body.thumbnail ?: body.media
     val (widthPx, heightPx) = with(LocalDensity.current) { width.roundToPx() to height.roundToPx() }
-    val bitmap = rememberMatrixBitmap(ref, widthPx, heightPx)
+    val bitmap = rememberPreview(body, widthPx, heightPx)
     Box(
         Modifier
             .size(width, height)
@@ -113,7 +111,7 @@ private fun AlbumTile(
     ) {
         if (bitmap != null) {
             Image(bitmap, contentDescription = body.filename, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        } else if (ref != null) {
+        } else if (!isVideo) {
             CircularProgressIndicator(Modifier.size(24.dp))
         }
         if (more != null) {

@@ -18,10 +18,11 @@ class PhotoAlbumsTest {
         room: String? = null,
         readBy: List<String> = emptyList(),
         reply: ReplyPreview? = null,
+        isGif: Boolean = false,
     ) = TimelineEntry.Message(
         key = key, id = EventRef.Remote(key), senderId = sender, senderName = null, senderAvatarUrl = null,
         isOwn = false, timestampMillis = ts,
-        body = MessageBody.Attachment(kind, "$key.jpg", caption, MediaRef.fromMxcUrl("mxc://hs/$key"), null, mimetype, 1, 1, 1),
+        body = MessageBody.Attachment(kind, "$key.jpg", caption, MediaRef.fromMxcUrl("mxc://hs/$key"), null, mimetype, 1, 1, 1, isGif),
         isEdited = false, reactions = emptyList(), sendState = state, inReplyTo = reply, readBy = readBy, roomId = room,
     )
 
@@ -57,6 +58,7 @@ class PhotoAlbumsTest {
         assertEquals(listOf(listOf("a"), listOf("b")), rows(photo("a", 0), photo("b", 1, mimetype = "image/gif")))
         assertEquals(listOf(listOf("a"), listOf("b")), rows(photo("a", 0, mimetype = "image/webp"), photo("b", 1, mimetype = "image/webp")))
         assertEquals(listOf(listOf("a"), listOf("b")), rows(photo("a", 0), photo("b", 1, kind = AttachmentKind.Sticker)))
+        assertEquals(listOf(listOf("a"), listOf("b")), rows(photo("a", 0), photo("b", 1, kind = AttachmentKind.Video, isGif = true)))
         assertEquals(listOf(listOf("a"), listOf("b")), rows(photo("a", 0), photo("b", 1, kind = AttachmentKind.File)))
         assertEquals(listOf(listOf("a"), listOf("b"), listOf("c")), rows(photo("a", 0), photo("b", 1, state = SendState.Failed), photo("c", 2)))
     }

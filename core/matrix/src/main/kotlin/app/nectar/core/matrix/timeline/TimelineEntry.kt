@@ -119,7 +119,14 @@ sealed interface MessageBody {
         val sizeBytes: Long?,
         val width: Int?,
         val height: Int?,
-    ) : MessageBody
+        /** A GIF that came as a video, as bridges send them: plays by itself, on a loop, without sound. */
+        val isGif: Boolean = false,
+    ) : MessageBody {
+        /** Something a video player plays, also when it was sent as a plain file. */
+        val isVideo: Boolean
+            get() = kind == AttachmentKind.Video || (kind == AttachmentKind.File && mimetype?.startsWith("video/") == true)
+    }
+
     /** A voice message (`m.audio` flagged as voice, MSC3245). */
     data class Voice(
         val media: MediaRef,

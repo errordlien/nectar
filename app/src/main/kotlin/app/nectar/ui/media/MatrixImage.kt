@@ -3,6 +3,8 @@ package app.nectar.ui.media
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.ExifInterface
+import android.media.MediaDataSource
+import android.media.MediaMetadataRetriever
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -28,6 +30,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.nectar.core.matrix.media.MediaLoader
 import app.nectar.core.matrix.media.MediaRef
+import app.nectar.core.matrix.timeline.AttachmentKind
+import app.nectar.core.matrix.timeline.MessageBody
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +74,67 @@ fun rememberMatrixBitmap(ref: MediaRef?, widthPx: Int, heightPx: Int): ImageBitm
         }?.also { BitmapCache.put(key, it) }
     }
     return state.value
+}
+
+/** The still for a photo or video at about [widthPx] x [heightPx]. Null while loading, or if there's none. */
+@Composable
+fun rememberPreview(body: MessageBody.Attachment, widthPx: Int, heightPx: Int): ImageBitmap? = when {
+    body.kind != AttachmentKind.Video -> rememberMatrixBitmap(body.thumbnail ?: body.media, widthPx, heightPx)
+    body.thumbnail != null -> rememberMatrixBitmap(body.thumbnail, widthPx, heightPx)
+    else -> rememberFirstFrame(body, widthPx, heightPx)
+}
+
+/**
+ * The start of a video whose sender attached no picture, as many bridges
+ * don't. That takes the whole file, so only for ones small enough to download
+ * without being asked.
+ */
+@Composable
+private fun rememberFirstFrame(body: MessageBody.Attachment, widthPx: Int, heightPx: Int): ImageBitmap? {
+    val loader = LocalMediaLoader.current
+    val key = "${body.media.value}@${widthPx}x$heightPx"
+    val state = remember(key, loader) { mutableStateOf(BitmapCache.get(key)) }
+    LaunchedEffect(key, loader) {
+        if (loader == null || state.value != null || !isSmallAnimation(body.sizeBytes)) return@LaunchedEffect
+        state.value = try {
+            val bytes = loader.content(body.media)
+            withContext(Dispatchers.Default) { firstFrame(bytes, widthPx, heightPx) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }?.also { BitmapCache.put(key, it) }
+    }
+    return state.value
+}
+
+private fun firstFrame(video: ByteArray, widthPx: Int, heightPx: Int): ImageBitmap? {
+    val retriever = MediaMetadataRetriever()
+    try {
+        retriever.setDataSource(BytesSource(video))
+        val frame = retriever.getFrameAtTime(0) ?: return null
+        val scale = maxOf(widthPx.toFloat() / frame.width, heightPx.toFloat() / frame.height)
+        if (scale >= 1f) return frame.asImageBitmap()
+        val width = (frame.width * scale).toInt().coerceAtLeast(1)
+        val height = (frame.height * scale).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(frame, width, height, true).asImageBitmap()
+    } finally {
+        retriever.release()
+    }
+}
+
+/** Lets Android read a video from memory. */
+private class BytesSource(private val bytes: ByteArray) : MediaDataSource() {
+    override fun getSize(): Long = bytes.size.toLong()
+
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        if (position >= bytes.size) return -1
+        val count = minOf(size, bytes.size - position.toInt())
+        bytes.copyInto(buffer, offset, position.toInt(), position.toInt() + count)
+        return count
+    }
+
+    override fun close() = Unit
 }
 
 /** Decodes [bytes] the right way up, at the smallest size that still fills [reqWidth] x [reqHeight]. */

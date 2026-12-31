@@ -2,6 +2,7 @@ package app.nectar.core.matrix.timeline
 
 import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.mentions.Mentions
+import app.nectar.core.matrix.util.GifVideos
 import app.nectar.core.matrix.util.ListDiff
 import app.nectar.core.matrix.util.ReceivedFiles
 import org.matrix.rustcomponents.sdk.AssetType
@@ -63,7 +64,7 @@ internal object TimelineMapper {
         }
         val msgLike = content.content
         val reply = msgLike.inReplyTo?.let { replyPreview(it) }
-        val (body, edited) = bodyOf(msgLike.kind, ownUserId)
+        val (body, edited) = bodyOf(msgLike.kind, ownUserId) { event.lazyProvider.debugInfo().originalJson }
         return TimelineEntry.Message(
             key = key,
             id = when (val id = event.eventOrTransactionId) {
@@ -104,8 +105,13 @@ internal object TimelineMapper {
         (kind as? MsgLikeKind.Message)?.content?.mentions?.let { Mentions.include(it.userIds, it.room, userId) } == true
 
     /** What a message says, and whether it was edited. */
-    private fun bodyOf(kind: MsgLikeKind, ownUserId: String): Pair<MessageBody, Boolean> = when (kind) {
-        is MsgLikeKind.Message -> messageBody(kind.content) to kind.content.isEdited
+    private fun bodyOf(
+        kind: MsgLikeKind,
+        ownUserId: String,
+        /** The event as it was sent, for what the SDK leaves out. Costly, so only fetched when needed. */
+        rawJson: () -> String? = { null },
+    ): Pair<MessageBody, Boolean> = when (kind) {
+        is MsgLikeKind.Message -> messageBody(kind.content, rawJson) to kind.content.isEdited
         is MsgLikeKind.Sticker -> MessageBody.Attachment(
             kind = AttachmentKind.Sticker,
             filename = ReceivedFiles.displayName(kind.body),
@@ -191,7 +197,7 @@ internal object TimelineMapper {
     private fun html(formatted: FormattedBody?): String? =
         formatted?.takeIf { it.format is MessageFormat.Html }?.body
 
-    private fun messageBody(content: MessageContent): MessageBody = when (val type = content.msgType) {
+    private fun messageBody(content: MessageContent, rawJson: () -> String?): MessageBody = when (val type = content.msgType) {
         is MessageType.Text -> MessageBody.Text(Mentions.readable(type.content.body), html = html(type.content.formatted))
         is MessageType.Notice -> MessageBody.Text(Mentions.readable(type.content.body), TextStyle.Notice, html(type.content.formatted))
         is MessageType.Emote -> MessageBody.Text(Mentions.readable(type.content.body), TextStyle.Emote, html(type.content.formatted))
@@ -219,6 +225,7 @@ internal object TimelineMapper {
                 sizeBytes = it.info?.size?.toLong(),
                 width = it.info?.width?.toInt(),
                 height = it.info?.height?.toInt(),
+                isGif = runCatching { rawJson()?.let(GifVideos::isGif) }.getOrNull() == true,
             )
         }
         is MessageType.Audio -> if (type.content.voice != null) voiceBody(type.content) else type.content.let {

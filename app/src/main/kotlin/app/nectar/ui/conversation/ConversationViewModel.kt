@@ -5,6 +5,9 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.webkit.MimeTypeMap
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import app.nectar.share.IncomingShare
 import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
@@ -96,6 +99,9 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     /** Null until the history around [focusTarget] is open. */
     private val focus = MutableStateFlow<Focus?>(null)
     private var focusing: Job? = null
+
+    /** The photo or video open full screen. Here so that turning the phone doesn't close it. */
+    var viewing by mutableStateOf<MessageBody.Attachment?>(null)
 
     /** What [open] was last asked for, so a configuration change doesn't go back to it. */
     private var requestedTarget: MessageTarget? = null
@@ -404,6 +410,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     }
 
     fun closeConversation() {
+        viewing = null
         leaveFocus()
         focusedRooms.clear()
         translations.clear()

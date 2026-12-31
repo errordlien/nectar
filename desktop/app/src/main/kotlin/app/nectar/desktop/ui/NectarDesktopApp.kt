@@ -53,8 +53,8 @@ import app.nectar.core.matrix.contacts.ChatListItem
 import app.nectar.core.matrix.search.MessageTarget
 import app.nectar.core.matrix.timeline.TimelineEntry
 import app.nectar.core.matrix.profiles.ProfileSwitcher
+import app.nectar.desktop.freshTempDir
 import app.nectar.desktop.OpenChat
-import java.io.File
 import kotlinx.coroutines.delay
 import app.nectar.core.matrix.security.DeviceTrust
 import app.nectar.core.matrix.security.VerificationStep
@@ -390,7 +390,7 @@ private fun SignedIn(
                 open(target)
                 scope.launch {
                     // Decrypted copies of forwarded files live here only until the send queue has them.
-                    val dir = forwardTempDir()
+                    val dir = freshTempDir("nectar-forward")
                     runCatching {
                         val timeline = session.openConversation(roomId)
                         try {
@@ -514,16 +514,4 @@ private fun railCounts(items: List<ChatListItem>, ownUserId: String): Map<Networ
         }
     }
     return (unread.keys + mentions.keys).associateWith { RailCount(unread[it] ?: 0, mentions[it] ?: 0) }
-}
-
-/**
- * A fresh folder for one forward's downloaded files, under the system temp
- * folder. They are decrypted, so the caller deletes it when the send is done;
- * folders left by an earlier run that ended mid-forward are removed here.
- */
-private fun forwardTempDir(): File {
-    val root = File(System.getProperty("java.io.tmpdir"), "nectar-forward").apply { mkdirs() }
-    val cutoff = System.currentTimeMillis() - java.util.concurrent.TimeUnit.HOURS.toMillis(1)
-    root.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.deleteRecursively() }
-    return File(root, java.util.UUID.randomUUID().toString()).apply { mkdirs() }
 }
