@@ -71,7 +71,7 @@ class ScreenSharingTest {
         fun does(vararg events: String) = says("share-input", "events" to JSONArray(events.map(::JSONObject)))
 
         val view: JSONObject? get() = deliver().let { page }.lastOrNull { it.optString("nectar") == "share-view" }?.optJSONObject("view")
-        val drawings get() = deliver().let { page }.filter { it.optString("nectar") == "share-events" }.flatMap { m -> m.getJSONArray("events").map { it as JSONObject } }
+        val drawings get() = deliver().let { page }.filter { it.optString("nectar") == "share-events" }.flatMap { m -> m.getJSONArray("events").let { list -> (0 until list.length()).map(list::getJSONObject) } }
 
         fun control(): List<ControlEvent> = runBlocking {
             deliver()
