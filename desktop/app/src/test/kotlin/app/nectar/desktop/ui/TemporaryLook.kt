@@ -38,42 +38,12 @@ class TemporaryLook {
         put(name, ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray())
 
     @Test
-    fun bar() {
-        DesktopPlatform.locateNativeLibrary()
-        assumeTrue(ScreenTools.isAvailable)
-        val line = object : ScreenSharing.Line {
-            override fun toDevice(to: CallDevice, content: JSONObject) = Unit
-            override fun toPage(message: JSONObject) = Unit
-            override fun isInCall(userId: String) = true
-            override fun lookUpName(userId: String) = Unit
-        }
-        val sharing = ScreenSharing(CallDevice("@me:x", "A"), true, line)
-        sharing.canControl = { true }
-        sharing.onPage(JSONObject("""{"nectar":"share-started","label":"screen:0:0","surface":"monitor"}"""))
-        fun look(name: String, choosing: Boolean = false) {
-            val share = sharing.mine.value!!
-            val height = barHeight(share, choosing).value.toInt()
-            val image = renderComposeScene(720 * 2, height * 2, Density(2f)) {
-                NectarTheme { ShareBar(share, sharing, false, {}, choosing, {}) }
-            }
-            put(name, image.encodeToData()!!.bytes)
-        }
-        look("bar1")
-        sharing.onToDevice("@dana:example.com", JSONObject("""{"kind":"hello","from":"B","fresh":true}"""))
-        look("bar2")
-        look("bar3", choosing = true)
-        sharing.draw(1, listOf(0f, 0f))
-        sharing.onToDevice("@dana:example.com", JSONObject("""{"kind":"ask","from":"B"}"""))
-        look("bar4")
-        sharing.allow(sharing.mine.value!!.asking!!)
-        look("bar5")
-    }
-
-    @Test
     fun picker() {
         DesktopPlatform.locateNativeLibrary()
         assumeTrue(ScreenTools.isAvailable)
         val robot = Robot()
+        println("Had " + System.getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"))
+        com.sun.jna.platform.win32.Kernel32.INSTANCE.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--no-first-run")
         val screen = Rectangle(Toolkit.getDefaultToolkit().screenSize)
         val html = CallPage.inject(
             "<!doctype html><head></head><body style='background:#224'><script>" +
