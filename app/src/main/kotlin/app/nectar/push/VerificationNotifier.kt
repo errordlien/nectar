@@ -66,7 +66,11 @@ class VerificationNotifier(
         // A device that isn't verified can't vouch for another.
         if (session.security.state.value.device == DeviceTrust.Unverified) return
         val step = session.security.verification.step
-        if (wasRunning && !inFront.value && step.value is VerificationStep.Idle) {
+        val busy = when (step.value) {
+            VerificationStep.Idle, VerificationStep.Done, VerificationStep.Failed, is VerificationStep.Cancelled -> false
+            else -> true
+        }
+        if (wasRunning && !inFront.value && !busy) {
             withTimeoutOrNull(RECONNECT_WAIT_MS) { runCatching { push.reconnect() } }
         }
         withTimeoutOrNull(REQUEST_WAIT_MS) { step.first { it is VerificationStep.Incoming } } ?: return
