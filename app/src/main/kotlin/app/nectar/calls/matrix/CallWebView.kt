@@ -17,6 +17,7 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.nectar.core.matrix.calls.CallPage
+import app.nectar.core.matrix.calls.SharePage
 import java.io.IOException
 import org.json.JSONObject
 
@@ -29,7 +30,7 @@ import org.json.JSONObject
 class CallWebView(context: Context, private val listener: Listener) : WebView(context) {
 
     interface Listener {
-        /** A Matrix widget message, for the call session. */
+        /** For the call session: a Matrix widget message, or something about a shared screen. */
         fun onWidgetMessage(message: String)
 
         /** Something Nectar's own scripts say, such as `screen-start`. */
@@ -65,8 +66,9 @@ class CallWebView(context: Context, private val listener: Listener) : WebView(co
         if (message.type != WebMessageCompat.TYPE_STRING) return
         val text = message.data ?: return
         val own = if (text.startsWith("{\"nectar\"")) runCatching { JSONObject(text) }.getOrNull() else null
-        if (own != null) {
-            listener.onPageEvent(own.optString("nectar"), own.optString("id").ifEmpty { null })
+        val event = own?.optString("nectar").orEmpty()
+        if (own != null && !event.startsWith("share-")) {
+            listener.onPageEvent(event, own.optString("id").ifEmpty { null })
         } else {
             listener.onWidgetMessage(text)
         }
@@ -149,6 +151,9 @@ class CallWebView(context: Context, private val listener: Listener) : WebView(co
         add(CONTROLS)
         // Without it the page sees no getDisplayMedia and hides the button.
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)) add(CallPage.SCREEN_SHARE)
+        add(SharePage.SHARER)
+        add(SharePage.CHANNEL)
+        add(SharePage.VIEWER)
     }
 
     companion object {

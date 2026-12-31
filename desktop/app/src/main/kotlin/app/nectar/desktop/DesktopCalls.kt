@@ -8,8 +8,15 @@ import app.nectar.core.matrix.calls.CallPhase
 import app.nectar.core.matrix.calls.CallReadiness
 import app.nectar.core.matrix.calls.CallSignal
 import app.nectar.core.matrix.calls.MatrixCallSession
+import app.nectar.core.matrix.calls.RemoteInput
+import app.nectar.core.matrix.calls.ScreenSharing
+import app.nectar.core.matrix.calls.SharePage
+import app.nectar.core.matrix.calls.ShareSource
 import app.nectar.desktop.calls.CallPageServer
 import app.nectar.desktop.calls.CallWebView
+import app.nectar.desktop.calls.ScreenControl
+import app.nectar.desktop.calls.ScreenTools
+import app.nectar.desktop.calls.SharedThing
 import java.awt.Desktop
 import java.io.File
 import java.net.URI
@@ -44,8 +51,17 @@ data class DesktopCall(
     val view: CallWebView? = null,
     /** This PC can't show it inside Nectar, so it's in a browser window. */
     val inBrowser: Boolean = false,
+    /** Drawing on shared screens and controlling them, once the call is open. */
+    val sharing: ScreenSharing? = null,
 ) {
     fun isFor(accountId: String, roomId: String) = this.accountId == accountId && this.roomId == roomId
+}
+
+/** What Windows knows it by; null for a browser tab. */
+internal fun ShareSource.thing(): SharedThing? = when (kind) {
+    ShareSource.Kind.Screen -> id?.let { SharedThing(isWindow = false, it) }
+    ShareSource.Kind.Window -> id?.let { SharedThing(isWindow = true, it) }
+    else -> null
 }
 
 /** Something the user should be told about a call that didn't start. */
@@ -201,7 +217,7 @@ class DesktopCalls(
         val finished = CompletableDeferred<Unit>()
         lateinit var widget: MatrixCallSession
         val server = CallPageServer(
-            rewriteIndex = { CallPage.inject(it, listOf(CallPage.HTTP_HOST, CallPage.BRIDGE)) },
+            rewriteIndex = { CallPage.inject(it, listOf(CallPage.HTTP_HOST, CallPage.BRIDGE, SharePage.SHARER, SharePage.CHANNEL, SharePage.VIEWER)) },
             preferredPort = PORT,
             onMessage = { widget.fromPage(it) },
             // The window was closed without hanging up. The homeserver takes
@@ -212,8 +228,10 @@ class DesktopCalls(
             widget = session.matrixCalls.open(roomId, video, server.pageUrl, dark, Locale.getDefault().toLanguageTag())
             widget.use {
                 synchronized(lock) { live = widget }
-                _current.update { it?.copy(roomName = widget.roomName) }
+                widget.sharing.canControl = { ScreenTools.isAvailable && it.thing() != null }
+                _current.update { it?.copy(roomName = widget.roomName, sharing = widget.sharing) }
                 coroutineScope {
+                    launch(Dispatchers.IO) { obey(widget.sharing) }
                     launch { widget.run() }
                     launch { widget.toPage.collect(server::send) }
                     launch {
@@ -248,6 +266,38 @@ class DesktopCalls(
                 }
             }
         }
+    }
+
+    /** Moves this PC's mouse and types for whoever you gave control. */
+    private suspend fun obey(sharing: ScreenSharing) {
+        var control: ScreenControl? = null
+        try {
+            sharing.control.collect { event ->
+                when (event) {
+                    is ScreenSharing.ControlEvent.Started -> {
+                        control?.close()
+                        control = event.source.thing()?.let { ScreenControl.open(it, onStopped = sharing::stopControl) }
+                        if (control == null) sharing.stopControl()
+                    }
+                    is ScreenSharing.ControlEvent.Input -> control?.obey(event.input)
+                    ScreenSharing.ControlEvent.Stopped -> {
+                        control?.close()
+                        control = null
+                    }
+                }
+            }
+        } finally {
+            control?.close()
+        }
+    }
+
+    private fun ScreenControl.obey(input: RemoteInput) = when (input) {
+        is RemoteInput.Move -> move(input.x, input.y)
+        is RemoteInput.Press -> press(input.button.ordinal, input.down, input.x, input.y)
+        is RemoteInput.Wheel -> wheel(input.across, input.up, input.x, input.y)
+        is RemoteInput.Key -> key(input.key, input.extended, input.down)
+        is RemoteInput.Text -> type(input.text)
+        RemoteInput.LetGo -> letGo()
     }
 
     /** Opens the page for showing inside Nectar; null when this PC can't. */

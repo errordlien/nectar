@@ -46,6 +46,7 @@ import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.core.matrix.calls.CallReadiness
 import app.nectar.core.matrix.calls.MatrixCallSession
+import app.nectar.core.matrix.calls.ScreenSharing
 import app.nectar.prefs.AppPrefs
 import app.nectar.prefs.ThemeMode
 import app.nectar.ui.NectarTheme
@@ -222,6 +223,7 @@ class MatrixCallActivity : ComponentActivity(), CallWebView.Listener {
                         }
                     }
                 }
+                launch { showDrawings(session.sharing) }
                 // Signing out ends the call with the account.
                 launch {
                     app.accounts.signedOut.first { it.userId == matrix.userId }
@@ -340,6 +342,16 @@ class MatrixCallActivity : ComponentActivity(), CallWebView.Listener {
         }
         controller.update(controller.current.value?.copy(sharingScreen = true))
         page.send(JSONObject().put("nectar", "screen-started").put("width", width).put("height", height).toString())
+    }
+
+    /** Others may draw on the screen you share; this puts it over whatever app you're showing. */
+    private suspend fun showDrawings(sharing: ScreenSharing) {
+        val drawings = SharedDrawings(this)
+        try {
+            sharing.strokes.collect { drawings.show(it, controller.current.value?.roomName.orEmpty()) }
+        } finally {
+            drawings.close()
+        }
     }
 
     private fun sharingEnded() {

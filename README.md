@@ -158,6 +158,22 @@ set up. To do it by hand, follow Element Call's
 - **Screen sharing:** in the call, press the share button. On Android 14+ you
   can share one app instead of the whole screen. Android shares the picture
   only, not the phone's sound.
+  On Windows you pick a whole screen or a single window.
+- **Drawing on a shared screen:** press Draw next to the shared picture. The
+  person sharing sees it on their own screen and can clear it or turn it off.
+  Drawings fade after 10 seconds. To see them on a phone you share, allow
+  Nectar to display over other apps; it asks the first time.
+- **Controlling a shared PC:** press "Ask for control", or the person sharing
+  presses "Give control" on their sharing bar. Nobody gets control without a
+  yes on the shared PC. One person at a time, only in encrypted chats, and only
+  what is shared: share a window and they can reach only that window. They can
+  never click or type in Nectar. Using your own mouse pauses them;
+  Ctrl+Shift+F12 or the sharing bar stops them. You can control a PC from a
+  phone too.
+- **What it can't do:** nobody can control a shared phone, Windows doesn't let
+  anyone control programs run as administrator, and drawing and control work
+  only between Nectar users. Someone in Element sees the shared screen, not the
+  drawings.
 - **Leaving the call screen on Android** shrinks the call to a small window.
   Closing that window hangs up.
 - **On Windows** the call shows inside Nectar, above the chat's messages, and
