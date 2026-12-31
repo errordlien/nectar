@@ -417,6 +417,17 @@ on de-Googled phones. Users switch in Settings → Notifications.
    receipt for the newest message it showed (retried if that fails), so a
    message that arrives meanwhile stays unread and keeps its notification.
 
+**Verification requests:** homeservers push for events in rooms only, never for
+to-device messages, which verification requests are. So the device that asks
+wakes the account's phones itself (`PhoneWaker`): it reads `GET /pushers` and
+posts to each Nectar pusher's gateway, with `nectar_wake: verify` in the
+`default_payload` and no room or event. The phone (`VerificationWorker`,
+`VerificationNotifier`) reconnects sync, waits for the real request and notifies
+about that, so a forged push shows nothing. A phone that learns of the new device
+and its request in one sync drops the request (the SDK does), so a new sign-in
+also wakes phones before it asks, and asks again once after 12 seconds. Swarm
+sends the same push. Element doesn't, so its requests wait until Nectar syncs.
+
 **Self-hosting:** run ntfy (or any UnifiedPush server that is also a Matrix
 gateway) and point the ntfy Android app at it; nothing else is needed. Synapse
 must be able to reach the gateway URL.

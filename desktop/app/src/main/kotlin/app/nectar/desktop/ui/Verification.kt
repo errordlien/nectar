@@ -73,6 +73,7 @@ fun ConfirmIdentityDialog(
 @Composable
 fun VerificationDialog(flow: VerificationFlow) {
     val step by flow.step.collectAsState()
+    val phoneNotified by flow.phoneNotified.collectAsState()
     if (step is VerificationStep.Idle) return
     val close = {
         when (step) {
@@ -106,9 +107,13 @@ fun VerificationDialog(flow: VerificationFlow) {
                     is VerificationStep.Requesting -> {
                         Waiting(
                             when (val t = s.target) {
-                                VerificationTarget.ThisDevice ->
+                                VerificationTarget.ThisDevice -> if (phoneNotified) {
+                                    "Nectar on your phone should show a notification shortly. Tap it to accept. " +
+                                        "Or accept in Nectar or Element on any device where you're signed in."
+                                } else {
                                     "Open Nectar or Element on your phone (or another device where you're signed in) " +
                                         "and accept the verification request there."
+                                }
                                 is VerificationTarget.User -> "Waiting for ${t.userId} to accept on their device."
                             },
                         )

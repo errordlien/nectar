@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity(), LockableActivity {
             handleOauthRedirect(intent)
             handleOpenRoom(intent)
             handleOpenBridges(intent)
+            handleOpenVerification(intent)
             handleShare(intent)
             askForNotifications()
         }
@@ -78,6 +79,7 @@ class MainActivity : ComponentActivity(), LockableActivity {
         handleOauthRedirect(intent)
         handleOpenRoom(intent)
         handleOpenBridges(intent)
+        handleOpenVerification(intent)
         handleShare(intent)
     }
 
@@ -114,6 +116,13 @@ class MainActivity : ComponentActivity(), LockableActivity {
         setIntent(Intent(this, MainActivity::class.java))
     }
 
+    /** A tapped verification request: it's on screen as soon as its account is. */
+    private fun handleOpenVerification(intent: Intent?) {
+        if (intent?.action != ACTION_OPEN_VERIFICATION) return
+        intent.getStringExtra(EXTRA_ACCOUNT_ID)?.let((application as NectarApplication)::showAccount)
+        setIntent(Intent(this, MainActivity::class.java))
+    }
+
     private fun handleOauthRedirect(intent: Intent?) {
         val uri = intent?.dataString
         if (intent?.action == Intent.ACTION_VIEW && OAuthClient.isCallback(uri)) {
@@ -147,6 +156,7 @@ class MainActivity : ComponentActivity(), LockableActivity {
 
         /** Whose chat (or bridge) it is: a Matrix user id. Without it, any account that has it. */
         const val EXTRA_ACCOUNT_ID = "app.nectar.extra.ACCOUNT_ID"
+        const val ACTION_OPEN_VERIFICATION = "app.nectar.action.OPEN_VERIFICATION"
         const val ACTION_OPEN_BRIDGES = "app.nectar.action.OPEN_BRIDGES"
         const val EXTRA_BRIDGE_ID = "app.nectar.extra.BRIDGE_ID"
         const val EXTRA_ALERT_TAG = "app.nectar.extra.ALERT_TAG"

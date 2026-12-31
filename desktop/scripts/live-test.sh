@@ -3,7 +3,7 @@
 # encrypted messages with one copy of Nectar, then a second copy opens the
 # same data and carries on. With an older copy as the first, that shows an
 # update of the Matrix SDK leaves existing sign-ins working. Last, a new sign-in
-# asks a phone to verify it, with Nectar open there and closed.
+# asks a phone to verify it, with Nectar open there, closed, and woken by a push.
 #
 #   desktop/scripts/live-test.sh <old checkout> <old library dir> <new checkout> <new library dir>
 #
@@ -27,7 +27,7 @@ trap cleanup EXIT
 compose up -d
 for _ in $(seq 1 60); do curl -fs http://localhost:18450/health >/dev/null && break; sleep 1; done
 curl -fsS http://localhost:18450/health >/dev/null
-for who in alice bob carol dave erin; do
+for who in alice bob carol dave erin frank; do
     compose exec -T synapse register_new_matrix_user -c /live-test/homeserver.yaml \
         -u "$who" -p "$who-password" --no-admin http://localhost:8008 >/dev/null
 done
@@ -42,5 +42,5 @@ run() {
 }
 run first signInAndTalk "$old" "$old_lib"
 run upgrade existingSignInStillWorks "$new" "$new_lib"
-run verify "verify*" "$new" "$new_lib" 3
+run verify "verify*" "$new" "$new_lib" 4
 echo "Existing sign-ins carry on after the update, and new ones can be verified."

@@ -8,6 +8,7 @@ import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.core.matrix.profiles.ProfileSwitcher
 import app.nectar.core.matrix.push.MatrixPush
 import app.nectar.core.matrix.push.PushNotification
+import app.nectar.core.matrix.security.VerificationStep
 import java.awt.SystemTray
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -16,7 +17,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** A chat to open on screen, in the profile that shows it (null: whichever is on screen). */
@@ -42,7 +46,10 @@ class DesktopNotifier(
         set(value) {
             field = value
             // Looking at Nectar counts as having seen what popped up.
-            if (value) pendingChat = null
+            if (value) {
+                pendingChat = null
+                pendingAccount = null
+            }
         }
     @Volatile var visibleChats: Set<ChatKey> = emptySet()
 
@@ -56,6 +63,9 @@ class DesktopNotifier(
     /** The chat of the latest pop-up not yet looked at; a click on the tray opens it. */
     @Volatile private var pendingChat: ChatKey? = null
 
+    /** The account another device last asked to be verified for; a click on the tray shows it. */
+    @Volatile private var pendingAccount: String? = null
+
     private val _openRequests = MutableStateFlow<OpenChat?>(null)
     /** A chat to open because its notification was clicked; the UI calls [consumeOpenRequest]. */
     val openRequests: StateFlow<OpenChat?> = _openRequests.asStateFlow()
@@ -64,6 +74,14 @@ class DesktopNotifier(
         tray = trayState
         scope.launch {
             accounts.forEach { slot -> slot.controller.push.filterNotNull().collect { watch(slot, it) } }
+        }
+        scope.launch {
+            accounts.forEach { slot ->
+                slot.session.filterNotNull().collectLatest { session ->
+                    session.security.verification.step.map { it as? VerificationStep.Incoming }.distinctUntilChanged()
+                        .filterNotNull().collect { askToVerify(slot, session.userId, it) }
+                }
+            }
         }
         scope.launch {
             accounts.signedOut.collect { gone ->
@@ -97,12 +115,26 @@ class DesktopNotifier(
         }
     }
 
+    /** A device asks to be verified. In front, the window shows that itself. */
+    private fun askToVerify(slot: AccountSlot, accountId: String, request: VerificationStep.Incoming) {
+        if (windowFocused && accounts.current.value === slot) return
+        pendingAccount = slot.id
+        pendingChat = null
+        if (request.fromUserId == accountId) {
+            showAppNotice("Verify your other device?", "\"${request.deviceName ?: request.deviceId}\" asks to be verified. Click to compare emojis.")
+        } else {
+            showAppNotice("${request.fromName ?: request.fromUserId} wants to verify with you", "Click to compare emojis.")
+        }
+    }
+
     /**
      * Called by the tray icon's action, which on Windows fires both for a
      * click on the pop-up and a double-click on the icon. Either way, the
      * chat that last notified is the one worth opening.
      */
     fun onTrayAction() {
+        pendingAccount?.let(accounts::select)
+        pendingAccount = null
         pendingChat?.let(::openChat)
         pendingChat = null
     }
@@ -165,6 +197,7 @@ class DesktopNotifier(
             is PushNotification.Call -> return
         }
         val profile = profiles.labelFor(chat)
+        pendingAccount = null
         pendingChat = chat
         tray.sendNotification(Notification(if (profile == null) title else "$title · $profile", body, Notification.Type.None))
     }

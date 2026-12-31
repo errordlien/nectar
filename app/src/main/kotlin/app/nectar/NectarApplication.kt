@@ -29,6 +29,7 @@ import app.nectar.push.BridgeAlertNotifier
 import app.nectar.push.GooglePush
 import app.nectar.push.MessageNotifier
 import app.nectar.push.PushManager
+import app.nectar.push.VerificationNotifier
 import app.nectar.scheduling.WorkDeviceScheduler
 import app.nectar.share.IncomingShare
 import app.nectar.share.ShareHistory
@@ -121,6 +122,13 @@ class NectarApplication : Application() {
     lateinit var bridgeAlerts: BridgeAlertNotifier
         private set
 
+    /** Notifications for devices that ask to be verified. */
+    lateinit var verificationNotifier: VerificationNotifier
+        private set
+
+    /** Whether one of Nectar's main screens is showing. */
+    private val inFront = MutableStateFlow(false)
+
     private fun clearNotifications(chat: ChatKey) {
         messageNotifier.clearRoom(chat)
         bridgeAlerts.clearRoom(chat)
@@ -190,6 +198,11 @@ class NectarApplication : Application() {
         BridgesRequest(accountId, signInTo)
     }
 
+    /** Puts [accountId] on screen, wherever it was. */
+    fun showAccount(accountId: String) {
+        appScope.launch { accounts.await(accountId)?.let { accounts.select(it.id) } }
+    }
+
     /**
      * Something shared into Nectar from another app ("Share via").
      * Waits for the app lock. What's behind the lock screen is about to leave the screen,
@@ -250,6 +263,8 @@ class NectarApplication : Application() {
         callNotifier = CallNotifier(this, appScope, isInCall = { matrixCalls.current.value?.chat == it })
         messageNotifier = MessageNotifier(this, hideContent = { prefs.state.value.hidesNotificationText(appLock.isClosed) })
         bridgeAlerts = BridgeAlertNotifier(this)
+        verificationNotifier = VerificationNotifier(this, accounts, inFront)
+        appScope.launch { verificationNotifier.watch() }
         pushManager = PushManager(
             context = this,
             scope = appScope,
@@ -318,6 +333,7 @@ class NectarApplication : Application() {
     private fun watchLockableScreens() = registerActivityLifecycleCallbacks(
         object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
+                if (activity is MainActivity) inFront.value = true
                 if (activity !is LockableActivity) return
                 lockTimer?.cancel()
                 appLock.onStarted()
@@ -328,6 +344,7 @@ class NectarApplication : Application() {
             }
 
             override fun onActivityStopped(activity: Activity) {
+                if (activity is MainActivity && !activity.isChangingConfigurations) inFront.value = false
                 if (activity !is LockableActivity) return
                 appLock.onStopped(activity.isChangingConfigurations)
                 lockTimer?.cancel()

@@ -145,24 +145,19 @@ class MatrixPush(
 
     /**
      * The pushers the homeserver holds for this account (`GET /pushers`), to
-     * check that this phone's registration is really there. The SDK has no
-     * call for it, so this is a plain authenticated request.
+     * check that this phone's registration is really there.
      */
-    suspend fun pushers(): List<ServerPusher> = withContext(Dispatchers.IO) {
-        val token = client.session().accessToken
-        val base = client.homeserver().trimEnd('/')
-        val connection = URL("$base/_matrix/client/v3/pushers").openConnection() as HttpURLConnection
-        try {
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 15_000
-            connection.setRequestProperty("Authorization", "Bearer $token")
-            val code = connection.responseCode
-            if (code != 200) error("The homeserver answered $code")
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            ServerPusher.parseList(body)
-        } finally {
-            connection.disconnect()
-        }
+    suspend fun pushers(): List<ServerPusher> = client.pushers()
+
+    /**
+     * Reconnects sync. Android freezes Nectar in the background, and the
+     * connection it wakes up with may be long dead without either side
+     * knowing, which would hold up whatever the server has for this device.
+     */
+    suspend fun reconnect() {
+        if (closed) return
+        syncService.stop()
+        syncService.start()
     }
 
     /** How the account's default rule for ordinary messages notifies (see [MessageRule]). */

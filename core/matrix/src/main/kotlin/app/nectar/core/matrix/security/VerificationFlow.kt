@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.security
 
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -65,10 +66,26 @@ sealed interface VerificationStep {
 class VerificationFlow internal constructor(
     private val client: Client,
     private val scope: CoroutineScope,
+    /** Pushes to the person's phones, so they hear a request while Nectar is closed there. True if one was reached. */
+    private val wakePhones: suspend () -> Boolean,
 ) : AutoCloseable {
 
     private val _step = MutableStateFlow<VerificationStep>(VerificationStep.Idle)
     val step: StateFlow<VerificationStep> = _step.asStateFlow()
+
+    private val _phoneNotified = MutableStateFlow(false)
+
+    /** Whether the current request to verify this device was pushed to a phone. */
+    val phoneNotified: StateFlow<Boolean> = _phoneNotified.asStateFlow()
+
+    /** Counts requests to verify this device, to tell whether one is still the latest. */
+    private val requests = AtomicInteger()
+
+    /** An incoming request the other device just took back, usually to ask again. */
+    @Volatile private var withdrawn: VerificationStep.Incoming? = null
+
+    /** "Start" was pressed for [withdrawn], so it goes for the request that replaces it. */
+    @Volatile private var acceptNext = false
 
     private val mutex = Mutex()
     private var controller: SessionVerificationController? = null
@@ -81,16 +98,23 @@ class VerificationFlow internal constructor(
         override fun didReceiveVerificationRequest(details: SessionVerificationRequestDetails) {
             // Ignore a second request while one is on screen.
             val current = _step.value
-            if (current !is VerificationStep.Idle && current !is VerificationStep.Done &&
+            val replaced = withdrawn?.takeIf {
+                it.fromUserId == details.senderProfile.userId && it.deviceId == details.deviceId
+            }
+            if (replaced == null && current !is VerificationStep.Idle && current !is VerificationStep.Done &&
                 current !is VerificationStep.Cancelled && current !is VerificationStep.Failed
             ) {
                 return
             }
             outgoing = false
+            val accepted = replaced != null && acceptNext
+            withdrawn = null
+            acceptNext = false
             scope.launch {
                 runCatching {
                     controller?.acknowledgeVerificationRequest(details.senderProfile.userId, details.flowId)
                 }
+                if (accepted) return@launch accept()
                 _step.value = VerificationStep.Incoming(
                     fromUserId = details.senderProfile.userId,
                     fromName = details.senderProfile.displayName,
@@ -132,7 +156,23 @@ class VerificationFlow internal constructor(
             // Our own withdrawal: the next request is about to go out.
             if (askingAgain && _step.value is VerificationStep.Requesting) return
             val info = controller?.let { c -> c.sasCancelInfo() ?: c.requestCancelInfo() }
-            _step.value = VerificationStep.Cancelled(info?.takeUnless { it.cancelledByUs }?.reason)
+            val cancelled = VerificationStep.Cancelled(info?.takeUnless { it.cancelledByUs }?.reason)
+            val asked = _step.value as? VerificationStep.Incoming
+            if (asked == null) {
+                _step.value = cancelled
+                return
+            }
+            // A device that gets no answer takes its request back and sends a new one
+            // ([askAgain]). Don't take the question away from someone about to answer it.
+            withdrawn = asked
+            scope.launch {
+                delay(REPLACED_WITHIN_MS)
+                if (withdrawn !== asked) return@launch
+                withdrawn = null
+                val waiting = _step.value === asked || (acceptNext && _step.value is VerificationStep.Starting)
+                acceptNext = false
+                if (waiting) _step.value = cancelled
+            }
         }
 
         override fun didFinish() {
@@ -160,7 +200,22 @@ class VerificationFlow internal constructor(
     }
 
     /** Ask another of the user's own devices to verify this one. */
-    fun verifyThisDevice() = request(VerificationTarget.ThisDevice) { it.requestDeviceVerification() }
+    fun verifyThisDevice() = verifyThisDevice(again = false)
+
+    private fun verifyThisDevice(again: Boolean) {
+        val number = requests.incrementAndGet()
+        if (!again) _phoneNotified.value = false
+        request(VerificationTarget.ThisDevice) { it.requestDeviceVerification() }
+        scope.launch {
+            if (!wakePhones() || requests.get() != number) return@launch
+            _phoneNotified.value = true
+            if (again) return@launch
+            // The phone may have woken to this device and its request at once, and
+            // ignored the request (see [askAgain]). By now it knows this device.
+            delay(PHONE_WAKES_WITHIN_MS)
+            if (requests.get() == number && _step.value == VerificationStep.Requesting(VerificationTarget.ThisDevice)) askAgain()
+        }
+    }
 
     /** Ask [userId] to verify identities with us (emoji comparison). */
     fun verifyUser(userId: String) = request(VerificationTarget.User(userId)) { it.requestUserVerification(userId) }
@@ -191,7 +246,7 @@ class VerificationFlow internal constructor(
             }
             if (_step.value != asked) return@launch
             when (val target = asked.target) {
-                VerificationTarget.ThisDevice -> verifyThisDevice()
+                VerificationTarget.ThisDevice -> verifyThisDevice(again = true)
                 is VerificationTarget.User -> verifyUser(target.userId)
             }
         }
@@ -200,6 +255,10 @@ class VerificationFlow internal constructor(
     /** Accept an [VerificationStep.Incoming] request. The other side starts the emoji exchange. */
     fun accept() {
         _step.value = VerificationStep.Starting
+        if (withdrawn != null) {
+            acceptNext = true
+            return
+        }
         scope.launch { guard { it.acceptVerificationRequest() } }
     }
 
@@ -217,6 +276,8 @@ class VerificationFlow internal constructor(
     /** Stop whatever is in progress (decline an incoming request, or cancel ours). */
     fun cancel() {
         val wasActive = _step.value !is VerificationStep.Idle
+        withdrawn = null
+        acceptNext = false
         _step.value = VerificationStep.Idle
         if (wasActive) scope.launch { runCatching { attach()?.cancelVerification() } }
     }
@@ -245,5 +306,11 @@ class VerificationFlow internal constructor(
 
     private companion object {
         const val ASK_AGAIN_DELAY_MS = 1_500L
+
+        /** Longer than [ASK_AGAIN_DELAY_MS], plus the way there. */
+        const val REPLACED_WITHIN_MS = 5_000L
+
+        /** A push, a cold start and a first sync. */
+        const val PHONE_WAKES_WITHIN_MS = 12_000L
     }
 }

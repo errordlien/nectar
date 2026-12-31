@@ -34,6 +34,7 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun VerificationScreen(flow: VerificationFlow, onClose: () -> Unit) {
     val step by flow.step.collectAsStateWithLifecycle()
+    val phoneNotified by flow.phoneNotified.collectAsStateWithLifecycle()
     val close = {
         when (step) {
             VerificationStep.Done, VerificationStep.Failed, is VerificationStep.Cancelled -> flow.dismiss()
@@ -51,9 +52,13 @@ internal fun VerificationScreen(flow: VerificationFlow, onClose: () -> Unit) {
                 is VerificationStep.Requesting -> {
                     Waiting(
                         when (val t = s.target) {
-                            VerificationTarget.ThisDevice ->
+                            VerificationTarget.ThisDevice -> if (phoneNotified) {
+                                "Nectar on your other phone should show a notification shortly. Tap it to accept. " +
+                                    "Or accept in Nectar or Element on any device where you're signed in."
+                            } else {
                                 "Open Nectar or Element on a device where you're signed in, and accept the " +
                                     "verification request there."
+                            }
                             is VerificationTarget.User -> "Waiting for ${t.userId} to accept on their device."
                         },
                     )

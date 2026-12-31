@@ -10,6 +10,10 @@ data class ServerPusher(
     /** The push gateway the homeserver posts to (http pushers only). */
     val gatewayUrl: String?,
     val format: String?,
+    /** The device it was registered from, on servers that say. */
+    val deviceId: String? = null,
+    /** What the app asked to get with every push. */
+    val defaultPayload: Map<String, Any> = emptyMap(),
 ) {
     companion object {
         fun parseList(body: String): List<ServerPusher> {
@@ -23,6 +27,8 @@ data class ServerPusher(
                     deviceName = p.optString("device_display_name").ifBlank { null },
                     gatewayUrl = data?.optString("url")?.ifBlank { null },
                     format = data?.optString("format")?.ifBlank { null },
+                    deviceId = (p.optString("device_id").ifBlank { p.optString("org.matrix.msc3881.device_id") }).ifBlank { null },
+                    defaultPayload = data?.optJSONObject("default_payload")?.let { all -> all.keys().asSequence().associateWith { all.get(it) } }.orEmpty(),
                 )
             }
         }

@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.security
 
+import app.nectar.core.matrix.push.PhoneWaker
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -8,6 +9,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -112,8 +114,10 @@ class SecurityManager(private val client: Client) : AutoCloseable {
     private val _state = MutableStateFlow(SecurityState())
     val state: StateFlow<SecurityState> = _state.asStateFlow()
 
+    private val phones = PhoneWaker(client)
+
     /** Interactive (emoji) verification of this device or another user. */
-    val verification = VerificationFlow(client, scope)
+    val verification = VerificationFlow(client, scope, phones::wake)
 
     fun start() {
         _state.update {
@@ -147,6 +151,9 @@ class SecurityManager(private val client: Client) : AutoCloseable {
             _state.update { it.copy(keyStorage = encryption.backupState().toKeyStorage()) }
             refreshOtherDevices()
             verification.attach()
+            // Phones ignore a request from a device they haven't heard of. Waking them
+            // now lets them hear of this one before the person gets round to asking.
+            if (_state.first { it.device != DeviceTrust.Unknown }.device == DeviceTrust.Unverified) phones.wake()
         }
     }
 
