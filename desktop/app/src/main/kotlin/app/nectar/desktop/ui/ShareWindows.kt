@@ -177,7 +177,9 @@ private fun Question(asking: ShareViewer, sharing: ScreenSharing) {
     Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         BarText("Let ${asking.name} control your PC?", style = MaterialTheme.typography.titleMedium)
         Text(
-            "They can click and type in what you share, but not in Nectar. Use your mouse to pause them, or press Ctrl+Shift+F12 to stop.",
+            // Anyone can pick any name, so the Matrix id is there too.
+            "${asking.device.userId} can then click and type in what you share, but not in Nectar. " +
+                "Use your mouse to pause them, or press Ctrl+Shift+F12 to stop.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

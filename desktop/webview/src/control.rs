@@ -459,6 +459,11 @@ fn root(window: HWND) -> HWND {
     unsafe { GetAncestor(window, GA_ROOT) }
 }
 
+/// The window a dialog or picker belongs to, or the window itself.
+fn owner(window: HWND) -> HWND {
+    unsafe { GetAncestor(window, GA_ROOTOWNER) }
+}
+
 fn process_of(window: HWND) -> u32 {
     let mut process = 0;
     unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
@@ -467,13 +472,18 @@ fn process_of(window: HWND) -> u32 {
 
 /// Nectar's own windows, the call in it included, are never a guest's to use.
 fn is_ours(window: HWND) -> bool {
-    process_of(root(window)) == unsafe { GetCurrentProcessId() }
+    let us = unsafe { GetCurrentProcessId() };
+    // The browser engine's pop-ups run in a process of their own.
+    process_of(root(window)) == us || process_of(owner(window)) == us
 }
 
-/// The shared window, or a menu or dialog of the same program.
+/// The shared window, or a menu or dialog of its own. Being the same program
+/// isn't enough: a folder window and the whole taskbar are both Explorer.
 fn belongs_to(target: HWND, window: HWND) -> bool {
-    let window = root(window);
-    window == target || process_of(window) == process_of(target)
+    let thread = |window| unsafe { GetWindowThreadProcessId(window, None) };
+    root(window) == target
+        || owner(window) == target
+        || (thread(target) != 0 && thread(root(window)) == thread(target))
 }
 
 fn may_click(state: &State, at: POINT) -> bool {

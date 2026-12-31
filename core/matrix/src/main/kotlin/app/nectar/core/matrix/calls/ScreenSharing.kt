@@ -140,7 +140,6 @@ class ScreenSharing internal constructor(
         /** Can hear the call's own data channel. */
         var fast = false
         var answer = NONE
-        var refusedAt: Long? = null
         val color get() = COLORS[number % COLORS.size]
         fun shown() = ShareViewer(device, name)
     }
@@ -159,6 +158,9 @@ class ScreenSharing internal constructor(
     private val viewers = LinkedHashMap<CallDevice, Viewer>()
     private var nextNumber = 1
     private var askedAt = 0L
+
+    /** When you said no, by Matrix id: coming back as a new viewer or device doesn't undo it. */
+    private val refusedAt = mutableMapOf<String, Long>()
     private var letGo = false
     private var watching: Watching? = null
     private val linesUsed = mutableSetOf<String>()
@@ -265,7 +267,7 @@ class ScreenSharing internal constructor(
     private fun onAsk(viewer: Viewer) {
         val share = _mine.value ?: return
         viewer.heardAt = clock()
-        val refused = viewer.refusedAt
+        val refused = refusedAt[viewer.device.userId]
         when {
             isController(viewer) || share.asking?.device == viewer.device -> Unit
             share.control != MyShare.Control.Possible || !line.isInCall(viewer.device.userId) -> viewer.answer = REFUSED
@@ -450,7 +452,7 @@ class ScreenSharing internal constructor(
         _mine.value = share.copy(asking = null)
         val viewer = viewers[device] ?: return
         viewer.answer = REFUSED
-        if (deliberate) viewer.refusedAt = clock()
+        if (deliberate) refusedAt[device.userId] = clock()
         sendState(viewer)
     }
 
@@ -463,7 +465,7 @@ class ScreenSharing internal constructor(
         if (share.control != MyShare.Control.Possible) return
         share.asking?.takeIf { it.device != to.device }?.let { refuse(it.device, deliberate = false) }
         to.answer = GRANTED
-        to.refusedAt = null
+        refusedAt.remove(to.device.userId)
         to.heardAt = clock()
         letGo = false
         _mine.value = _mine.value?.copy(asking = null, controller = to.shown())

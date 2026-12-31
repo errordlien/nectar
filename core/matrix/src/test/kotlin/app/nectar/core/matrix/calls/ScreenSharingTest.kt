@@ -79,23 +79,23 @@ class ScreenSharingTest {
         }
     }
 
-    private val errol = Person("@errol:x")
+    private val anna = Person("@anna:x")
     private val dana = Person("@dana:x")
 
     private fun danaInControl() {
-        errol.share()
-        dana.watch(errol)
+        anna.share()
+        dana.watch(anna)
         dana.says("share-ask")
-        errol.sharing.allow(errol.sharing.mine.value!!.asking!!)
+        anna.sharing.allow(anna.sharing.mine.value!!.asking!!)
         assertEquals("granted", dana.view!!.getString("you"))
-        errol.control()
+        anna.control()
     }
 
     @Test
     fun `a viewer appears by name and may draw, but not control`() {
-        errol.share("window:4242:0")
-        dana.watch(errol)
-        val share = errol.sharing.mine.value!!
+        anna.share("window:4242:0")
+        dana.watch(anna)
+        val share = anna.sharing.mine.value!!
         assertEquals(ShareSource(ShareSource.Kind.Window, 4242), share.source)
         assertEquals(listOf("Dana"), share.viewers.map { it.name })
         assertTrue(dana.view!!.getBoolean("draw"))
@@ -103,19 +103,19 @@ class ScreenSharingTest {
         assertEquals("none", dana.view!!.getString("you"))
 
         dana.does("""{"t":"move","x":0.5,"y":0.5}""", """{"t":"button","b":0,"down":true,"x":0.5,"y":0.5}""", """{"t":"text","s":"rm"}""")
-        assertEquals(emptyList<ControlEvent>(), errol.control())
+        assertEquals(emptyList<ControlEvent>(), anna.control())
     }
 
     @Test
     fun `control is asked for, allowed, used and taken back`() {
-        errol.share()
-        dana.watch(errol)
+        anna.share()
+        dana.watch(anna)
         dana.says("share-ask")
         assertEquals("asked", dana.view!!.getString("you"))
-        val asking = errol.sharing.mine.value!!.asking!!
+        val asking = anna.sharing.mine.value!!.asking!!
         assertEquals("Dana", asking.name)
-        errol.sharing.allow(asking)
-        assertEquals("Dana", errol.sharing.mine.value!!.controller!!.name)
+        anna.sharing.allow(asking)
+        assertEquals("Dana", anna.sharing.mine.value!!.controller!!.name)
 
         dana.does(
             """{"t":"move","x":0.25,"y":2}""",
@@ -131,79 +131,85 @@ class ScreenSharingTest {
                 ControlEvent.Input(RemoteInput.Key('Z'.code, false, true)),
                 ControlEvent.Input(RemoteInput.Text("hi")),
             ),
-            errol.control(),
+            anna.control(),
         )
 
-        errol.sharing.stopControl()
+        anna.sharing.stopControl()
         assertEquals("none", dana.view!!.getString("you"))
         dana.does("""{"t":"text","s":"more"}""")
-        assertEquals(listOf(ControlEvent.Stopped), errol.control())
+        assertEquals(listOf(ControlEvent.Stopped), anna.control())
     }
 
     @Test
     fun `an answer only counts for whoever was asked about`() {
         val sam = Person("@sam:x")
-        errol.share()
-        dana.watch(errol)
-        sam.watch(errol)
+        anna.share()
+        dana.watch(anna)
+        sam.watch(anna)
         dana.says("share-ask")
-        val dana1 = errol.sharing.mine.value!!.asking!!
+        val dana1 = anna.sharing.mine.value!!.asking!!
         sam.says("share-ask")
         assertEquals("busy", sam.view!!.getString("you"))
         dana.says("share-release")
         sam.says("share-ask")
         // Clicked just as the question changed from Dana to Sam.
-        errol.sharing.allow(dana1)
-        assertNull(errol.sharing.mine.value!!.controller)
-        assertEquals("Sam", errol.sharing.mine.value!!.asking!!.name)
+        anna.sharing.allow(dana1)
+        assertNull(anna.sharing.mine.value!!.controller)
+        assertEquals("Sam", anna.sharing.mine.value!!.asking!!.name)
     }
 
     @Test
     fun `only one person has control, and others can't use it`() {
         val sam = Person("@sam:x")
         danaInControl()
-        sam.watch(errol)
+        sam.watch(anna)
         sam.does("""{"t":"text","s":"hi"}""")
         sam.says("share-ask")
         assertEquals("busy", sam.view!!.getString("you"))
-        assertEquals(emptyList<ControlEvent>(), errol.control())
-        errol.sharing.giveControl(errol.sharing.mine.value!!.viewers.single { it.name == "Sam" })
+        assertEquals(emptyList<ControlEvent>(), anna.control())
+        anna.sharing.giveControl(anna.sharing.mine.value!!.viewers.single { it.name == "Sam" })
         assertEquals("none", dana.view!!.getString("you"))
         dana.does("""{"t":"text","s":"still me?"}""")
-        assertEquals(listOf("Stopped", "Started"), errol.control().map { it::class.simpleName })
+        assertEquals(listOf("Stopped", "Started"), anna.control().map { it::class.simpleName })
     }
 
     @Test
     fun `a refusal sticks for a while, and silence is a no`() {
-        errol.share()
-        dana.watch(errol)
+        anna.share()
+        dana.watch(anna)
         dana.says("share-ask")
-        errol.sharing.refuse(errol.sharing.mine.value!!.asking!!)
+        anna.sharing.refuse(anna.sharing.mine.value!!.asking!!)
         dana.says("share-ask")
         assertEquals("refused", dana.view!!.getString("you"))
-        assertNull(errol.sharing.mine.value!!.asking)
+        assertNull(anna.sharing.mine.value!!.asking)
+        // Nor does leaving and coming back help.
+        dana.says("share-unwatch")
+        dana.watch(anna)
+        dana.says("share-ask")
+        assertEquals("refused", dana.view!!.getString("you"))
+        assertNull(anna.sharing.mine.value!!.asking)
 
         now += ScreenSharing.ASK_AGAIN_MS + 1
         dana.says("share-ask")
-        assertNotNull(errol.sharing.mine.value!!.asking)
+        assertNotNull(anna.sharing.mine.value!!.asking)
         now += ScreenSharing.ASK_FOR_MS + 1
-        errol.sharing.tick()
-        assertNull(errol.sharing.mine.value!!.asking)
+        anna.sharing.tick()
+        assertNull(anna.sharing.mine.value!!.asking)
         assertEquals("refused", dana.view!!.getString("you"))
     }
 
     @Test
     fun `control ends with the share, and a new share starts without it`() {
         danaInControl()
-        errol.share("window:7:0")
-        assertEquals(listOf(ControlEvent.Stopped), errol.control())
-        assertNull(errol.sharing.mine.value!!.controller)
+        anna.share("window:7:0")
+        assertEquals(listOf(ControlEvent.Stopped), anna.control())
+        assertNull(anna.sharing.mine.value!!.controller)
         assertNull(dana.view)
         now += 2_000
         dana.sharing.tick()
         assertEquals("none", dana.view!!.getString("you"))
         dana.does("""{"t":"text","s":"hi"}""")
-        assertEquals(emptyList<ControlEvent>(), errol.control())
+        assertEquals(emptyList<ControlEvent>(), anna.control())
     }
 
     @Test
@@ -211,20 +217,20 @@ class ScreenSharingTest {
         danaInControl()
         dana.offline = true
         now += ScreenSharing.LET_GO_MS + 1
-        errol.sharing.tick()
-        errol.sharing.tick()
-        assertEquals(listOf(ControlEvent.Input(RemoteInput.LetGo)), errol.control())
+        anna.sharing.tick()
+        anna.sharing.tick()
+        assertEquals(listOf(ControlEvent.Input(RemoteInput.LetGo)), anna.control())
         now += ScreenSharing.CONTROLLER_GONE_MS
-        errol.sharing.tick()
-        assertEquals(listOf(ControlEvent.Stopped), errol.control())
+        anna.sharing.tick()
+        assertEquals(listOf(ControlEvent.Stopped), anna.control())
 
         dana.offline = false
-        errol.sharing.giveControl(errol.sharing.mine.value!!.viewers.single())
-        errol.control()
+        anna.sharing.giveControl(anna.sharing.mine.value!!.viewers.single())
+        anna.control()
         inCall -= dana.user
-        errol.sharing.tick()
-        assertEquals(listOf(ControlEvent.Stopped), errol.control())
-        assertEquals(emptyList<ShareViewer>(), errol.sharing.mine.value!!.viewers)
+        anna.sharing.tick()
+        assertEquals(listOf(ControlEvent.Stopped), anna.control())
+        assertEquals(emptyList<ShareViewer>(), anna.sharing.mine.value!!.viewers)
     }
 
     @Test
@@ -233,10 +239,10 @@ class ScreenSharingTest {
         repeat(30) {
             now += 1_000
             dana.sharing.tick()
-            errol.sharing.tick()
+            anna.sharing.tick()
         }
-        assertNotNull(errol.sharing.mine.value!!.controller)
-        assertEquals(emptyList<ControlEvent>(), errol.control())
+        assertNotNull(anna.sharing.mine.value!!.controller)
+        assertEquals(emptyList<ControlEvent>(), anna.control())
     }
 
     @Test
@@ -259,87 +265,87 @@ class ScreenSharingTest {
     fun `strangers get no answer`() {
         val eve = Person("@eve:x")
         inCall -= eve.user
-        errol.share()
-        eve.watch(errol)
-        assertEquals(emptyList<Pair<CallDevice, JSONObject>>(), errol.sent)
+        anna.share()
+        eve.watch(anna)
+        assertEquals(emptyList<Pair<CallDevice, JSONObject>>(), anna.sent)
         // Nor can they pass themselves off as the one who shares.
-        dana.watch(errol)
+        dana.watch(anna)
         val before = dana.view!!.toString()
-        dana.sharing.onToDevice(eve.user, JSONObject(errol.sent.last().second.toString()).put("you", "granted"))
+        dana.sharing.onToDevice(eve.user, JSONObject(anna.sent.last().second.toString()).put("you", "granted"))
         assertEquals(before, dana.view!!.toString())
     }
 
     @Test
     fun `packets can't be repeated, changed or sent by someone else`() {
         danaInControl()
-        listOf(errol, dana).forEach { it.says("share-link", "open" to true) }
-        // The same key as Dana's, by way of what Errol sent her.
-        val state = errol.sent.last { it.first == dana.device && it.second.getString("kind") == "state" }.second
+        listOf(anna, dana).forEach { it.says("share-link", "open" to true) }
+        // The same key as Dana's, by way of what Anna sent her.
+        val state = anna.sent.last { it.first == dana.device && it.second.getString("kind") == "state" }.second
         val line = ShareLine(ScreenSharing.decode(state.getString("line"))!!, ScreenSharing.decode(state.getString("key"))!!, sharer = false)
         repeat(100) { line.seal("[]") }
         val packet = line.seal("""[{"t":"text","s":"once"}]""")
-        repeat(2) { errol.says("share-packet", "data" to ScreenSharing.encode(packet)) }
-        assertEquals(1, errol.control().size)
+        repeat(2) { anna.says("share-packet", "data" to ScreenSharing.encode(packet)) }
+        assertEquals(1, anna.control().size)
 
         val changed = line.seal("""[{"t":"text","s":"twice"}]""").also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }
-        errol.says("share-packet", "data" to ScreenSharing.encode(changed))
+        anna.says("share-packet", "data" to ScreenSharing.encode(changed))
         val wrongKey = ShareLine(ScreenSharing.decode(state.getString("line"))!!, ByteArray(ShareLine.KEY_BYTES), sharer = false)
         repeat(200) { wrongKey.seal("[]") }
-        errol.says("share-packet", "data" to ScreenSharing.encode(wrongKey.seal("""[{"t":"text","s":"no"}]""")))
-        assertEquals(emptyList<ControlEvent>(), errol.control())
+        anna.says("share-packet", "data" to ScreenSharing.encode(wrongKey.seal("""[{"t":"text","s":"no"}]""")))
+        assertEquals(emptyList<ControlEvent>(), anna.control())
     }
 
     @Test
     fun `everyone sees what anyone draws, until it fades or is wiped`() {
         val sam = Person("@sam:x")
-        errol.share()
-        dana.watch(errol)
-        sam.watch(errol)
+        anna.share()
+        dana.watch(anna)
+        sam.watch(anna)
         sam.says("share-link", "open" to true) // Sam has the fast way, the others don't.
         dana.does("""{"t":"draw","id":5,"p":[0.1,0.1,0.2,0.2]}""")
         dana.does("""{"t":"draw","id":5,"p":[0.3,0.3]}""")
-        val stroke = errol.sharing.strokes.value.single()
+        val stroke = anna.sharing.strokes.value.single()
         assertEquals("Dana", stroke.name)
         assertEquals(listOf(0.1f, 0.1f, 0.2f, 0.2f, 0.3f, 0.3f), stroke.points)
         assertEquals(2, sam.drawings.size)
         assertEquals("Dana", sam.drawings[0].getString("name"))
         assertEquals("she has drawn that herself", 0, dana.drawings.size)
 
-        errol.sharing.draw(1, listOf(0.5f, 0.5f))
+        anna.sharing.draw(1, listOf(0.5f, 0.5f))
         assertEquals(1, dana.drawings.size)
         dana.does("""{"t":"clear"}""")
-        assertEquals(listOf(0), errol.sharing.strokes.value.map { it.by })
+        assertEquals(listOf(0), anna.sharing.strokes.value.map { it.by })
         now += ScreenSharing.STROKE_MS
-        errol.sharing.tick()
-        assertEquals(emptyList<ShareStroke>(), errol.sharing.strokes.value)
+        anna.sharing.tick()
+        assertEquals(emptyList<ShareStroke>(), anna.sharing.strokes.value)
 
-        errol.sharing.setDrawing(false)
+        anna.sharing.setDrawing(false)
         assertFalse(dana.view!!.getBoolean("draw"))
         dana.does("""{"t":"draw","id":6,"p":[0.1,0.1]}""")
-        assertEquals(emptyList<ShareStroke>(), errol.sharing.strokes.value)
+        assertEquals(emptyList<ShareStroke>(), anna.sharing.strokes.value)
     }
 
     @Test
     fun `a viewer finds a share that Nectar hears about later, and comes back after losing track`() {
-        dana.watch(errol)
+        dana.watch(anna)
         assertNull(dana.view)
-        errol.share()
+        anna.share()
         now += ScreenSharing.HELLO_AGAIN_MS[0]
         dana.sharing.tick()
         assertNotNull(dana.view)
 
         dana.offline = true
         now += ScreenSharing.GONE_MS + 1
-        errol.sharing.tick()
+        anna.sharing.tick()
         dana.sharing.tick()
-        assertEquals(0, errol.sharing.mine.value!!.viewers.size)
+        assertEquals(0, anna.sharing.mine.value!!.viewers.size)
         assertNull(dana.view)
         dana.offline = false
         now += ScreenSharing.HELLO_AGAIN_MS.last()
         dana.sharing.tick()
         assertNotNull(dana.view)
         dana.does("""{"t":"draw","id":1,"p":[0.1,0.1]}""")
-        assertEquals(1, errol.sharing.strokes.value.size)
+        assertEquals(1, anna.sharing.strokes.value.size)
     }
 
     @Test
