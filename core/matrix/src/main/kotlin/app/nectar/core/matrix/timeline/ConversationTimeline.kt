@@ -37,6 +37,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.matrix.rustcomponents.sdk.AssetType
 import org.matrix.rustcomponents.sdk.AudioInfo
@@ -457,6 +459,19 @@ class ConversationTimeline internal constructor(
         )
         members[userId] = info
         return info
+    }
+
+    private val rulesLock = Mutex()
+    private var rules: ReactionRules? = null
+
+    /** Which reactions reach the others here. Cached; if the server can't be asked, any, until the next time. */
+    suspend fun reactionRules(): ReactionRules = rulesLock.withLock {
+        rules?.let { return it }
+        when (val answer = bridges.reactionRules(room.id())) {
+            is BridgeLookup.Lookup.Found -> answer.value.also { rules = it }
+            BridgeLookup.Lookup.None -> ReactionRules.ANY.also { rules = it }
+            BridgeLookup.Lookup.Failed -> ReactionRules.ANY
+        }
     }
 
     suspend fun toggleReaction(target: EventRef, key: String) {

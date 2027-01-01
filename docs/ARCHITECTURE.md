@@ -715,6 +715,25 @@ on Windows it's a panel beside the chat (Ctrl+Shift+F).
 - It opens its own live timeline, but the SDK shares each room's loaded history,
   so an open chat gets longer too while a search goes back through it.
 
+## Reactions
+
+Any sent message can be reacted to, in every kind of chat. Android shows a few
+emoji and a full picker on a long press; Windows when you point at a message.
+Holding (Android) or pointing at (Windows) a reaction says who reacted.
+
+- `EmojiCatalog` reads the emoji and their search words from
+  `core/matrix/src/main/resources/app/nectar/emoji.txt`. Android leaves out
+  the ones the phone can't draw.
+- Bridges say what their network takes in `com.beeper.room_features`
+  (`reaction`, `allowed_reactions`), which `ReactionRules` reads. Emoji the
+  network doesn't take aren't offered. If it takes no reactions there's a
+  note instead of a block, because some bridges leave the field out.
+- Where a network allows one reaction per person, like WhatsApp, its bridge
+  takes the earlier one back, so Nectar needn't.
+- A network's own emoji arrives as an `mxc://` address and is shown as a picture.
+  The SDK doesn't pass on its name.
+- In a linked person's chat a reaction goes to the room the message is in.
+
 ## Mentions
 
 Typing "@" in a chat's message box lists the people in it, most recent writers

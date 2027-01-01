@@ -218,6 +218,13 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
 
     suspend fun endPoll(pollEventId: String, question: String) = partOf(EventRef.Remote(pollEventId)).endPoll(pollEventId, question)
 
+    /** See [ConversationTimeline.reactionRules]: those of the room [target] is in. */
+    suspend fun reactionRules(target: EventRef): ReactionRules = partOf(target).reactionRules()
+
+    /** Name and avatar of someone who wrote or reacted to [message]. */
+    suspend fun member(message: TimelineEntry.Message, userId: String): MemberInfo =
+        (parts.firstOrNull { it.roomId == message.roomId } ?: parts.first()).timeline.member(userId)
+
     suspend fun toggleReaction(target: EventRef, key: String) = partOf(target).toggleReaction(target, key)
 
     /** See [ConversationTimeline.setPinned]. */

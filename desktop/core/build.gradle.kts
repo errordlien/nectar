@@ -16,6 +16,7 @@ val shared = rootDir.resolve("../core/matrix/src")
 sourceSets {
     main {
         kotlin.srcDir(shared.resolve("main/kotlin"))
+        resources.srcDir(shared.resolve("main/resources"))
         kotlin.exclude(
             // Android Keystore session storage; desktop uses DPAPI.
             "app/nectar/core/matrix/KeystoreSessionStore.kt",

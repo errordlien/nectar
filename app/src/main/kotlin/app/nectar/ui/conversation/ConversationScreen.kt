@@ -38,7 +38,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,7 +45,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
@@ -56,9 +54,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -109,7 +104,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import app.nectar.ui.components.MessageKeyboard
@@ -188,6 +182,7 @@ import app.nectar.core.matrix.timeline.PhotoAlbums
 import app.nectar.core.matrix.timeline.ReplyPreview
 import app.nectar.core.matrix.timeline.SendState
 import app.nectar.core.matrix.timeline.TextStyle
+import app.nectar.core.matrix.timeline.ReactionRules
 import app.nectar.core.matrix.timeline.TimelineEntry
 import app.nectar.ui.formatDay
 import app.nectar.ui.formatFileSize
@@ -348,6 +343,7 @@ fun ConversationScreen(
         val translation = translations.shown.value[entry.translationKey]?.takeIf { it.source == translatable }
         MessageActionsSheet(
             entry = entry,
+            reactionRules = rememberReactionRules(entry, viewModel),
             canTranslate = translatable != null,
             translation = translation,
             onTranslate = { translatable?.let { translations.translate(entry.translationKey, it, entry.senderId) } },
@@ -415,7 +411,7 @@ fun ConversationScreen(
         )
     }
     pickingEmojiFor?.let { entry ->
-        EmojiPickerSheet(onPick = { viewModel.toggleReaction(entry.id, it) }, onDismiss = { pickingEmojiFor = null })
+        EmojiPickerSheet(rememberReactionRules(entry, viewModel), onPick = { viewModel.toggleReaction(entry.id, it) }, onDismiss = { pickingEmojiFor = null })
     }
     confirmDelete?.let { entry ->
         AlertDialog(
@@ -1016,25 +1012,7 @@ private fun MessageRow(
                     }
                 }
                 if (entry.reactions.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(top = 2.dp).offset(y = (-2).dp),
-                    ) {
-                        entry.reactions.forEach { reaction ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (reaction.reactedByMe) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
-                                border = if (reaction.reactedByMe) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
-                                onClick = { onReact(reaction.key) },
-                            ) {
-                                Text(
-                                    if (reaction.count > 1) "${reaction.key} ${reaction.count}" else reaction.key,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
-                    }
+                    ReactionChips(entry, viewModel, onReact, Modifier.padding(top = 2.dp).offset(y = (-2).dp))
                 }
                 if (entry.readBy.isNotEmpty() && !isDirect) ReceiptAvatars(entry.readBy, viewModel)
             }
@@ -1335,6 +1313,7 @@ private fun MessageBody.Voice.asAttachment() = MessageBody.Attachment(
 @Composable
 private fun MessageActionsSheet(
     entry: TimelineEntry.Message,
+    reactionRules: ReactionRules,
     canTranslate: Boolean,
     translation: MessageTranslation?,
     onTranslate: () -> Unit,
@@ -1361,13 +1340,14 @@ private fun MessageActionsSheet(
     ScrollingSheet(onDismiss) {
         if (sent && live) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                QUICK_REACTIONS.forEach { emoji ->
+                QUICK_REACTIONS.filter(reactionRules::allows).forEach { emoji ->
                     Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, onClick = act { onReact(emoji) }) {
                         Text(emoji, fontSize = 24.sp, modifier = Modifier.padding(8.dp))
                     }
                 }
                 IconButton(onClick = act(onMoreReactions)) { Icon(Icons.Outlined.AddReaction, "More reactions") }
             }
+            if (!reactionRules.passedOn) NotPassedOn(Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp))
             HorizontalDivider(Modifier.padding(top = 8.dp))
         }
         if (sent && live) ActionRow(Icons.AutoMirrored.Filled.Reply, "Reply", act(onReply))
@@ -1407,33 +1387,6 @@ private fun ActionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
         Icon(icon, null, tint = if (danger) color else MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(20.dp))
         Text(label, style = MaterialTheme.typography.bodyLarge, color = color)
-    }
-}
-
-private val EMOJI = (
-    "😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😙 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 😮‍💨 " +
-        "🤥 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🥵 🥶 🥴 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 " +
-        "😓 😩 😫 🥱 😤 😡 😠 🤬 😈 💀 💩 🤡 👻 👽 🤖 😺 😸 😹 😻 🙈 🙉 🙊 💋 💌 💘 💝 💖 💗 💓 💞 💕 💟 ❣️ 💔 ❤️ 🧡 💛 💚 💙 💜 " +
-        "🤎 🖤 🤍 💯 💢 💥 💫 💦 💨 👋 🤚 ✋ 🖖 👌 🤌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 " +
-        "👀 🧠 🔥 ✨ 🌟 ⭐ 🎉 🎊 🎁 🏆 ⚽ 🏀 🎮 🎵 🎶 ☕ 🍺 🍻 🥂 🍷 🍕 🍔 🍟 🌮 🍣 🍩 🍪 🎂 🍰 🍫 🍿 🥑 🍎 🍌 🍓 🌈 ☀️ 🌧️ ⚡ ❄️ " +
-        "🌊 🐶 🐱 🐭 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🦆 🦉 🐝 🦋 🐌 🐢 🐍 🦘 🐨 ✅ ❌ ❓ ❗ ⚠️ 🚀 ✈️ 🚗 🏠 💼 📅 📌 📎 💡 🔒 🔑"
-    ).split(" ").filter { it.isNotBlank() }.distinct()
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun EmojiPickerSheet(onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        LazyVerticalGrid(GridCells.Adaptive(48.dp), Modifier.fillMaxWidth().heightIn(max = 360.dp).padding(horizontal = 8.dp)) {
-            items(EMOJI) { emoji ->
-                Box(
-                    Modifier.size(48.dp).clip(CircleShape).clickable {
-                        onPick(emoji)
-                        onDismiss()
-                    },
-                    contentAlignment = Alignment.Center,
-                ) { Text(emoji, fontSize = 26.sp) }
-            }
-        }
     }
 }
 
