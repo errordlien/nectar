@@ -1,5 +1,7 @@
 package app.nectar.desktop.ui
 
+import androidx.compose.foundation.ContextMenuArea
+import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Badge
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -59,6 +62,7 @@ import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.contacts.Person
 import app.nectar.core.matrix.rooms.RoomFilter
 import app.nectar.core.matrix.search.MessageTarget
+import app.nectar.core.matrix.spaces.Space
 import org.matrix.rustcomponents.sdk.SyncServiceState
 
 /** What the chat list shows: SDK-side filter and search, plus our network and sort. */
@@ -70,6 +74,25 @@ class ChatListModel {
 
     /** Picked on the network rail; null means every network. */
     var network by mutableStateOf<Network?>(null)
+        private set
+
+    /** The space picked on the rail, by id. Picking one shows its chats on every network, so [network] is null then. */
+    var space by mutableStateOf<String?>(null)
+        private set
+
+    /** Lists every chat, whatever [filter] and [query] say, while a dialog needs them all. */
+    var everyChat by mutableStateOf(false)
+
+    fun pick(network: Network?) {
+        this.network = network
+        space = null
+    }
+
+    fun pickSpace(id: String) {
+        network = null
+        space = id
+    }
+
     val searchFocus = FocusRequester()
 }
 
@@ -99,6 +122,10 @@ fun ChatListPane(
     selectedKey: String?,
     listState: LazyListState,
     onSelect: (ChatListItem) -> Unit,
+    /** The open space, if one is picked. */
+    space: Space?,
+    onSpaceSettings: (Space) -> Unit,
+    onChatSpaces: (ChatListItem) -> Unit,
     contacts: ContactsState,
     /** Every chat whose name the search matched, before the network rail narrows them. */
     chatRoomIds: Set<String>,
@@ -112,7 +139,7 @@ fun ChatListPane(
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    model.network?.label ?: "All networks",
+                    space?.name ?: model.network?.label ?: "All networks",
                     style = MaterialTheme.typography.titleLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -124,6 +151,11 @@ fun ChatListPane(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (space != null) {
+                IconButton(onClick = { onSpaceSettings(space) }) {
+                    Icon(Icons.Default.Tune, contentDescription = "Chats in ${space.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             FilterMenu(model)
         }
@@ -167,12 +199,16 @@ fun ChatListPane(
         }
         when {
             !loaded -> Hint("Loading chats…")
+            items.isEmpty() && space != null && space.canEdit && model.filter == RoomFilter.All ->
+                Hint("No chats in this space yet. Add some with the button next to its name.")
             items.isEmpty() -> Hint("Nothing here.")
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(end = 8.dp)) {
                 items(items, key = { it.key }) { item ->
-                    ChatRow(item, session, selected = item.key == selectedKey, showNetworks = model.network == null, onClick = { onSelect(item) })
+                    ContextMenuArea(items = { if (item.primary.isInvite) emptyList() else listOf(ContextMenuItem("Spaces…") { onChatSpaces(item) }) }) {
+                        ChatRow(item, session, selected = item.key == selectedKey, showNetworks = model.network == null, onClick = { onSelect(item) })
+                    }
                 }
             }
             VerticalScrollbar(

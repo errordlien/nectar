@@ -50,7 +50,11 @@ import app.nectar.core.matrix.AppState
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.SessionController
 import app.nectar.core.matrix.contacts.ChatListItem
+import app.nectar.core.matrix.rooms.RoomFilter
+import app.nectar.core.matrix.rooms.RoomSummary
 import app.nectar.core.matrix.search.MessageTarget
+import app.nectar.core.matrix.spaces.Space
+import app.nectar.core.matrix.spaces.SpaceTree
 import app.nectar.core.matrix.timeline.TimelineEntry
 import app.nectar.core.matrix.profiles.ProfileSwitcher
 import app.nectar.desktop.freshTempDir
@@ -184,7 +188,9 @@ private fun SignedIn(
     val model = remember(session) { ChatListModel() }
     val rooms by session.rooms.state.collectAsState()
     val contacts by session.contacts.state.collectAsState()
-    LaunchedEffect(model.filter, model.query) { session.rooms.setFilter(model.filter, model.query) }
+    LaunchedEffect(model.filter, model.query, model.everyChat) {
+        if (model.everyChat) session.rooms.setFilter(RoomFilter.All, "") else session.rooms.setFilter(model.filter, model.query)
+    }
     LaunchedEffect(session, model.query) { session.search.setQuery(model.query) }
     LaunchedEffect(session) { session.search.startIndexing() }
     // Load the whole chat list, not a page at a time: linked contacts are built
@@ -200,10 +206,25 @@ private fun SignedIn(
         if (model.query.isNotBlank() && picked != null && picked !in found) found + picked else found
     }
     // A network that has no chats left falls back to All.
-    LaunchedEffect(networks) { if (model.network != null && model.network !in networks) model.network = null }
-    val items = remember(grouped, model.network, model.sort) {
-        ChatListOrdering.sort(ChatListOrdering.filter(grouped, model.network, session.userId), model.sort)
+    LaunchedEffect(networks) { if (model.network != null && model.network !in networks) model.pick(null) }
+    val spaces by session.spaces.state.collectAsState()
+    val spaceInvites by session.rooms.spaceInvites.collectAsState()
+    val space = remember(spaces, model.space) { SpaceTree.find(spaces.spaces, model.space) }
+    // So does a space that's gone, whichever device it was left on.
+    LaunchedEffect(spaces, model.space) { if (spaces.loaded && model.space != null && space == null) model.pick(null) }
+    val items = remember(grouped, model.network, space, model.query.isBlank(), model.sort) {
+        // A search looks everywhere, not only in the open space.
+        val inSpace = SpaceTree.filter(grouped, space.takeIf { model.query.isBlank() })
+        ChatListOrdering.sort(ChatListOrdering.filter(inSpace, model.network, session.userId), model.sort)
     }
+    val spaceCounts = remember(grouped, spaces) {
+        spaces.spaces.associate { it.id to SpaceTree.unread(grouped, it) }.filterValues { it > 0 }
+    }
+    var spaceSettings by remember { mutableStateOf<String?>(null) }
+    var spaceInvite by remember { mutableStateOf<RoomSummary?>(null) }
+    /** The chat whose spaces are being ticked. */
+    var spacesFor by remember { mutableStateOf<ChatListItem?>(null) }
+    var newSpace by remember { mutableStateOf<NewSpace?>(null) }
     val counts = remember(grouped) { railCounts(grouped, session.userId) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -230,8 +251,20 @@ private fun SignedIn(
     }
 
     fun pickNetwork(n: Network?) {
-        model.network = n
+        model.pick(n)
         scope.launch { listState.scrollToItem(0) }
+    }
+
+    fun pickSpace(picked: Space) {
+        model.pickSpace(picked.id)
+        scope.launch { listState.scrollToItem(0) }
+    }
+
+    /** Back to every chat if the picked network or space would hide [item]. */
+    fun reveal(item: ChatListItem) {
+        val hidden = (model.network != null && model.network !in ChatListOrdering.networks(item, session.userId)) ||
+            SpaceTree.filter(listOf(item), space).isEmpty()
+        if (hidden) pickNetwork(null)
     }
 
     // A clicked notification opens its chat, even on another network's tab.
@@ -242,7 +275,7 @@ private fun SignedIn(
         if (request.chat.accountId != session.userId || (request.profileId ?: profileId) != profileId) return@LaunchedEffect
         val roomId = request.chat.roomId
         val item = grouped.firstOrNull { g -> g.rooms.any { it.roomId == roomId } } ?: return@LaunchedEffect
-        if (model.network != null && model.network !in ChatListOrdering.networks(item, session.userId)) pickNetwork(null)
+        reveal(item)
         open(item)
         onOpenRequestHandled()
     }
@@ -288,9 +321,22 @@ private fun SignedIn(
                 onAddProfile = { addingProfile = true },
                 networks = networks,
                 selected = model.network,
+                networkPicked = model.space == null,
                 counts = counts,
                 signingOut = state.signingOut,
                 onSelect = ::pickNetwork,
+                spaces = {
+                    SpaceRailButtons(
+                        session = session,
+                        spaces = spaces.spaces,
+                        invites = spaceInvites,
+                        selected = space,
+                        counts = spaceCounts,
+                        onSelect = ::pickSpace,
+                        onOpenInvite = { spaceInvite = it },
+                        onNew = { newSpace = NewSpace() },
+                    )
+                },
                 onQuickSwitch = { showSwitcher = true },
                 onShowScheduled = { showScheduled = true },
                 onShowShortcuts = { showShortcuts = true },
@@ -316,6 +362,9 @@ private fun SignedIn(
                     selected = it
                     target = null
                 },
+                space = space,
+                onSpaceSettings = { spaceSettings = it.id },
+                onChatSpaces = { spacesFor = it },
                 contacts = contacts,
                 chatRoomIds = remember(rooms.rooms) { rooms.rooms.mapTo(HashSet()) { it.roomId } },
                 openMessage = target,
@@ -371,10 +420,52 @@ private fun SignedIn(
             onOpen = {
                 showSwitcher = false
                 // Show it even if the rail was on another network.
-                if (model.network != null && model.network !in ChatListOrdering.networks(it, session.userId)) pickNetwork(null)
+                reveal(it)
                 open(it)
             },
             onDismiss = { showSwitcher = false },
+        )
+    }
+    spaceSettings?.let { id ->
+        SpaceDialog(
+            session = session,
+            spaceId = id,
+            chats = grouped,
+            onShowEveryChat = { model.everyChat = it },
+            onNewInside = {
+                spaceSettings = null
+                newSpace = NewSpace(parent = it)
+            },
+            onDismiss = { spaceSettings = null },
+        )
+    }
+    spaceInvite?.let { SpaceInviteDialog(session, it, onDismiss = { spaceInvite = null }) }
+    spacesFor?.let { chat ->
+        ChatSpacesDialog(
+            session = session,
+            item = chat,
+            onNew = {
+                spacesFor = null
+                newSpace = NewSpace(chat = chat)
+            },
+            onDismiss = { spacesFor = null },
+        )
+    }
+    newSpace?.let { new ->
+        NewSpaceDialog(
+            session = session,
+            parent = new.parent,
+            onCreated = { id ->
+                newSpace = null
+                // For one chat: back to its list, to tick the new space. Otherwise open it to fill it.
+                if (new.chat != null) {
+                    spacesFor = new.chat
+                } else {
+                    model.pickSpace(id)
+                    spaceSettings = id
+                }
+            },
+            onDismiss = { newSpace = null },
         )
     }
     forwarding?.let { message ->
@@ -386,7 +477,7 @@ private fun SignedIn(
             onOpen = { target ->
                 forwarding = null
                 val roomId = target.rooms.firstOrNull { !it.isInvite }?.roomId ?: return@QuickSwitcher
-                if (model.network != null && model.network !in ChatListOrdering.networks(target, session.userId)) pickNetwork(null)
+                reveal(target)
                 open(target)
                 scope.launch {
                     // Decrypted copies of forwarded files live here only until the send queue has them.
@@ -500,6 +591,9 @@ fun Centered(content: @Composable () -> Unit) {
 }
 
 private val digitKeys = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
+
+/** A space being made, inside [parent], or to put [chat] in. */
+private class NewSpace(val parent: Space? = null, val chat: ChatListItem? = null)
 
 /** Unread chats per network for the rail; the null key counts every network. */
 private fun railCounts(items: List<ChatListItem>, ownUserId: String): Map<Network?, RailCount> {

@@ -86,6 +86,9 @@ class Profiles internal constructor(
 
     private val known = MutableStateFlow<Map<String, RoomSummary>>(emptyMap())
 
+    /** Every chat seen so far, whatever the chat list is filtered to. */
+    internal val knownRooms: StateFlow<Map<String, RoomSummary>> = known.asStateFlow()
+
     /** What a profile can show or leave out. */
     val available: StateFlow<List<ChatSource>> = combine(sources, known) { sources, rooms -> (sources ?: ChatSources()).list(rooms.values, ownUserId) }
         .stateIn(scope, SharingStarted.Eagerly, (sources.value ?: ChatSources()).list(emptyList(), ownUserId))
