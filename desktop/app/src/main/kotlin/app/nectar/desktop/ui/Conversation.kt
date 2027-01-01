@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.UploadFile
@@ -134,6 +135,7 @@ import app.nectar.core.matrix.timeline.SendRoute
 import app.nectar.core.matrix.timeline.EventRef
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.core.matrix.timeline.PhotoAlbums
+import app.nectar.core.matrix.timeline.Threads
 import app.nectar.core.matrix.timeline.SendState
 import app.nectar.core.matrix.timeline.TextStyle
 import app.nectar.core.matrix.timeline.ReplyPreview
@@ -194,6 +196,9 @@ fun ConversationPane(
     LaunchedEffect(roomSet) { onRoomsChanged(roomSet) }
     val networks = remember(rooms) { rooms.mapNotNull { it.second }.distinct() }
     val isInvite = item.rooms.size == 1 && item.primary.isInvite
+    /** The thread open beside the chat, in the place of [panel]. */
+    var thread by remember(item.key) { mutableStateOf<OpenThread?>(null) }
+    LaunchedEffect(panel) { if (panel != null) thread = null }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -233,11 +238,14 @@ fun ConversationPane(
             CallButtons(session, item)
             if (!isInvite) ChatPanel.entries.forEach { p ->
                 RailTooltip(p.label) {
-                    IconButton(onClick = { onPanelChange(if (panel == p) null else p) }) {
+                    IconButton(onClick = {
+                        onPanelChange(if (panel == p && thread == null) null else p)
+                        thread = null
+                    }) {
                         Icon(
                             p.icon,
                             contentDescription = p.label,
-                            tint = if (panel == p) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (panel == p && thread == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -253,16 +261,45 @@ fun ConversationPane(
         BoxWithConstraints(chat.fillMaxWidth()) {
             val narrow = maxWidth < NARROW_CHAT
             Row(Modifier.fillMaxSize()) {
+                val beside = (panel != null || thread != null) && !isInvite
                 // Too narrow for both: the panel takes the chat's place, which stays there unseen, drafts and all.
-                Box(if (panel != null && narrow) Modifier.width(0.dp) else Modifier.weight(1f)) {
+                Box(if (beside && narrow) Modifier.width(0.dp) else Modifier.weight(1f)) {
                     if (isInvite) {
                         InvitePane(session, item.primary)
                     } else {
-                        RoomTimeline(session, item, rooms, roomSet, target, onLeaveTarget)
+                        val openThread = { message: TimelineEntry.Message ->
+                            message.threadToOpen?.let { root -> thread = OpenThread(message.roomId ?: rooms.first().first, message.network, root) }
+                            Unit
+                        }
+                        CompositionLocalProvider(LocalOpenThread provides openThread) {
+                            RoomTimeline(session, item.name, rooms, roomSet, threadRoot = null, target, onLeaveTarget)
+                        }
                     }
                 }
-                if (panel != null && !isInvite) {
-                    if (!narrow) VerticalDivider()
+                val open = thread
+                if (beside && !narrow) VerticalDivider()
+                if (open != null) {
+                    ThreadPane(
+                        session,
+                        item.name,
+                        open,
+                        // Back to the list it was picked from.
+                        onBack = if (panel == ChatPanel.Threads) ({ thread = null }) else null,
+                        onClose = {
+                            thread = null
+                            onPanelChange(null)
+                        },
+                        modifier = if (narrow) Modifier.weight(1f) else Modifier.width(420.dp),
+                    )
+                } else if (panel == ChatPanel.Threads && beside) {
+                    ThreadListPanel(
+                        session,
+                        rooms,
+                        onOpen = { thread = it },
+                        onClose = { onPanelChange(null) },
+                        modifier = if (narrow) Modifier.weight(1f) else Modifier.width(340.dp),
+                    )
+                } else if (panel != null && beside) {
                     ChatSearchPanel(
                         session,
                         rooms,
@@ -277,6 +314,32 @@ fun ConversationPane(
                     )
                 }
             }
+        }
+    }
+}
+
+/** A thread beside its chat: [roomId] is the room it's in, and [network] that room's, in a merged chat. */
+internal data class OpenThread(val roomId: String, val network: app.nectar.core.matrix.contacts.Network?, val rootEventId: String)
+
+/** Opens the thread a message is in, or starts one from it. Null inside a thread, which can't have threads of its own. */
+internal val LocalOpenThread = staticCompositionLocalOf<((TimelineEntry.Message) -> Unit)?> { null }
+
+/** One thread, with its own message box. */
+@Composable
+private fun ThreadPane(
+    session: MatrixSession,
+    chatName: String,
+    thread: OpenThread,
+    onBack: (() -> Unit)?,
+    onClose: () -> Unit,
+    modifier: Modifier,
+) {
+    Column(modifier.fillMaxHeight()) {
+        ThreadHeader("Thread", onBack, onClose)
+        HorizontalDivider()
+        key(thread) {
+            val rooms = listOf(thread.roomId to thread.network)
+            RoomTimeline(session, chatName, rooms, setOf(thread.roomId), thread.rootEventId, target = null, onLeaveTarget = {})
         }
     }
 }
@@ -327,17 +390,18 @@ val LocalForwardMessage = staticCompositionLocalOf<((TimelineEntry.Message) -> U
 @Composable
 private fun RoomTimeline(
     session: MatrixSession,
-    item: ChatListItem,
+    title: String,
     rooms: List<Pair<String, app.nectar.core.matrix.contacts.Network?>>,
     roomSet: Set<String>,
+    /** Shows, and writes in, only the thread under this message; the same one for as long as this is on screen. */
+    threadRoot: String?,
     target: MessageTarget?,
     onLeaveTarget: () -> Unit,
 ) {
-    val title = item.name
     var openError by remember(roomSet) { mutableStateOf<String?>(null) }
     val conversation by produceState<MergedConversation?>(null, roomSet) {
         // The most recent room first: it must open; linked ones may fail quietly.
-        val opened = runCatching { MergedConversation.open(rooms) { session.openConversation(it) } }
+        val opened = runCatching { MergedConversation.open(rooms) { if (threadRoot != null) session.openThread(it, threadRoot) else session.openConversation(it) } }
             .onFailure { openError = it.message ?: "Couldn't open this chat." }
             .getOrNull()
         value = opened
@@ -379,7 +443,9 @@ private fun RoomTimeline(
     var dropError by remember(roomSet) { mutableStateOf<String?>(null) }
     val composerFocus = remember(roomSet) { FocusRequester() }
     val scope = rememberCoroutineScope()
-    val staged = remember(session, roomSet) { StagedFiles.of(session, roomSet) }
+    // Each thread has its own message box.
+    val box = remember(roomSet, threadRoot) { if (threadRoot != null) roomSet.mapTo(HashSet()) { "$it|$threadRoot" } else roomSet }
+    val staged = remember(session, box) { StagedFiles.of(session, box) }
     val c = conversation
     val voicePlayer = remember(roomSet) { VoicePlayer(scope) }
     DisposableEffect(voicePlayer) { onDispose { voicePlayer.stop() } }
@@ -446,7 +512,7 @@ private fun RoomTimeline(
                         mode = mode,
                         onModeChange = { mode = it },
                         focus = composerFocus,
-                        placeholder = "Message $title",
+                        placeholder = if (threadRoot != null) "Reply in this thread" else "Message $title",
                     )
                 }
             }
@@ -501,7 +567,9 @@ private fun Timeline(
     val info = conversation.parts.first().timeline.info
     val isDirect by remember(info) { info.map { it.isDirect }.distinctUntilChanged() }.collectAsState(info.value.isDirect)
     // Newest at the bottom.
-    val reversed = remember(entries) { PhotoAlbums.group(entries).asReversed() }
+    // Threads stay open in a thread itself, and around a found message, which may be in one.
+    val folds = target == null && conversation.threadRoot == null
+    val reversed = remember(entries, folds) { PhotoAlbums.group(if (folds) Threads.fold(entries) else entries).asReversed() }
     val listState = rememberLazyListState()
     // Not in the history around a found message, where loading more adds to the end.
     if (target == null) FollowNewest(listState, entries)
@@ -666,6 +734,7 @@ private fun TimelineRow(
             modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
             textAlign = TextAlign.Center,
         )
+        is TimelineEntry.ThreadActivity -> ThreadActivityRow(session, entry)
         is TimelineEntry.Message -> MessageBubble(session, conversation, entry, grouped, isDirect, isTarget, onReply, onEdit, onDelete)
     }
 }
@@ -726,6 +795,13 @@ private fun MessageBubble(
     val canReact = target.id is EventRef.Remote && target.body != MessageBody.Redacted
     val reactionRules by produceState(ReactionRules.ANY, hovered, target.id) { if (hovered && canReact) value = conversation.reactionRules(target.id) }
     var reactionProblem by remember(message.key) { mutableStateOf<String?>(null) }
+    val openThread = LocalOpenThread.current
+    val canThread by produceState(target.inThread || target.threadReplies > 0, hovered, target.id, target.threadReplies) {
+        value = target.inThread || target.threadReplies > 0 ||
+            (hovered && openThread != null && canReact && target.sendState == SendState.Sent && conversation.canStartThreads(target.id))
+    }
+    // The thread panel is narrow: the buttons go over the message instead of beside it.
+    val compact = conversation.threadRoot != null
     fun react(key: String) {
         scope.launch {
             reactionProblem = try {
@@ -758,170 +834,175 @@ private fun MessageBubble(
     }
     val openImage = LocalOpenImage.current
 
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .hoverable(interaction)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (hovered) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.background)
-            .padding(top = if (grouped) 1.dp else 6.dp, bottom = 1.dp, start = 4.dp, end = 4.dp),
-        horizontalArrangement = if (own) Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.Top,
-    ) {
-        val actions: @Composable () -> Unit = {
-            // Always laid out so hovering doesn't shift the bubble; shown only on hover.
-            Box(Modifier.padding(horizontal = 6.dp)) {
-                if (hovered || picker) {
-                    HoverToolbar(
-                        message = target,
-                        quickReactions = if (canReact) QUICK_REACTIONS.filter(reactionRules::allows) else emptyList(),
-                        onQuickReact = { react(it) },
-                        onMoreReactions = { picker = true }.takeIf { canReact },
-                        onReply = { onReply(target) },
-                        onEdit = { onEdit(target) },
-                        onCopy = { plainText(target.body)?.let(::copyToClipboard) },
-                        onDelete = { onDelete(target) },
-                        onPin = (target.id as? EventRef.Remote)?.takeIf { target.body != MessageBody.Redacted }?.let { id ->
-                            { setPinned(id.eventId, !target.isPinned) }
-                        },
-                        onForward = forward?.let { f -> { f(target) } },
-                        // Other files have a Save button under them.
-                        onSave = (target.body as? MessageBody.Attachment)?.takeIf { message.album.isNotEmpty() }?.let { photo ->
-                            {
-                                chooseSaveFile(photo.filename)?.let { file ->
-                                    photoStatus = "Saving…"
-                                    scope.launch { photoStatus = saveAttachment(session, photo, file) }
-                                }
-                            }
-                        },
-                    )
-                }
-                DropdownMenu(expanded = picker, onDismissRequest = { picker = false }) {
-                    EmojiPicker(reactionRules) { key -> picker = false; react(key) }
-                }
-            }
-        }
-        if (own) actions()
-        if (!own) {
-            if (grouped) {
-                Spacer(Modifier.width(36.dp))
-            } else {
-                Avatar(message.senderName ?: message.senderId, message.senderAvatarUrl, session.media, size = 36.dp)
-            }
-            Spacer(Modifier.width(10.dp))
-        }
-        Column(horizontalAlignment = if (own) Alignment.End else Alignment.Start, modifier = Modifier.widthIn(max = 600.dp).weight(1f, fill = false)) {
-            if (!own && !grouped) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        message.senderName ?: message.senderId,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(formatTime(message.timestampMillis), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = when {
-                    own -> MaterialTheme.colorScheme.primaryContainer
-                    // With one other person every reply counts as a mention, so it says nothing.
-                    message.mentionsMe && !isDirect -> MaterialTheme.colorScheme.tertiaryContainer
-                    else -> MaterialTheme.colorScheme.surfaceVariant
-                },
-            ) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    message.inReplyTo?.let { reply ->
-                        // Not keyed on the exact state, so a failure is retried when you scroll back, not in a loop.
-                        val ready = reply.state == ReplyPreview.State.Ready
-                        LaunchedEffect(conversation, reply.eventId, ready) {
-                            if (!ready) conversation.loadReplyDetails(message)
-                        }
-                        Row(
-                            Modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(6.dp))
-                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Box(Modifier.width(3.dp).heightIn(min = 16.dp).background(MaterialTheme.colorScheme.primary))
-                            Spacer(Modifier.width(6.dp))
-                            Column {
-                                Text(
-                                    reply.senderName ?: reply.senderId ?: if (reply.state == ReplyPreview.State.Loading) "Loading…" else "Reply",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                )
-                                Text(
-                                    reply.text ?: if (reply.state == ReplyPreview.State.Unavailable) "Original message unavailable" else "…",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+    val actions: @Composable () -> Unit = {
+        // Always laid out so hovering doesn't shift the bubble; shown only on hover.
+        Box(Modifier.padding(horizontal = 6.dp)) {
+            if (hovered || picker) {
+                HoverToolbar(
+                    message = target,
+                    quickReactions = if (canReact && !compact) QUICK_REACTIONS.filter(reactionRules::allows) else emptyList(),
+                    onQuickReact = { react(it) },
+                    onMoreReactions = { picker = true }.takeIf { canReact },
+                    onReply = { onReply(target) },
+                    onThread = openThread?.takeIf { canThread }?.let { open -> { open(target) } },
+                    onEdit = { onEdit(target) },
+                    onCopy = { plainText(target.body)?.let(::copyToClipboard) },
+                    onDelete = { onDelete(target) },
+                    onPin = (target.id as? EventRef.Remote)?.takeIf { target.body != MessageBody.Redacted }?.let { id ->
+                        { setPinned(id.eventId, !target.isPinned) }
+                    },
+                    onForward = forward?.let { f -> { f(target) } },
+                    // Other files have a Save button under them.
+                    onSave = (target.body as? MessageBody.Attachment)?.takeIf { message.album.isNotEmpty() }?.let { photo ->
+                        {
+                            chooseSaveFile(photo.filename)?.let { file ->
+                                photoStatus = "Saving…"
+                                scope.launch { photoStatus = saveAttachment(session, photo, file) }
                             }
                         }
-                    }
-                    if (message.album.isNotEmpty()) {
-                        PhotoAlbum(
-                            session.media,
-                            message.album,
-                            picked = target.key.takeIf { hovered || picker },
-                            showAll = isTarget,
-                            onPick = { picked = it.key },
-                            onOpen = openImage,
-                        )
-                        photoStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
-                    } else {
-                        MessageContent(session, conversation, message)
-                    }
-                    val meta = buildString {
-                        if (own || grouped) append(formatTime(message.timestampMillis))
-                        if (message.isEdited) append(if (isEmpty()) "edited" else " · edited")
-                        if (message.inThread) append(if (isEmpty()) "in a thread" else " · in a thread")
-                        when (message.sendState) {
-                            SendState.Sending -> append(" · sending")
-                            SendState.Failed -> append(" · failed")
-                            SendState.Sent -> if (own && (message.album.lastOrNull() ?: message).readBy.isNotEmpty()) append(" · read")
-                        }
-                    }
-                    if (meta.isNotEmpty() || message.isPinned || message.network != null || message.sendState == SendState.Failed) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            // Merged chats: which network this message came over.
-                            message.network?.let {
-                                RailTooltip(it.label) { NetworkIcon(it, size = 14.dp) }
-                                Spacer(Modifier.width(4.dp))
-                            }
-                            if (message.isPinned) {
-                                RailTooltip("Pinned") {
-                                    Icon(Icons.Outlined.PushPin, "Pinned", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Spacer(Modifier.width(4.dp))
-                            }
-                            Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (message.sendState == SendState.Failed) {
-                                TextButton(onClick = { scope.launch { runCatching { conversation.retrySend(message.id) } } }) { Text("Retry") }
-                            }
-                        }
-                    }
-                }
-            }
-            pinStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            reactionProblem?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
-            if (message.reactions.isNotEmpty()) {
-                ReactionChips(
-                    message.reactions,
-                    session.media,
-                    session.userId,
-                    nameOf = { conversation.member(message, it).name },
-                    onReact = ::react,
-                    onMore = { picker = true }.takeIf { canReact },
+                    },
                 )
             }
+            DropdownMenu(expanded = picker, onDismissRequest = { picker = false }) {
+                EmojiPicker(reactionRules) { key -> picker = false; react(key) }
+            }
         }
-        if (!own) actions()
+    }
+    // Includes the buttons, or they'd go away when you reach for them.
+    Box(Modifier.hoverable(interaction)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (hovered) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.background)
+                .padding(top = if (grouped) 1.dp else 6.dp, bottom = 1.dp, start = 4.dp, end = 4.dp),
+            horizontalArrangement = if (own) Arrangement.End else Arrangement.Start,
+            verticalAlignment = Alignment.Top,
+        ) {
+            if (own && !compact) actions()
+            if (!own) {
+                if (grouped) {
+                    Spacer(Modifier.width(36.dp))
+                } else {
+                    Avatar(message.senderName ?: message.senderId, message.senderAvatarUrl, session.media, size = 36.dp)
+                }
+                Spacer(Modifier.width(10.dp))
+            }
+            Column(horizontalAlignment = if (own) Alignment.End else Alignment.Start, modifier = Modifier.widthIn(max = 600.dp).weight(1f, fill = false)) {
+                if (!own && !grouped) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            message.senderName ?: message.senderId,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(formatTime(message.timestampMillis), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = when {
+                        own -> MaterialTheme.colorScheme.primaryContainer
+                        // With one other person every reply counts as a mention, so it says nothing.
+                        message.mentionsMe && !isDirect -> MaterialTheme.colorScheme.tertiaryContainer
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    },
+                ) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        message.inReplyTo?.let { reply ->
+                            // Not keyed on the exact state, so a failure is retried when you scroll back, not in a loop.
+                            val ready = reply.state == ReplyPreview.State.Ready
+                            LaunchedEffect(conversation, reply.eventId, ready) {
+                                if (!ready) conversation.loadReplyDetails(message)
+                            }
+                            Row(
+                                Modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Box(Modifier.width(3.dp).heightIn(min = 16.dp).background(MaterialTheme.colorScheme.primary))
+                                Spacer(Modifier.width(6.dp))
+                                Column {
+                                    Text(
+                                        reply.senderName ?: reply.senderId ?: if (reply.state == ReplyPreview.State.Loading) "Loading…" else "Reply",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        reply.text ?: if (reply.state == ReplyPreview.State.Unavailable) "Original message unavailable" else "…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        if (message.album.isNotEmpty()) {
+                            PhotoAlbum(
+                                session.media,
+                                message.album,
+                                picked = target.key.takeIf { hovered || picker },
+                                showAll = isTarget,
+                                onPick = { picked = it.key },
+                                onOpen = openImage,
+                            )
+                            photoStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+                        } else {
+                            MessageContent(session, conversation, message)
+                        }
+                        val meta = buildString {
+                            if (own || grouped) append(formatTime(message.timestampMillis))
+                            if (message.isEdited) append(if (isEmpty()) "edited" else " · edited")
+                            if (message.inThread && openThread != null) append(if (isEmpty()) "in a thread" else " · in a thread")
+                            when (message.sendState) {
+                                SendState.Sending -> append(" · sending")
+                                SendState.Failed -> append(" · failed")
+                                SendState.Sent -> if (own && (message.album.lastOrNull() ?: message).readBy.isNotEmpty()) append(" · read")
+                            }
+                        }
+                        if (meta.isNotEmpty() || message.isPinned || message.network != null || message.sendState == SendState.Failed) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                // Merged chats: which network this message came over.
+                                message.network?.let {
+                                    RailTooltip(it.label) { NetworkIcon(it, size = 14.dp) }
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                if (message.isPinned) {
+                                    RailTooltip("Pinned") {
+                                        Icon(Icons.Outlined.PushPin, "Pinned", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (message.sendState == SendState.Failed) {
+                                    TextButton(onClick = { scope.launch { runCatching { conversation.retrySend(message.id) } } }) { Text("Retry") }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (message.threadReplies > 0 && openThread != null) ThreadChip(message.threadReplies, onClick = { openThread(message) })
+                pinStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                reactionProblem?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
+                if (message.reactions.isNotEmpty()) {
+                    ReactionChips(
+                        message.reactions,
+                        session.media,
+                        session.userId,
+                        nameOf = { conversation.member(message, it).name },
+                        onReact = ::react,
+                        onMore = { picker = true }.takeIf { canReact },
+                    )
+                }
+            }
+            if (!own && !compact) actions()
+        }
+        if (compact) Box(Modifier.align(if (own) Alignment.TopStart else Alignment.TopEnd)) { actions() }
     }
 }
 
@@ -932,6 +1013,7 @@ private fun HoverToolbar(
     onQuickReact: (String) -> Unit,
     onMoreReactions: (() -> Unit)?,
     onReply: () -> Unit,
+    onThread: (() -> Unit)?,
     onEdit: () -> Unit,
     onCopy: () -> Unit,
     onDelete: () -> Unit,
@@ -956,6 +1038,7 @@ private fun HoverToolbar(
             }
             if (onMoreReactions != null) ToolbarIcon(Icons.Default.AddReaction, "More reactions", onMoreReactions)
             if (message.id is EventRef.Remote) ToolbarIcon(Icons.AutoMirrored.Filled.Reply, "Reply", onReply)
+            if (onThread != null) ToolbarIcon(Icons.Default.Forum, if (message.inThread || message.threadReplies > 0) "Open thread" else "Reply in thread", onThread)
             if (message.isEditable) ToolbarIcon(Icons.Default.Edit, "Edit", onEdit)
             if (onForward != null) ToolbarIcon(Icons.AutoMirrored.Filled.Forward, "Forward", onForward)
             if (onPin != null) ToolbarIcon(Icons.Outlined.PushPin, if (message.isPinned) "Unpin" else "Pin", onPin)
@@ -1431,7 +1514,8 @@ private fun Composer(
                         }
                     },
             )
-            IconButton(onClick = { scheduling = true }, enabled = draft.text.isNotBlank() && mode == ComposerMode.New && !showFiles) {
+            // Scheduled messages go to the chat itself, so not from a thread.
+            if (conversation.threadRoot == null) IconButton(onClick = { scheduling = true }, enabled = draft.text.isNotBlank() && mode == ComposerMode.New && !showFiles) {
                 Icon(Icons.Default.Schedule, contentDescription = "Send later")
             }
             if (draft.text.isBlank() && mode !is ComposerMode.Edit && !showFiles) {

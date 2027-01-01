@@ -13,6 +13,9 @@ sealed interface TimelineEntry {
     /** Stable across updates; use as the LazyColumn key. */
     val key: String
 
+    /** Changes when something joins the row, unlike [key]. */
+    val latestKey: String get() = key
+
     data class DayDivider(override val key: String, val timestampMillis: Long) : TimelineEntry
     data class ReadMarker(override val key: String) : TimelineEntry
     data class TimelineStart(override val key: String) : TimelineEntry
@@ -42,8 +45,10 @@ sealed interface TimelineEntry {
         val isEditable: Boolean = false,
         /** Who has read up to this message (excluding you), most recent first. */
         val readBy: List<String> = emptyList(),
-        /** Part of a thread (shown inline for now). */
-        val inThread: Boolean = false,
+        /** The message that started the thread this one is in; null outside threads, and for that first message itself. */
+        val threadRoot: String? = null,
+        /** Replies in the thread this message started. */
+        val threadReplies: Int = 0,
         /**
          * Somebody else's message whose `m.mentions` names you or everyone. A
          * reply to you counts only if the sender's app or bridge listed you
@@ -65,10 +70,23 @@ sealed interface TimelineEntry {
          */
         val album: List<Message> = emptyList(),
     ) : TimelineEntry {
-        /** Changes when a photo joins the row, unlike [key]. */
-        val latestKey: String get() = album.lastOrNull()?.key ?: key
+        val inThread: Boolean get() = threadRoot != null
+
+        override val latestKey: String get() = album.lastOrNull()?.key ?: key
 
         fun shows(event: EventRef): Boolean = id == event || album.any { it.id == event }
+
+        /** The thread to open from this message: the one it's in, or the one it starts. Null until it's sent. */
+        val threadToOpen: String? get() = threadRoot ?: (id as? EventRef.Remote)?.eventId
+    }
+
+    /** Thread replies that came one after another, as one row. Only made by [Threads]. */
+    data class ThreadActivity(val rootEventId: String, val replies: List<Message>) : TimelineEntry {
+        val latest: Message get() = replies.last()
+
+        // The first one's, so the row stays put as more arrive.
+        override val key: String get() = "thread|${replies.first().key}"
+        override val latestKey: String get() = latest.key
     }
 }
 

@@ -277,6 +277,11 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
 
     private val openRoom = MutableStateFlow<Pair<MatrixSession, String>?>(null)
 
+    private val _threadRoot = MutableStateFlow<String?>(null)
+
+    /** The message whose thread this shows, and writes into; null for a whole chat. */
+    val threadRoot: StateFlow<String?> = _threadRoot.asStateFlow()
+
     /** Translations of this chat's messages, asked for or automatic. */
     val translations = ChatTranslations(
         viewModelScope,
@@ -308,7 +313,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     }
 
     /** Messages scheduled in this chat (on any of its networks), soonest first. */
-    val scheduled: StateFlow<List<ScheduledMessage>> = combine(openRoom, parts) { open, ps -> open to ps.map { it.roomId } }
+    val scheduled: StateFlow<List<ScheduledMessage>> = combine(openRoom, parts, _threadRoot) { open, ps, thread -> open.takeIf { thread == null } to ps.map { it.roomId } }
         .flatMapLatest { (open, rooms) ->
             open?.let { (s, id) ->
                 val ids = rooms.toSet() + id
@@ -324,9 +329,10 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
      * it's open adds or drops rooms live.
      *
      * With [target], shows the history around that message until [leaveFocus].
+     * With [thread], shows only the thread under that message, in this one room.
      */
-    fun open(session: MatrixSession, roomId: String, target: MessageTarget? = null) {
-        if (this.session === session && this.roomId == roomId) {
+    fun open(session: MatrixSession, roomId: String, target: MessageTarget? = null, thread: String? = null) {
+        if (this.session === session && this.roomId == roomId && _threadRoot.value == thread) {
             if (target != requestedTarget) {
                 requestedTarget = target
                 focusOn(session, target)
@@ -339,22 +345,23 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         useFilesOf(session)
         this.session = session
         this.roomId = roomId
+        _threadRoot.value = thread
         openRoom.value = session to roomId
         opening = viewModelScope.launch {
             combine(session.contacts.state, prefs.state) { contacts, p ->
                 val who = if (p.mergeContactsInChatList) contacts.personForRoom(roomId) else null
-                who to (listOf(roomId) + (who?.roomIds.orEmpty() - roomId))
+                who to if (thread != null) listOf(roomId) else listOf(roomId) + (who?.roomIds.orEmpty() - roomId)
             }
                 .distinctUntilChanged { a, b -> a.second == b.second && a.first?.name == b.first?.name && a.first?.avatarUrl == b.first?.avatarUrl }
                 .collect { (who, rooms) ->
                     person.value = who
-                    reconcile(session, rooms, who)
+                    reconcile(session, rooms, who, thread)
                 }
         }
     }
 
     /** Opens timelines for [rooms] that aren't open yet and closes the rest. */
-    private suspend fun reconcile(session: MatrixSession, rooms: List<String>, who: Person?) {
+    private suspend fun reconcile(session: MatrixSession, rooms: List<String>, who: Person?, thread: String?) {
         val current = parts.value.associateBy { it.roomId }
         val next = ArrayList<Part>(rooms.size)
         rooms.forEachIndexed { i, id ->
@@ -365,7 +372,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
                 return@forEachIndexed
             }
             try {
-                val timeline = session.openConversation(id)
+                val timeline = if (thread != null) session.openThread(id, thread) else session.openConversation(id)
                 // Fill the first screen; the list asks for more as you scroll up.
                 timeline.paginateBackwards()
                 next += Part(id, network, timeline)
@@ -374,7 +381,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
                 throw e
             } catch (e: Exception) {
                 // The opened room itself must work; a linked one failing just leaves it out.
-                if (i == 0) _error.value = "Couldn't open this chat: ${e.message ?: e}"
+                if (i == 0) _error.value = "Couldn't open this ${if (thread != null) "thread" else "chat"}: ${e.message ?: e}"
             }
         }
         val keep = next.mapTo(HashSet()) { it.roomId }
@@ -426,6 +433,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         session = null
         roomId = null
         openRoom.value = null
+        _threadRoot.value = null
     }
 
     /** Loads newer messages below the history around a found message. */
@@ -447,6 +455,9 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         val rooms = MergedTimeline.roomsToPaginate(sources.value)
         ps.filter { it.roomId in rooms }.forEach { it.timeline.paginateBackwards() }
     }
+
+    /** Whether a thread started at [message] arrives as one on its network. */
+    suspend fun canStartThreads(message: TimelineEntry.Message): Boolean = partOf(message.id)?.timeline?.canStartThreads() == true
 
     fun markAsRead() {
         // Reading old messages doesn't mean you've seen the new ones.
@@ -704,12 +715,12 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     private val sharedTexts = MutableStateFlow<Map<String, String>>(emptyMap())
 
     /** Text shared from another app for the open chat, to put in the composer. */
-    val sharedText: StateFlow<String?> = combine(sharedTexts, openRoom, openRoomIds) { texts, open, linked ->
-        roomsOf(open, linked).firstNotNullOfOrNull { texts[it] }
+    val sharedText: StateFlow<String?> = combine(sharedTexts, openRoom, openRoomIds, _threadRoot) { texts, open, linked, thread ->
+        boxesOf(open, linked, thread).firstNotNullOfOrNull { texts[it] }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     fun sharedTextTaken() {
-        val rooms = roomsOf(openRoom.value, openRoomIds.value)
+        val rooms = boxesOf(openRoom.value, openRoomIds.value, _threadRoot.value)
         val taken = rooms.firstOrNull { it in sharedTexts.value } ?: return
         sharedTexts.update { it - taken }
     }
@@ -718,12 +729,21 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     private fun roomsOf(open: Pair<MatrixSession, String>?, linked: List<String>): Set<String> =
         if (open == null) emptySet() else linkedSetOf(open.second).apply { addAll(linked) }
 
+    /** The message boxes of the open chat, by room; a thread has its own. */
+    private fun boxesOf(open: Pair<MatrixSession, String>?, linked: List<String>, thread: String?): Set<String> = when {
+        open == null -> emptySet()
+        thread != null -> setOf(threadBox(open.second, thread))
+        else -> roomsOf(open, linked)
+    }
+
+    private fun threadBox(room: String, thread: String) = "$room|$thread"
+
     /** Files waiting in each room's message box, by the room the chat was opened as. */
     private val pendingByRoom = MutableStateFlow<Map<String, List<PendingAttachment>>>(emptyMap())
 
     /** Files that go out with the next message in the open chat. Nothing is uploaded before that. */
-    val pendingAttachments: StateFlow<List<PendingAttachment>> = combine(pendingByRoom, openRoom, openRoomIds) { all, open, linked ->
-        roomsOf(open, linked).flatMap { all[it].orEmpty() }
+    val pendingAttachments: StateFlow<List<PendingAttachment>> = combine(pendingByRoom, openRoom, openRoomIds, _threadRoot) { all, open, linked, thread ->
+        boxesOf(open, linked, thread).flatMap { all[it].orEmpty() }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private fun updatePending(room: String, change: (List<PendingAttachment>) -> List<PendingAttachment>) {
@@ -809,14 +829,14 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
      * [permission] is kept alive until the copy is done.
      */
     fun attach(uri: Uri, declaredType: String? = null, permission: Any? = null) {
-        val room = roomId ?: return
+        val room = openBox() ?: return
         val id = UUID.randomUUID().toString()
         permission?.let { heldPermissions[id] = it }
         addPending(room, id) { copyForUpload(uri, declaredType) }
     }
 
-    /** The room the open chat was opened as, or null if none is open. */
-    fun openRoomId(): String? = roomId
+    /** The message box on screen: its room, as the chat was opened, and thread. Null if no chat is open. */
+    fun openBox(): String? = roomId?.let { room -> _threadRoot.value?.let { threadBox(room, it) } ?: room }
 
     /**
      * Puts a photo or video from [CameraScreen] in the message box of the chat
@@ -824,7 +844,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
      * there for Send. Null if no chat is open.
      */
     fun captureTarget(): CaptureTarget? {
-        val room = roomId ?: return null
+        val room = openBox() ?: return null
         val account = filesSession
         return { file, type ->
             if (filesSession === account) {
@@ -861,7 +881,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
      * so the reply can be put back too.
      */
     fun sendAttachments(caption: MentionText, replyTo: String? = null, onFailed: () -> Unit): Boolean {
-        val room = roomId ?: return false
+        val room = openBox() ?: return false
         val items = pendingAttachments.value
         val files = items.map { OutgoingFile(it.file ?: return false, it.mimetype, it.width, it.height) }
         if (files.isEmpty()) return false
@@ -869,7 +889,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         val account = filesSession
         leaveFocus()
         val ids = items.mapTo(HashSet()) { it.id }
-        roomsOf(openRoom.value, openRoomIds.value).forEach { r -> updatePending(r) { list -> list.filter { it.id !in ids } } }
+        boxesOf(openRoom.value, openRoomIds.value, _threadRoot.value).forEach { r -> updatePending(r) { list -> list.filter { it.id !in ids } } }
         val message = caption.trimmed()
         val text = message.text
         viewModelScope.launch {

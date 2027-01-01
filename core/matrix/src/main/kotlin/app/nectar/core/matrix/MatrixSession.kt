@@ -26,6 +26,7 @@ import app.nectar.core.matrix.settings.AccountDataSettings
 import app.nectar.core.matrix.settings.SettingsStore
 import app.nectar.core.matrix.spaces.Spaces
 import app.nectar.core.matrix.timeline.ConversationTimeline
+import app.nectar.core.matrix.timeline.ThreadList
 import java.io.File
 import java.util.Collections
 import kotlin.coroutines.cancellation.CancellationException
@@ -133,6 +134,16 @@ class MatrixSession private constructor(
     )
 
     /**
+     * Opens the thread under [rootEventId] in [roomId]. Everything sent there
+     * goes into the thread. The caller must close it.
+     */
+    suspend fun openThread(roomId: String, rootEventId: String): ConversationTimeline =
+        openTimeline(roomId, TimelineFocus.Thread(rootEventId), TimelineReadReceiptTracking.MESSAGE_LIKE_EVENTS)
+
+    /** Lists the threads in a chat, which is [chatRooms] as for [chatSearch]. The caller must close it. */
+    fun threads(chatRooms: List<Pair<String, Network?>>): ThreadList = ThreadList(chatRooms.map { (id, network) -> ThreadList.Source(id, network, rooms.room(id)) }, userId)
+
+    /**
      * Searches one chat's messages and media. [chatRooms] is every room it
      * shows (several for a linked contact) with its network, the opened one
      * first. The caller must close it.
@@ -161,7 +172,7 @@ class MatrixSession private constructor(
                 reportUtds = false,
             ),
         )
-        val conversation = ConversationTimeline(room, timeline, userId, isLive = focus is TimelineFocus.Live, pins.room(roomId), bridges) { conversations.remove(it) }
+        val conversation = ConversationTimeline(room, timeline, userId, isLive = focus is TimelineFocus.Live || focus is TimelineFocus.Thread, (focus as? TimelineFocus.Thread)?.rootEventId, pins.room(roomId), bridges) { conversations.remove(it) }
         conversations += conversation
         try {
             conversation.start()

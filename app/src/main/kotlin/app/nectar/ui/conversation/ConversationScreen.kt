@@ -84,6 +84,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.OpenInNew
@@ -179,6 +180,7 @@ import app.nectar.core.matrix.timeline.EventRef
 import app.nectar.core.matrix.timeline.MemberInfo
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.core.matrix.timeline.PhotoAlbums
+import app.nectar.core.matrix.timeline.Threads
 import app.nectar.core.matrix.timeline.ReplyPreview
 import app.nectar.core.matrix.timeline.SendState
 import app.nectar.core.matrix.timeline.TextStyle
@@ -239,15 +241,22 @@ fun ConversationScreen(
     callBanner: @Composable () -> Unit = {},
     /** Forward: pick another chat to send this message to. */
     onForward: (TimelineEntry.Message) -> Unit = {},
+    /** Opens the thread a message is in, or starts one from it. Null when this is a thread itself. */
+    onOpenThread: ((TimelineEntry.Message) -> Unit)? = null,
+    /** Lists this chat's threads. */
+    onOpenThreads: () -> Unit = {},
 ) {
     val entries by viewModel.entries.collectAsStateWithLifecycle()
-    /** What the chat draws: [entries] with photos sent together as one row. */
-    val rows = remember(entries) { PhotoAlbums.group(entries) }
+    val isThread = onOpenThread == null
     val info by viewModel.info.collectAsStateWithLifecycle()
     val paginating by viewModel.paginating.collectAsStateWithLifecycle()
     val reachedStart by viewModel.reachedStart.collectAsStateWithLifecycle()
     val reachedEnd by viewModel.reachedEnd.collectAsStateWithLifecycle()
     val focusTarget by viewModel.focusTarget.collectAsStateWithLifecycle()
+    // Threads stay open in a thread itself, and around a found message, which may be in one.
+    val folds = !isThread && focusTarget == null
+    /** What the chat draws: [entries] with photos sent together as one row, and so are replies in a thread. */
+    val rows = remember(entries, folds) { PhotoAlbums.group(if (folds) Threads.fold(entries) else entries) }
     val error by viewModel.error.collectAsStateWithLifecycle()
     val scheduled by viewModel.scheduled.collectAsStateWithLifecycle()
     val ready by viewModel.ready.collectAsStateWithLifecycle()
@@ -339,6 +348,8 @@ fun ConversationScreen(
     }
     translationQuestion?.let { TranslationQuestionDialog(it, translations, downloadedLanguages.orEmpty()) }
     actionsFor?.let { entry ->
+        val hasThread = entry.inThread || entry.threadReplies > 0
+        val canThread by produceState(hasThread, entry.id) { value = hasThread || (onOpenThread != null && viewModel.canStartThreads(entry)) }
         val translatable = entry.translatableText()
         val translation = translations.shown.value[entry.translationKey]?.takeIf { it.source == translatable }
         MessageActionsSheet(
@@ -381,6 +392,7 @@ fun ConversationScreen(
             onDelete = { confirmDelete = entry },
             onViewSender = { onOpenUser(entry.senderId) },
             onForward = { onForward(entry) },
+            onThread = onOpenThread?.takeIf { canThread }?.let { open -> { open(entry) } },
         )
     }
     if (pickingLocation) {
@@ -435,15 +447,16 @@ fun ConversationScreen(
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable(onClick = onOpenDetails),
+                        modifier = Modifier.clickable(enabled = !isThread, onClick = onOpenDetails),
                     ) {
                         info?.let {
                             Avatar(it.name, it.avatarUrl, size = 36.dp)
                             Spacer(Modifier.width(12.dp))
                             Column {
-                                Text(it.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                                Text(if (isThread) "Thread" else it.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                                 val subtitle = when {
                                     typing.isNotEmpty() -> typingText(typing)
+                                    isThread -> it.name
                                     !it.isDirect && it.memberCount > 0 -> "${it.memberCount} members"
                                     else -> null
                                 }
@@ -459,7 +472,9 @@ fun ConversationScreen(
                         }
                     }
                 },
-                actions = {
+                actions = actions@{
+                    // The chat itself has these.
+                    if (isThread) return@actions
                     IconButton(onClick = {
                         val missing = CallPermissions.missing(context)
                         if (missing.isNotEmpty() && CallPermissions.wouldHelp(callOptions())) {
@@ -479,6 +494,11 @@ fun ConversationScreen(
                                 text = { Text("Chat info and media") },
                                 leadingIcon = { Icon(Icons.Outlined.Info, null) },
                                 onClick = { menu = false; onOpenDetails() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Threads") },
+                                leadingIcon = { Icon(Icons.Outlined.Forum, null) },
+                                onClick = { menu = false; onOpenThreads() },
                             )
                             DropdownMenuItem(
                                 text = { Text("Scheduled messages") },
@@ -528,6 +548,7 @@ fun ConversationScreen(
                     onOpenAttachment = { openAttachment(it) },
                     onOpenUser = onOpenUser,
                     onJumpToReply = ::scrollTo,
+                    onOpenThread = onOpenThread,
                     modifier = Modifier.fillMaxSize(),
                 )
                 val scrolledUp by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
@@ -594,12 +615,13 @@ fun ConversationScreen(
                         else -> viewModel.send(message, (reply?.id as? EventRef.Remote)?.eventId, onFailed).also { if (it) replyingTo = null }
                     }
                 },
-                onSchedule = viewModel::schedule,
+                // Scheduled messages go to the chat itself, so not from a thread.
+                onSchedule = (viewModel::schedule).takeIf { !isThread },
                 mentionCandidates = viewModel::mentionCandidates,
                 attachments = pendingAttachments,
                 onAttach = viewModel::attach,
                 captureTarget = viewModel::captureTarget,
-                room = viewModel::openRoomId,
+                room = viewModel::openBox,
                 onRemoveAttachment = viewModel::removeAttachment,
                 onTyping = viewModel::setTyping,
                 onPickLocation = { pickingLocation = true },
@@ -661,6 +683,7 @@ private fun Timeline(
     onOpenAttachment: (MessageBody.Attachment) -> Unit,
     onOpenUser: (String) -> Unit,
     onJumpToReply: (String) -> Unit,
+    onOpenThread: ((TimelineEntry.Message) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     // Newest at the bottom: reverse the list and the layout so index 0 is the latest.
@@ -668,7 +691,7 @@ private fun Timeline(
     // Index (in reversed order) of the newest message someone else has read:
     // every message of yours at or above it counts as read.
     val newestReadIndex = remember(reversed) {
-        reversed.indexOfFirst { it is TimelineEntry.Message && it.readBy.isNotEmpty() }.takeIf { it >= 0 } ?: Int.MAX_VALUE
+        reversed.indexOfFirst { e -> (e is TimelineEntry.Message && e.readBy.isNotEmpty()) || (e is TimelineEntry.ThreadActivity && e.replies.any { it.readBy.isNotEmpty() }) }.takeIf { it >= 0 } ?: Int.MAX_VALUE
     }
 
     val targetIndex = remember(reversed, target) { target?.indexIn(reversed) ?: -1 }
@@ -702,7 +725,7 @@ private fun Timeline(
             last >= listState.layoutInfo.totalItemsCount - 5
         }.distinctUntilChanged().collect { nearTop -> if (nearTop && !reachedStart) onLoadOlder() }
     }
-    LaunchedEffect(listState, entries.lastOrNull()?.let { (it as? TimelineEntry.Message)?.latestKey ?: it.key }) {
+    LaunchedEffect(listState, entries.lastOrNull()?.latestKey) {
         if (target != null) return@LaunchedEffect
         if (listState.firstVisibleItemIndex <= 1) {
             if (entries.isNotEmpty()) listState.animateScrollToItem(0)
@@ -746,8 +769,10 @@ private fun Timeline(
                         onOpenAttachment = onOpenAttachment,
                         onOpenUser = onOpenUser,
                         onJumpToReply = onJumpToReply,
+                        onOpenThread = onOpenThread?.takeIf { entry.threadReplies > 0 }?.let { open -> { open(entry) } },
                     )
                 }
+                is TimelineEntry.ThreadActivity -> ThreadActivityRow(entry, onClick = { onOpenThread?.invoke(entry.latest) })
                 is TimelineEntry.DayDivider -> DayChip(formatDay(entry.timestampMillis))
                 is TimelineEntry.Notice -> if (entry.text.isNotEmpty()) CenteredLabel(entry.text)
                 is TimelineEntry.ReadMarker -> NewMessagesDivider()
@@ -827,6 +852,8 @@ private fun MessageRow(
     onOpenAttachment: (MessageBody.Attachment) -> Unit,
     onOpenUser: (String) -> Unit,
     onJumpToReply: (String) -> Unit,
+    /** Null unless this message started a thread. */
+    onOpenThread: (() -> Unit)?,
 ) {
     val own = entry.isOwn
     val context = LocalContext.current
@@ -1014,6 +1041,7 @@ private fun MessageRow(
                 if (entry.reactions.isNotEmpty()) {
                     ReactionChips(entry, viewModel, onReact, Modifier.padding(top = 2.dp).offset(y = (-2).dp))
                 }
+                if (onOpenThread != null) ThreadChip(entry.threadReplies, onOpenThread)
                 if (entry.readBy.isNotEmpty() && !isDirect) ReceiptAvatars(entry.readBy, viewModel)
             }
         }
@@ -1333,6 +1361,8 @@ private fun MessageActionsSheet(
     onDelete: () -> Unit,
     onViewSender: () -> Unit,
     onForward: () -> Unit,
+    /** Null where a thread can't be opened or started. */
+    onThread: (() -> Unit)?,
 ) {
     fun act(block: () -> Unit) = { onDismiss(); block() }
     val sent = entry.sendState == SendState.Sent && entry.id is EventRef.Remote
@@ -1351,6 +1381,9 @@ private fun MessageActionsSheet(
             HorizontalDivider(Modifier.padding(top = 8.dp))
         }
         if (sent && live) ActionRow(Icons.AutoMirrored.Filled.Reply, "Reply", act(onReply))
+        if (sent && live && onThread != null) {
+            ActionRow(Icons.Outlined.Forum, if (entry.inThread || entry.threadReplies > 0) "Open thread" else "Reply in thread", act(onThread))
+        }
         if (entry.isEditable && entry.body is MessageBody.Text && live) ActionRow(Icons.Outlined.Edit, "Edit", act(onEdit))
         if (entry.body is MessageBody.Text) ActionRow(Icons.Outlined.ContentCopy, "Copy text", act(onCopy))
         if (translation is MessageTranslation.Done) ActionRow(Icons.Outlined.ContentCopy, "Copy translation", act(onCopyTranslation))
@@ -1423,7 +1456,8 @@ private fun Composer(
     editing: TimelineEntry.Message?,
     onCancelContext: () -> Unit,
     onSend: (message: MentionText, onFailed: () -> Unit) -> Boolean,
-    onSchedule: (message: MentionText, atMillis: Long, onDone: () -> Unit) -> Unit,
+    /** Null where messages can't be scheduled. */
+    onSchedule: ((message: MentionText, atMillis: Long, onDone: () -> Unit) -> Unit)?,
     /** The people an "@" can be about. */
     mentionCandidates: () -> Flow<List<MentionCandidate>>,
     /** Files waiting to go out with the next message. */
@@ -1729,7 +1763,7 @@ private fun Composer(
                 }
             }
             // Scheduled messages are text only.
-            val canSchedule = enabled && text.isNotBlank() && outgoingFiles.isEmpty()
+            val canSchedule = onSchedule != null && enabled && text.isNotBlank() && outgoingFiles.isEmpty()
             OutlinedTextField(
                 state = field,
                 inputTransformation = if (autoEmoji) EmoticonTransformation else null,
@@ -1753,7 +1787,7 @@ private fun Composer(
                     unfocusedBorderColor = Color.Transparent,
                     focusedBorderColor = Color.Transparent,
                 ),
-                trailingIcon = if (editing == null) {
+                trailingIcon = if (editing == null && onSchedule != null) {
                     {
                         // Send later, always visible next to the text.
                         IconButton(onClick = { scheduling = true }, enabled = canSchedule) {
@@ -1813,7 +1847,7 @@ private fun Composer(
             onConfirm = { _, at ->
                 scheduling = false
                 val scheduled = text
-                onSchedule(outgoing(), at) { if (text == scheduled) text = "" }
+                onSchedule?.invoke(outgoing(), at) { if (text == scheduled) text = "" }
             },
         )
     }

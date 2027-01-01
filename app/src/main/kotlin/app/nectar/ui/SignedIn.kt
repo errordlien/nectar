@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -72,6 +73,7 @@ import app.nectar.ui.bridges.BridgesScreen
 import app.nectar.ui.contacts.ContactsScreen
 import app.nectar.ui.conversation.ConversationScreen
 import app.nectar.ui.conversation.ConversationViewModel
+import app.nectar.ui.conversation.ThreadsScreen
 import app.nectar.shortcuts.ChatShortcuts
 import app.nectar.share.DirectShare
 import app.nectar.share.IncomingShare
@@ -119,7 +121,8 @@ private enum class Tab(val label: String, val icon: ImageVector, val selectedIco
  * at a found message), `details:<id>`, `search:<id>|<section>` (searching one
  * chat; no section means you're about to type), `scheduled:<id>`, `start`, `share`
  * (picking a chat for something shared from another app), `bridges`
- * (bridge logins through Honeycomb), `profile:<id>`, `space:<id>`.
+ * (bridge logins through Honeycomb), `profile:<id>`, `space:<id>`,
+ * `thread:<id>|<event id>` and `threads:<id>`, both on top of their chat.
  */
 private object Route {
     fun room(id: String) = "room:$id"
@@ -139,6 +142,8 @@ private object Route {
     const val BRIDGES = "bridges"
     fun profile(id: String) = "profile:$id"
     fun space(id: String) = "space:$id"
+    fun thread(roomId: String, rootEventId: String) = "thread:$roomId|$rootEventId"
+    fun threads(id: String) = "threads:$id"
 }
 
 /**
@@ -200,6 +205,13 @@ fun SignedInRoot(
     fun openMessage(target: MessageTarget) {
         stack = listOf(Route.message(target))
     }
+    fun forward(entry: TimelineEntry.Message) {
+        // Same picker as "Share via"; back returns to this chat.
+        sharing?.discard()
+        sharing = forwardPreview(entry)
+        forwarding = entry
+        push(Route.SHARE)
+    }
     // Keeps the chat list's search and scroll position while a chat is open on top of it.
     val tabStates = rememberSaveableStateHolder()
 
@@ -207,6 +219,20 @@ fun SignedInRoot(
     val openRoute = stack.lastOrNull { it.startsWith("room:") }
     val openRoomId = openRoute?.let(Route::roomId)
     val conversations = viewModel(key = "conversations:${state.userId}") { ConversationViewModel(app) }
+    // A thread on top of its chat, which stays open under it.
+    val openThread = stack.lastOrNull { it.startsWith("thread:") }
+    val thread = viewModel(key = "thread:${state.userId}") { ConversationViewModel(app) }
+    LaunchedEffect(session, openThread) {
+        if (openThread != null) {
+            val (room, root) = openThread.removePrefix("thread:").split('|', limit = 2)
+            thread.open(session, room, thread = root)
+        } else {
+            thread.closeConversation()
+        }
+    }
+    // What you were typing, and where you were, is still there when you come back from a thread.
+    val chatStates = rememberSaveableStateHolder()
+    DisposableEffect(openRoute) { onDispose { openRoute?.let(chatStates::removeState) } }
     /** A tapped bridge alert, while the bridges it opened are on screen. */
     var bridgesRequest by remember { mutableStateOf<BridgesRequest?>(null) }
     LaunchedEffect(stack) { if (Route.BRIDGES !in stack) bridgesRequest = null }
@@ -357,28 +383,50 @@ fun SignedInRoot(
                     val matrixRoom = remember(openRoomId, rooms, contacts, timeline) {
                         openRoomId?.let { ChatCalls.matrixRoom(session, it, timeline) }
                 }
-                ConversationScreen(
-                    conversations,
-                    onBack = ::pop,
-                    onOpenScheduled = { openRoomId?.let { push(Route.scheduled(it)) } },
-                    onOpenDetails = { openRoomId?.let { push(Route.details(it)) } },
-                    onSearch = { openRoomId?.let { push(Route.search(it, null)) } },
-                    onOpenUser = { viewingUser = it },
-                    callOptions = {
-                        openRoomId?.let { ChatCalls.options(app, session, it, conversations.entries.value) } ?: emptyList()
-                    },
-                    onVideoCall = matrixRoom?.let { room ->
-                        { context.startActivity(MatrixCallController.intent(context, ChatKey(session.userId, room), video = true)) }
-                    },
-                    callBanner = { matrixRoom?.let { CallBanner(session.matrixCalls, calls, ChatKey(session.userId, it)) } },
-                    onForward = { entry ->
-                        // Same picker as "Share via"; back returns to this chat.
-                        sharing?.discard()
-                        sharing = forwardPreview(entry)
-                        forwarding = entry
-                        push(Route.SHARE)
-                    },
-                )
+                chatStates.SaveableStateProvider(top) {
+                    ConversationScreen(
+                        conversations,
+                        onBack = ::pop,
+                        onOpenScheduled = { openRoomId?.let { push(Route.scheduled(it)) } },
+                        onOpenDetails = { openRoomId?.let { push(Route.details(it)) } },
+                        onSearch = { openRoomId?.let { push(Route.search(it, null)) } },
+                        onOpenUser = { viewingUser = it },
+                        callOptions = {
+                            openRoomId?.let { ChatCalls.options(app, session, it, conversations.entries.value) } ?: emptyList()
+                        },
+                        onVideoCall = matrixRoom?.let { room ->
+                            { context.startActivity(MatrixCallController.intent(context, ChatKey(session.userId, room), video = true)) }
+                        },
+                        callBanner = { matrixRoom?.let { CallBanner(session.matrixCalls, calls, ChatKey(session.userId, it)) } },
+                        onForward = ::forward,
+                        onOpenThread = { message ->
+                            val root = message.threadToOpen
+                            val room = message.roomId ?: openRoomId
+                            if (root != null && room != null) push(Route.thread(room, root))
+                        },
+                        onOpenThreads = { openRoomId?.let { push(Route.threads(it)) } },
+                    )
+                }
+                }
+                top.startsWith("thread:") -> key(top) {
+                    ConversationScreen(
+                        thread,
+                        onBack = ::pop,
+                        onOpenScheduled = {},
+                        onOpenDetails = {},
+                        onSearch = {},
+                        onOpenUser = { viewingUser = it },
+                        onForward = ::forward,
+                    )
+                }
+                top.startsWith("threads:") -> {
+                    val roomId = top.removePrefix("threads:")
+                    val contacts by session.contacts.state.collectAsStateWithLifecycle()
+                    val chatRooms = remember(roomId, linkedRoomIds, contacts) {
+                        val who = contacts.personForRoom(roomId)
+                        linkedRoomIds.ifEmpty { listOf(roomId) }.map { id -> id to who?.identities?.firstOrNull { id in it.roomIds }?.network }
+                    }
+                    ThreadsScreen(session, chatRooms, onBack = ::pop, onOpen = { room, root -> push(Route.thread(room, root)) })
                 }
                 top.startsWith("details:") -> {
                     val roomId = top.removePrefix("details:")

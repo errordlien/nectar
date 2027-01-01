@@ -488,6 +488,27 @@ so a space is on every device and in other Matrix apps.
   long-press menu. Windows has them on the rail under the networks, and Spaces
   in a chat's right-click menu.
 
+## Threads
+
+Matrix threads: a reply carries the id of the message that started the thread.
+They're encrypted in encrypted chats like any other message.
+
+- **In the chat**, replies in a thread that came one after another are one row
+  (`Threads.fold`, drawing only), and the message that started it shows how many
+  replies it has. Around a found message they stay open, so the message shows.
+- **A thread** is a second `ConversationTimeline` with `TimelineFocus.Thread`.
+  Whatever is sent through it goes into the thread. Android opens it on top of
+  the chat, Windows beside it. Messages can't be scheduled into a thread.
+- **The list** (`ThreadList`) comes from the server, a page at a time. In a
+  merged chat it covers every network.
+- **Unread counts and read receipts stay per chat.** The SDK can count threads
+  apart (`threadsEnabled`), but Nectar leaves that off: no list would show those
+  counts yet, so a reply could go unseen.
+- **Bridges** differ. "Reply in thread" is offered in plain Matrix chats, and
+  where the bridge's `com.beeper.room_features` lists threads, or doesn't say but
+  threads have come in. Elsewhere it would arrive as an ordinary reply. Threads
+  that come in can always be opened.
+
 ## Synced settings
 
 `core/matrix/settings/`. Some app settings follow the person's Matrix account to their other devices and to Honeycomb, Swarm and later Hive apps. The format and its rules are in Honeycomb's [SETTINGS-SYNC.md](https://github.com/errordlien/Honeycomb/blob/main/docs/SETTINGS-SYNC.md); `core/matrix/src/test/resources/settings-sync-vectors.json` is a copy of its test data.

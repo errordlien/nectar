@@ -41,6 +41,8 @@ object MergedTimeline {
                     is TimelineEntry.Notice -> entry.copy(key = key(source.roomId, entry.key))
                     // Re-derived below for the merged order; per-room markers would be misplaced.
                     is TimelineEntry.DayDivider, is TimelineEntry.ReadMarker, is TimelineEntry.TimelineStart -> null
+                    // Only made from the merged list, for drawing it.
+                    is TimelineEntry.ThreadActivity -> null
                 }
                 val ts = tagged?.let(::timestamp) ?: return@forEach
                 if (cutoff != null && ts < cutoff) return@forEach

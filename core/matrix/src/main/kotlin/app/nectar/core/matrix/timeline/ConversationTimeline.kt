@@ -121,6 +121,8 @@ class ConversationTimeline internal constructor(
     private val ownUserId: String,
     /** False for a view of older history around one message; see [paginateForwards]. */
     val isLive: Boolean,
+    /** The message whose thread this shows, and sends into; null for the whole chat. */
+    val threadRoot: String?,
     private val pins: RoomPins,
     private val bridges: BridgeLookup,
     private val onClosed: (ConversationTimeline) -> Unit,
@@ -196,8 +198,8 @@ class ConversationTimeline internal constructor(
                 diffs.trySend(diff)
             }
         })
-        // Only live timelines report this; paginate() keeps track for the others.
-        if (isLive) handles += timeline.subscribeToBackPaginationStatus(object : PaginationStatusListener {
+        // Only a whole live chat reports this; paginate() keeps track for the others.
+        if (isLive && threadRoot == null) handles += timeline.subscribeToBackPaginationStatus(object : PaginationStatusListener {
             override fun onUpdate(status: PaginationStatus) {
                 when (status) {
                     is PaginationStatus.Idle -> {
@@ -232,7 +234,7 @@ class ConversationTimeline internal constructor(
     /** Loads older history. Safe to call repeatedly; the SDK de-duplicates. */
     fun paginateBackwards(count: Int = 30) {
         if (_reachedStart.value) return
-        if (!isLive) return paginate(_reachedStart) { timeline.paginateBackwards(count.toUShort()) }
+        if (!isLive || threadRoot != null) return paginate(_reachedStart) { timeline.paginateBackwards(count.toUShort()) }
         scope.launch {
             try {
                 timeline.paginateBackwards(count.toUShort())
@@ -306,6 +308,22 @@ class ConversationTimeline internal constructor(
         val lookup = everyoneLookup?.takeUnless { it.isCompleted && it.getCompleted() == BridgeLookup.Lookup.Failed }
             ?: scope.async { bridges.everyoneMention(room.id()) }.also { everyoneLookup = it }
         return (lookup.await() as? BridgeLookup.Lookup.Found)?.value
+    }
+
+    @Volatile private var threadLookup: Deferred<BridgeLookup.Lookup<Boolean>>? = null
+
+    /**
+     * Whether a thread started here arrives as one. Plain Matrix chats have
+     * them; a bridge has to say so, or to have brought some in without saying
+     * either way. Otherwise the other side would get an ordinary reply.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    suspend fun canStartThreads(): Boolean {
+        if (_info.value.network == null) return true
+        val lookup = threadLookup?.takeUnless { it.isCompleted && it.getCompleted() == BridgeLookup.Lookup.Failed }
+            ?: scope.async { bridges.threads(room.id()) }.also { threadLookup = it }
+        return (lookup.await() as? BridgeLookup.Lookup.Found)?.value
+            ?: entries.value.any { it is TimelineEntry.Message && !it.isOwn && it.inThread }
     }
 
     /**
