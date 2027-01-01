@@ -191,8 +191,6 @@ data class PollOption(val id: String, val text: String, val votes: Int, val vote
 enum class TextStyle { Normal, Notice, Emote }
 enum class AttachmentKind { Image, Sticker, Video, Audio, File }
 
-data class ReactionGroup(val key: String, val count: Int, val reactedByMe: Boolean)
-
 enum class SendState { Sending, Sent, Failed }
 
 /**

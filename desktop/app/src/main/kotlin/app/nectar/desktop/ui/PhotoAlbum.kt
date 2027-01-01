@@ -137,7 +137,7 @@ private fun AlbumTile(
                 modifier = Modifier.align(Alignment.BottomStart).padding(4.dp),
             ) {
                 Text(
-                    photo.reactions.joinToString(" ") { "${it.key} ${it.count}" },
+                    photo.reactions.joinToString(" ") { "${it.text} ${it.count}" },
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),

@@ -83,6 +83,7 @@ internal object TimelineMapper {
                     key = reaction.key,
                     count = reaction.senders.size,
                     reactedByMe = reaction.senders.any { it.senderId == ownUserId },
+                    senders = reaction.senders.sortedBy { it.timestamp }.map { it.senderId },
                 )
             },
             sendState = when (event.localSendState) {

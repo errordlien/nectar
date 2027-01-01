@@ -1,6 +1,7 @@
 package app.nectar.core.matrix.contacts
 
 import app.nectar.core.matrix.profiles.AccountSpace
+import app.nectar.core.matrix.timeline.ReactionRules
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -48,6 +49,10 @@ internal class BridgeLookup(private val client: Client) {
     /** Whether the bridge of [roomId] says it passes "@room" on; [Lookup.None] if it doesn't say. */
     suspend fun everyoneMention(roomId: String): Lookup<Boolean> =
         get("/_matrix/client/v3/rooms/${encode(roomId)}/state") { body -> parseEveryoneMention(JSONArray(body)) }
+
+    /** Which reactions the bridge of [roomId] passes on; [Lookup.None] if it doesn't say, or there's no bridge. */
+    suspend fun reactionRules(roomId: String): Lookup<ReactionRules> =
+        get("/_matrix/client/v3/rooms/${encode(roomId)}/state") { body -> parseReactionRules(JSONArray(body)) }
 
     /** Whether [roomId] is the space a bridge keeps one of your accounts' chats in. */
     suspend fun accountSpace(roomId: String): Lookup<AccountSpace> =
@@ -153,6 +158,22 @@ internal class BridgeLookup(private val client: Client) {
             .filter { it.has("at_room_mention") }
             .map { it.optInt("at_room_mention") > 0 }
             .takeIf { it.isNotEmpty() }?.any { it }
+
+        /**
+         * Reads which reactions work from the same features. There's one event
+         * for each of your accounts in the chat, and any of them will do.
+         */
+        fun parseReactionRules(state: JSONArray): ReactionRules? {
+            val features = (0 until state.length())
+                .mapNotNull { state.optJSONObject(it) }
+                .filter { it.optString("type") == "com.beeper.room_features" }
+                .mapNotNull { it.optJSONObject("content") }
+                .filter { it.length() > 0 }
+            val working = features.filter { it.optInt("reaction") > 0 }
+            if (working.isEmpty()) return if (features.isEmpty()) null else ReactionRules(passedOn = false)
+            val lists = working.map { f -> f.optJSONArray("allowed_reactions")?.let { a -> (0 until a.length()).map(a::optString) }.orEmpty() }
+            return ReactionRules.of(true, if (lists.any { it.isEmpty() }) emptyList() else lists.flatten())
+        }
 
         /** Picks the bridge info out of a full room state array, or null if it isn't a portal. */
         fun parseRoomBridge(state: JSONArray): RoomBridge? {
