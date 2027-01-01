@@ -21,12 +21,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -44,13 +46,22 @@ import app.nectar.core.matrix.search.ContactSearch
 import app.nectar.core.matrix.search.MessageHit
 import app.nectar.core.matrix.search.MessageTarget
 import app.nectar.core.matrix.search.SearchQuery
+import app.nectar.core.matrix.swarm.SwarmAccess
+import app.nectar.core.matrix.swarm.SwarmHit
+import app.nectar.core.matrix.swarm.SwarmSearch
+import app.nectar.prefs.AppPrefs
 import app.nectar.ui.components.BadgedAvatar
 import app.nectar.ui.contacts.networksLabel
 import app.nectar.ui.formatListTimestamp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 
 /** Chats shown before "Show all", so messages aren't pushed off the screen. */
 private const val FEW_CHATS = 5
+
+/** The same for what's found in Swarm. */
+private const val FEW_SWARM = 3
 
 /**
  * What the chat list shows while you search: chats and people whose name (or
@@ -85,6 +96,19 @@ internal fun SearchResults(
     val searchable = SearchQuery.isSearchable(query) && filter != RoomFilter.Invites
     // The state trails what's typed; until it catches up, "nothing found" isn't known yet.
     val busy = messages.searching || messages.query != query.trim()
+    val swarm by session.swarm.state.collectAsStateWithLifecycle()
+    val swarmFits = filter == RoomFilter.All && network == null && SearchQuery.isSearchable(query)
+    LaunchedEffect(query) { if (swarmFits) session.swarm.refresh() }
+    val swarmHits by produceState(emptyList<SwarmHit>(), swarm.items, query, swarmFits) {
+        value = if (swarmFits) withContext(Dispatchers.Default) { SwarmSearch.find(swarm.items, query) } else emptyList()
+    }
+    var allSwarm by rememberSaveable(query) { mutableStateOf(false) }
+    var reading by remember { mutableStateOf<SwarmHit?>(null) }
+    var unlocking by remember { mutableStateOf(false) }
+    reading?.let { SwarmReaderDialog(it, query) { reading = null } }
+    if (unlocking) SwarmUnlockDialog(session.swarm) { unlocking = false }
+    val prefsStore = AppPrefs.get(LocalContext.current)
+    val prefs by prefsStore.state.collectAsStateWithLifecycle()
     var showAll by rememberSaveable(query) { mutableStateOf(false) }
 
     LaunchedEffect(listState, messages.searching, messages.hits.size) {
@@ -115,6 +139,23 @@ internal fun SearchResults(
                     TextButton(onClick = { showAll = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Show all $total") }
                 }
             }
+        }
+        if (swarmHits.isNotEmpty()) {
+            item(key = "swarm") { SectionTitle("Swarm") }
+            items(if (allSwarm) swarmHits else swarmHits.take(FEW_SWARM), key = { "swarm:${it.item.key}" }) { hit ->
+                SwarmHitRow(hit, query, onClick = { reading = hit })
+            }
+            if (!allSwarm && swarmHits.size > FEW_SWARM) {
+                item(key = "swarm-all") {
+                    TextButton(onClick = { allSwarm = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Show all ${swarmHits.size}") }
+                }
+            }
+        }
+        if (swarmFits && swarm.problem != null && swarm.access == SwarmAccess.Open) {
+            item(key = "swarm-problem") { StatusLine("${swarm.problem} Showing what's on this phone.") }
+        }
+        if (swarmFits && swarm.access == SwarmAccess.Locked && prefs.offerSwarmSearch) {
+            item(key = "swarm-offer") { SwarmOffer(onSetUp = { unlocking = true }, onDismiss = { prefsStore.update { it.copy(offerSwarmSearch = false) } }) }
         }
         if (searchable) {
             item(key = "messages") { SectionTitle("Messages") }

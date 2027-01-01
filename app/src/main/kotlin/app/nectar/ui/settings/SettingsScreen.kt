@@ -2,6 +2,13 @@ package app.nectar.ui.settings
 
 import app.nectar.ui.components.readableWidth
 import android.content.Intent
+import app.nectar.core.matrix.swarm.SwarmAccess
+import app.nectar.core.matrix.swarm.SwarmLibrary
+import app.nectar.ui.rooms.SwarmUnlockDialog
+import kotlinx.coroutines.launch
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -337,6 +344,7 @@ fun SettingsScreen(
                 prefs.autoEmoji,
             ) { v -> prefsStore.update { it.copy(autoEmoji = v) } }
             TranslationSettings(prefsStore, runner)
+            SwarmSearchSetting(session.swarm)
             SettingsRow(Icons.Outlined.DarkMode, "Theme", prefs.theme.label, onClick = { pickingTheme = true })
 
             SectionHeader("About")
@@ -379,3 +387,28 @@ private val ThemeMode.label: String
         ThemeMode.Light -> "Light"
         ThemeMode.Dark -> "Dark"
     }
+
+/** Only there for someone whose server has something from Swarm on it. */
+@Composable
+private fun SwarmSearchSetting(library: SwarmLibrary) {
+    val swarm by library.state.collectAsStateWithLifecycle()
+    LaunchedEffect(library) { library.refresh() }
+    var unlocking by remember { mutableStateOf(false) }
+    var confirmOff by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    when (swarm.access) {
+        SwarmAccess.Open -> SettingsRow(Icons.Outlined.Search, "Search Swarm", "On: ${swarm.items.size} projects, docs and chats", onClick = { confirmOff = true })
+        SwarmAccess.Locked -> SettingsRow(Icons.Outlined.Search, "Search Swarm", "Off. Needs your recovery key once.", onClick = { unlocking = true })
+        SwarmAccess.Unknown, SwarmAccess.Nothing -> {}
+    }
+    if (unlocking) SwarmUnlockDialog(library) { unlocking = false }
+    if (confirmOff) {
+        AlertDialog(
+            onDismissRequest = { confirmOff = false },
+            title = { Text("Stop searching Swarm?") },
+            text = { Text("Nectar removes its copies from this phone. Nothing changes in Swarm or on your server.") },
+            confirmButton = { TextButton(onClick = { confirmOff = false; scope.launch { library.lock() } }) { Text("Stop") } },
+            dismissButton = { TextButton(onClick = { confirmOff = false }) { Text("Cancel") } },
+        )
+    }
+}

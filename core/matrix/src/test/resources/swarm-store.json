@@ -1,0 +1,15 @@
+{
+    "user": "@errol:example.org",
+    "settingsKey": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "signingKey": "AAMGCQwPEhUYGx4hJCcqLTAzNjk8P0JFSEtOUVRXWl0",
+    "devices": {
+        "version": 1,
+        "keyId": "630dcd29",
+        "sealed": "BYgzwjfv8+sFPh+uJR/ZdOGEzHEm8d+zB6arL86f8oe4smEleRA7giRZRWvxZjpIKPNHoqldvzsaqzM1"
+    },
+    "items": {
+        "m-75811f77-53fd94497b72a679b383027e2b2f99083e077036": "AYiC3NNv4oUdsnMMZDZBJGboVmq3WByB2yP74fsnPktBybnBQROPoDJoaOgOb3mTKYPi+TI7yalMB90mqXbQ+ROXdX8lzEpNDuPB0ykPm4xAq0O+XbPqMKwYZan5TBhU9tyZWGpUJy0ZXOElFA2V9zcXqRanCHtqaupwvNN0qUx7Fx0fo9V3aOM1Tp2ScwG/YSi0oSXRwIOfPq2zApcm3tjgwvovU2IfAHsVfvv7Dnb/qQTahWSx2AHxngocDXNGdrZ9UVSy5LttSzIcoWM/P0H/5MXOSrcZ0mix7UMSabBzfKjf5V9gRRoMeoG1066wJYgRgLgDvI832q5x1BnpEvCbP5sUI0YHtPGCdHxlrKqpeMAlOBhil1L7x3nQ8g",
+        "c-75811f77-1c388e435d50ad9eafb3439f64caf15c00a3d48b": "AR6wQ9uNyUH9jl3cPM/sCHD9qfl+iuXwyGYF6uVpm80AOLPTMVw8jjI2Ud5X7U83dn/ITFQWUxINdGV81vzP9ico4bwEMp6ICai2h3OhKYSUyxI0I9QTPXXHZeG7FkzTSg5kCOziz6ay2Q2/+x0MgPMIZFYR9xp2odV+J/HurgOpcVUUQB894Wwi1w30yY12bonHlJf3ThShuAO2SDEJpD0thb45oyUqqNKDFVVIrVourN5tJQq90YEd+U8K/Lt3wYPgZqvx3qYXNRvm4Sfx6o611bWltBGefsL3/QbDLLdbov9Hibu3jQN92xZnbac9+OtWDYY4sJ7i9qwuyxRpAaerdj4Cd7FhfCMvRhkD5TWvC1BVdf9Hv3TK7sHv2BMO",
+        "f-75811f77-07fafce1293570b55f004797e759ff0d13afdc20": "AVd0aHRR/fHMLVHHutMaDnJ5QPwbCrtA3yQTM9r4zuDRlPbQq5BBnhfM21+LkONKyc3ylEeIEZFmgcyt/dUnlWz+C252"
+    }
+}

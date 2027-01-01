@@ -15,19 +15,24 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import app.nectar.core.matrix.swarm.SwarmAccess
+import app.nectar.core.matrix.swarm.SwarmLibrary
 import app.nectar.desktop.DesktopPrefs
 import app.nectar.desktop.ThemeMode
 import app.nectar.desktop.isWindows
 import java.awt.Desktop
 import java.net.URI
+import kotlinx.coroutines.launch
 
 /** Settings → Notifications: what works on this PC and a test pop-up. */
 @Composable
@@ -84,6 +89,7 @@ private fun openWindowsNotificationSettings() {
 fun GeneralSettingsDialog(
     /** Whose Matrix account the settings sync with, when there are several. */
     account: String?,
+    swarm: SwarmLibrary,
     onDismiss: () -> Unit,
 ) {
     val settings by DesktopPrefs.general.collectAsState()
@@ -111,6 +117,7 @@ fun GeneralSettingsDialog(
                         "${account?.let { "$it's" } ?: "your"} Matrix account.",
                     settings.syncSettings,
                 ) { on -> DesktopPrefs.update { it.copy(syncSettings = on) } }
+                SwarmSearchSetting(swarm)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
@@ -130,6 +137,25 @@ private fun SwitchRow(title: String, explanation: String, checked: Boolean, onCh
         }
         Switch(checked = checked, onCheckedChange = onChange)
     }
+}
+
+/** Only there for someone whose server has something from Swarm on it. */
+@Composable
+private fun SwarmSearchSetting(library: SwarmLibrary) {
+    val swarm by library.state.collectAsState()
+    LaunchedEffect(library) { library.refresh() }
+    var unlocking by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    if (swarm.access == SwarmAccess.Open || swarm.access == SwarmAccess.Locked) {
+        HorizontalDivider()
+        SwitchRow(
+            "Search Swarm",
+            "Find your Swarm projects, docs and chats from Nectar's search. They're opened on this PC only, with your recovery key. " +
+                "Off removes the copies here; Swarm keeps its own.",
+            swarm.access == SwarmAccess.Open,
+        ) { on -> if (on) unlocking = true else scope.launch { library.lock() } }
+    }
+    if (unlocking) SwarmUnlockDialog(library) { unlocking = false }
 }
 
 /** Settings → Sending: emoticon conversion and the GIF search key. */

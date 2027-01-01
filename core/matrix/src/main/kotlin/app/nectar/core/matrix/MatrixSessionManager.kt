@@ -13,6 +13,7 @@ import app.nectar.core.matrix.auth.HomeserverDiscovery
 import app.nectar.core.matrix.auth.HomeserverNotFoundException
 import app.nectar.core.matrix.auth.IdentityProvider
 import app.nectar.core.matrix.search.SearchIndexFiles
+import app.nectar.core.matrix.swarm.SwarmFiles
 import kotlinx.coroutines.CancellationException
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientBuildException
@@ -103,6 +104,28 @@ class MatrixSessionManager(
     /** Where the signed-in account's profiles keep what this device remembers; null when signed out. */
     suspend fun profilesFile(): File? = withContext(Dispatchers.IO) {
         sessionStore.load()?.let { File(it.dataPath, "profiles.json") }
+    }
+
+    /** Where the signed-in account's search of Swarm keeps its key and copies; null when signed out. */
+    suspend fun swarmFiles(): SwarmFiles? = withContext(Dispatchers.IO) {
+        sessionStore.load()?.let { stored ->
+            SwarmFiles(
+                folder = File(stored.cachePath, "swarm"),
+                loadKeys = { withContext(Dispatchers.IO) { sessionStore.load()?.swarmKeys } },
+                saveKeys = { keys ->
+                    withContext(Dispatchers.IO) {
+                        // Not for an account that has signed in meanwhile.
+                        changeStored { if (it.dataPath == stored.dataPath) it.copy(swarmKeys = keys) else it }
+                    }
+                },
+            )
+        }
+    }
+
+    /** One change at a time, so that a new access token and another change can't undo each other. */
+    private fun changeStored(change: (StoredSession) -> StoredSession) = synchronized(sessionStore) {
+        val current = sessionStore.load() ?: return@synchronized
+        sessionStore.save(change(current))
     }
 
     /** Whether the signed-in account's messages and keys are encrypted on this device. */
@@ -375,8 +398,7 @@ class MatrixSessionManager(
                 ?: error("No stored session for $userId")
 
         override fun saveSessionInKeychain(session: Session) {
-            val current = sessionStore.load() ?: return
-            sessionStore.save(current.copy(session = session))
+            changeStored { it.copy(session = session) }
         }
     }
 

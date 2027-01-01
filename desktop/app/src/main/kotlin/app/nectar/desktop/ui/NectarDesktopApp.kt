@@ -510,7 +510,7 @@ private fun SignedIn(
     if (showNotifications) {
         NotificationsDialog(supported = notificationsSupported, onTest = onTestNotification, onDismiss = { showNotifications = false })
     }
-    if (showGeneral) GeneralSettingsDialog(settingsAccount, onDismiss = { showGeneral = false })
+    if (showGeneral) GeneralSettingsDialog(settingsAccount, session.swarm, onDismiss = { showGeneral = false })
     if (showSettings) SendingSettingsDialog(onDismiss = { showSettings = false })
     if (showUpdates) UpdatesDialog(onDismiss = { showUpdates = false })
     if (showBridges) BridgesDialog(session, onDismiss = { showBridges = false })

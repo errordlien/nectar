@@ -10,13 +10,26 @@ import org.matrix.rustcomponents.sdk.Client
 
 /** Sections in the account data of [client]'s account. */
 internal class AccountDataSettings(private val client: Client) : SettingsStore {
+    private val server = ServerAccountData(client)
 
     override suspend fun cached(section: String): String? = client.accountData(PREFIX + section)
 
     /** The SDK only reads its own copy, which is empty just after signing in. */
-    override suspend fun fetch(section: String): String? = withContext(Dispatchers.IO) {
+    override suspend fun fetch(section: String): String? = server.fetch(PREFIX + section)
+
+    override suspend fun store(section: String, json: String) = client.setAccountData(PREFIX + section, json)
+
+    private companion object {
+        const val PREFIX = "net.hive.settings."
+    }
+}
+
+/** Account data straight from the homeserver, which the SDK has no call for. */
+internal class ServerAccountData(private val client: Client) {
+    /** The JSON of [type], or null if nothing is stored. */
+    suspend fun fetch(type: String): String? = withContext(Dispatchers.IO) {
         val session = client.session()
-        val path = "/_matrix/client/v3/user/${URLEncoder.encode(session.userId, "UTF-8")}/account_data/$PREFIX$section"
+        val path = "/_matrix/client/v3/user/${URLEncoder.encode(session.userId, "UTF-8")}/account_data/${URLEncoder.encode(type, "UTF-8")}"
         val connection = URI(session.homeserverUrl.trimEnd('/') + path).toURL().openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = TIMEOUT_MS
@@ -36,10 +49,7 @@ internal class AccountDataSettings(private val client: Client) : SettingsStore {
         }
     }
 
-    override suspend fun store(section: String, json: String) = client.setAccountData(PREFIX + section, json)
-
     private companion object {
-        const val PREFIX = "net.hive.settings."
         const val TIMEOUT_MS = 15_000
     }
 }

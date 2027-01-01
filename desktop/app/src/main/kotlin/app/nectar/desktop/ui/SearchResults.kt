@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -49,10 +50,19 @@ import app.nectar.core.matrix.search.ContactSearch
 import app.nectar.core.matrix.search.MessageHit
 import app.nectar.core.matrix.search.MessageTarget
 import app.nectar.core.matrix.search.SearchQuery
+import app.nectar.core.matrix.swarm.SwarmAccess
+import app.nectar.core.matrix.swarm.SwarmHit
+import app.nectar.core.matrix.swarm.SwarmSearch
+import app.nectar.desktop.DesktopPrefs
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 
 /** Chats shown before "Show all", so messages aren't pushed out of view. */
 private const val FEW_CHATS = 5
+
+/** The same for what's found in Swarm. */
+private const val FEW_SWARM = 3
 
 /**
  * What the chat list shows while you search, as on Android: chats and people
@@ -87,6 +97,18 @@ internal fun SearchResults(
     val searchable = SearchQuery.isSearchable(query) && filter != RoomFilter.Invites
     // The state trails what's typed; until it catches up, "nothing found" isn't known yet.
     val busy = messages.searching || messages.query != query.trim()
+    val swarm by session.swarm.state.collectAsState()
+    val swarmFits = filter == RoomFilter.All && network == null && SearchQuery.isSearchable(query)
+    LaunchedEffect(query) { if (swarmFits) session.swarm.refresh() }
+    val swarmHits by produceState(emptyList<SwarmHit>(), swarm.items, query, swarmFits) {
+        value = if (swarmFits) withContext(Dispatchers.Default) { SwarmSearch.find(swarm.items, query) } else emptyList()
+    }
+    var allSwarm by remember(query) { mutableStateOf(false) }
+    var reading by remember { mutableStateOf<SwarmHit?>(null) }
+    var unlocking by remember { mutableStateOf(false) }
+    reading?.let { SwarmReaderDialog(it, query) { reading = null } }
+    if (unlocking) SwarmUnlockDialog(session.swarm) { unlocking = false }
+    var offerSwarm by remember { mutableStateOf(DesktopPrefs.offerSwarmSearch) }
     var showAll by remember(query) { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
@@ -131,6 +153,23 @@ internal fun SearchResults(
                         TextButton(onClick = { showAll = true }, modifier = Modifier.padding(horizontal = 6.dp)) { Text("Show all $total") }
                     }
                 }
+            }
+            if (swarmHits.isNotEmpty()) {
+                item(key = "swarm") { SectionTitle("Swarm") }
+                items(if (allSwarm) swarmHits else swarmHits.take(FEW_SWARM), key = { "swarm:${it.item.key}" }) { hit ->
+                    SwarmHitRow(hit, query, onClick = { reading = hit })
+                }
+                if (!allSwarm && swarmHits.size > FEW_SWARM) {
+                    item(key = "swarm-all") {
+                        TextButton(onClick = { allSwarm = true }, modifier = Modifier.padding(horizontal = 6.dp)) { Text("Show all ${swarmHits.size}") }
+                    }
+                }
+            }
+            if (swarmFits && swarm.problem != null && swarm.access == SwarmAccess.Open) {
+                item(key = "swarm-problem") { Hint("${swarm.problem} Showing what's on this PC.") }
+            }
+            if (swarmFits && swarm.access == SwarmAccess.Locked && offerSwarm) {
+                item(key = "swarm-offer") { SwarmOffer(onSetUp = { unlocking = true }, onDismiss = { DesktopPrefs.offerSwarmSearch = false; offerSwarm = false }) }
             }
             if (searchable) {
                 item(key = "messages") { SectionTitle("Messages") }

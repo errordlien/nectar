@@ -23,8 +23,12 @@ import app.nectar.core.matrix.search.SearchIndexFiles
 import app.nectar.core.matrix.honeycomb.Honeycomb
 import app.nectar.core.matrix.security.SecurityManager
 import app.nectar.core.matrix.settings.AccountDataSettings
+import app.nectar.core.matrix.settings.ServerAccountData
 import app.nectar.core.matrix.settings.SettingsStore
 import app.nectar.core.matrix.spaces.Spaces
+import app.nectar.core.matrix.swarm.AccountSwarmSource
+import app.nectar.core.matrix.swarm.SwarmFiles
+import app.nectar.core.matrix.swarm.SwarmLibrary
 import app.nectar.core.matrix.timeline.ConversationTimeline
 import app.nectar.core.matrix.timeline.ThreadList
 import java.io.File
@@ -76,6 +80,7 @@ class MatrixSession private constructor(
     val storageEncrypted: Boolean,
     /** Device verification, recovery key and key storage: what makes encrypted messages decrypt. */
     val security: SecurityManager,
+    swarmFiles: SwarmFiles?,
 ) : AutoCloseable {
 
     val userId: String = client.userId()
@@ -101,6 +106,9 @@ class MatrixSession private constructor(
 
     /** App settings kept in this account, for the person's other devices and Hive apps. */
     val settings: SettingsStore = AccountDataSettings(client)
+
+    /** What Swarm keeps on Honeycomb, for search. */
+    val swarm = SwarmLibrary(AccountSwarmSource(userId, honeycomb, ServerAccountData(client)), swarmFiles)
 
     private val bridges = BridgeLookup(client)
 
@@ -311,6 +319,7 @@ class MatrixSession private constructor(
     override fun close() {
         search.close()
         spaces.close()
+        swarm.close()
         account.close()
         security.close()
         calls.close()
@@ -342,6 +351,7 @@ class MatrixSession private constructor(
             searchIndexFiles: SearchIndexFiles?,
             storageEncrypted: Boolean,
             profilesFile: File? = null,
+            swarmFiles: SwarmFiles? = null,
         ): MatrixSession {
             // Listen for verification requests before the first sync: one sent
             // while Nectar was closed arrives there, and only once.
@@ -361,7 +371,7 @@ class MatrixSession private constructor(
                 throw t
             }
             val scheduler = MessageScheduler(client, scheduledDir, deviceScheduler)
-            val session = MatrixSession(client, rooms, profiles, scope, scheduler, searchIndexFiles, storageEncrypted, security)
+            val session = MatrixSession(client, rooms, profiles, scope, scheduler, searchIndexFiles, storageEncrypted, security, swarmFiles)
             session.watchSendQueues()
             try {
                 session.security.start()
