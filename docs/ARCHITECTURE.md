@@ -736,6 +736,27 @@ on Windows it's a panel beside the chat (Ctrl+Shift+F).
 - It opens its own live timeline, but the SDK shares each room's loaded history,
   so an open chat gets longer too while a search goes back through it.
 
+### Swarm's projects
+
+The same search finds the person's Swarm projects, docs and chats
+(`core/matrix/swarm/`, `SwarmLibrary`, one per session). Honeycomb stores
+those encrypted and can't search them, so Nectar downloads them with its Matrix
+token, opens them on the device and searches there.
+
+- It's offered only if the server has something from Swarm. Setting it up takes
+  the recovery key once. That opens the Hive settings key, and Nectar keeps
+  only the two keys derived from it for Swarm's files and their names
+  (`SwarmKeys`, with the session), so it can't read Swarm's own secrets such as API keys.
+- Downloads are kept as the server has them, still encrypted, and only changed
+  ones are fetched again, at most every 30 seconds while searching.
+- Docs are checked against the SHA-256 their project lists, because the server
+  picks what it hands over. An item under another one's name doesn't open.
+- Results open in a page to read. Changes are made in Swarm.
+- Turning it off in Settings removes the keys and copies from the device.
+  The setting and the turned-down offer are about one device, so they don't sync.
+- Chats of the always-on assistant on the server aren't included: its container
+  keeps those itself.
+
 ## Reactions
 
 Any sent message can be reacted to, in every kind of chat. Android shows a few

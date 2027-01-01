@@ -50,6 +50,8 @@ data class Prefs(
     val chatListSort: ChatListSort = ChatListSort.Recent,
     /** Language to translate messages to; null follows the phone's. */
     val translateTo: String? = null,
+    /** Offer to search Swarm until it's set up or turned down. About this device only. */
+    val offerSwarmSearch: Boolean = true,
 ) {
     fun hidesNotificationText(locked: Boolean): Boolean = when (notificationText) {
         NotificationText.HideWhileLocked -> locked
@@ -117,6 +119,7 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
             .putBoolean(MERGE, next.mergeContactsInChatList)
             .putString(CHAT_SORT, next.chatListSort.name)
             .putString(TRANSLATE_TO, next.translateTo)
+            .putBoolean(OFFER_SWARM, next.offerSwarmSearch)
             .apply()
         _state.value = next
         return next
@@ -139,9 +142,11 @@ class AppPrefs private constructor(private val sp: SharedPreferences) {
         chatListSort = runCatching { ChatListSort.valueOf(sp.getString(CHAT_SORT, null) ?: "") }
             .getOrDefault(ChatListSort.Recent),
         translateTo = sp.getString(TRANSLATE_TO, null),
+        offerSwarmSearch = sp.getBoolean(OFFER_SWARM, true),
     )
 
     companion object {
+        private const val OFFER_SWARM = "offer_swarm_search"
         private const val SYNC = "sync_settings"
         private const val THEME = "theme"
         private const val SCREEN_SECURITY = "screen_security"

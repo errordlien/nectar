@@ -32,6 +32,7 @@ class Honeycomb internal constructor(
     private val serverName: String,
     private val accessToken: () -> String,
     private val transport: HoneycombTransport = UrlConnectionTransport,
+    private val download: (url: String, token: String) -> Pair<Int, ByteArray> = UrlConnectionTransport::download,
 ) {
     internal constructor(client: Client, userId: String) : this(
         homeserverUrl = { client.session().homeserverUrl },
@@ -89,6 +90,21 @@ class Honeycomb internal constructor(
         provision(bridge, "POST", "logout/${enc(accountId)}")
     }
 
+    /**
+     * What one of the person's apps keeps here under [name], as it was stored
+     * (apps encrypt it first), or the JSON list of everything for "". Null if
+     * there's nothing, or this server has no storage for apps.
+     */
+    internal suspend fun stored(app: String, name: String): ByteArray? = withContext(Dispatchers.IO) {
+        val base = discover() ?: return@withContext null
+        val (status, bytes) = download("$base/store/$app" + if (name.isEmpty()) "" else "/${enc(name)}", accessToken())
+        when (status) {
+            200 -> bytes
+            404 -> null
+            else -> throw HoneycombException("Honeycomb answered $status", status)
+        }
+    }
+
     private fun stepPath(step: LoginStep) = "login/step/${enc(step.loginId)}/${enc(step.stepId)}/${step.type}"
 
     private suspend fun provision(bridge: String, method: String, path: String, body: JSONObject? = null, timeout: Int = TIMEOUT_MS) =
@@ -122,6 +138,35 @@ class Honeycomb internal constructor(
 }
 
 internal object UrlConnectionTransport : HoneycombTransport {
+    /** Honeycomb takes files up to 32 MB. */
+    private const val MAX_DOWNLOAD = 40 shl 20
+
+    /** A file, which [request] would damage by reading it as text. */
+    fun download(url: String, token: String): Pair<Int, ByteArray> {
+        val connection = URI(url).toURL().openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 60_000
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            val status = connection.responseCode
+            if (status != 200) return status to ByteArray(0)
+            val out = java.io.ByteArrayOutputStream()
+            connection.inputStream.use { input ->
+                val buffer = ByteArray(64 shl 10)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                    if (out.size() > MAX_DOWNLOAD) throw IOException("The answer is too big")
+                }
+            }
+            return status to out.toByteArray()
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     override fun request(method: String, url: String, token: String?, body: String?, timeoutMs: Int): Pair<Int, String> {
         val connection = URI(url).toURL().openConnection() as HttpURLConnection
         try {

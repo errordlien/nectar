@@ -19,6 +19,8 @@ data class StoredSession(
      * until the person signs in again.
      */
     val storeKey: String? = null,
+    /** Opens what Swarm keeps on Honeycomb, once the person has asked to search it; see [app.nectar.core.matrix.swarm.SwarmKeys]. */
+    val swarmKeys: String? = null,
 ) {
     fun toJson(): String = JSONObject()
         .put("accessToken", session.accessToken)
@@ -31,6 +33,7 @@ data class StoredSession(
         .put("dataPath", dataPath)
         .put("cachePath", cachePath)
         .put("storeKey", storeKey ?: JSONObject.NULL)
+        .put("swarmKeys", swarmKeys ?: JSONObject.NULL)
         .toString()
 
     companion object {
@@ -49,6 +52,7 @@ data class StoredSession(
                 dataPath = o.getString("dataPath"),
                 cachePath = o.getString("cachePath"),
                 storeKey = o.optStringOrNull("storeKey"),
+                swarmKeys = o.optStringOrNull("swarmKeys"),
             )
         }
 

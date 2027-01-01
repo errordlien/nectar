@@ -54,6 +54,8 @@
         <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService" />
         </intent>
+        <!-- "Open Swarm" on a search result from there. -->
+        <package android:name="app.hive.swarm" />
         <!-- Call redirect hands calls off to these apps. Keep in sync with CallRedirector. -->
         <package android:name="com.whatsapp" />
         <package android:name="com.whatsapp.w4b" />

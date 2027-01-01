@@ -64,6 +64,11 @@ object DesktopPrefs {
         get() = text(KEY_ACCOUNT)
         set(value) = setText(KEY_ACCOUNT, value)
 
+    /** Offer to search Swarm until it's set up or turned down. About this PC only. */
+    var offerSwarmSearch: Boolean
+        get() = text(KEY_OFFER_SWARM) != "no"
+        set(value) = setText(KEY_OFFER_SWARM, if (value) null else "no")
+
     /** The name picked for a profile whose Matrix account hasn't signed in yet, by slot. */
     fun pendingProfile(slotId: String): String? = text("$KEY_PROFILE$slotId")
     fun setPendingProfile(slotId: String, value: String?) = setText("$KEY_PROFILE$slotId", value)
@@ -79,6 +84,7 @@ object DesktopPrefs {
 
     private const val KEY_ACCOUNT = "account"
     private const val KEY_PROFILE = "profile_name_"
+    private const val KEY_OFFER_SWARM = "offer_swarm_search"
     private const val KEY_KLIPY = "klipy_key"
     private const val KEY_AUTO_EMOJI = "auto_emoji"
     private const val KEY_SYNC = "sync_settings"
