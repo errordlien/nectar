@@ -60,9 +60,10 @@ class SpaceRailTest {
             scene.render(0).close()
             return scene.render(1_000_000_000).use { image ->
                 System.getenv("NECTAR_SCREENSHOTS")?.let { File(it, "rail-$name.png").writeBytes(image.encodeToData()!!.bytes) }
-                // Left of the initials, where every tile is its plain colour: count the tiles going down.
+                // Left of the initials, where every tile is its plain colour: count the tiles going down,
+                // from below Nectar's own button, which has that colour too.
                 Bitmap.makeFromImage(image).use { b ->
-                    (1 until b.height).count { y -> b.getColor(50, y) == tile && b.getColor(50, y - 1) != tile }
+                    (140 until b.height).count { y -> b.getColor(50, y) == tile && b.getColor(50, y - 1) != tile }
                 }
             }
         } finally {
