@@ -37,6 +37,7 @@ import app.nectar.translation.Languages
 import app.nectar.translation.MessageTranslator
 import app.nectar.ui.media.ImageOrientation
 import app.nectar.ui.media.downloadToCache
+import app.nectar.core.matrix.timeline.ReactionRules
 import app.nectar.core.matrix.timeline.TimelineEntry
 import app.nectar.core.matrix.timeline.MergedTimeline
 import app.nectar.core.matrix.timeline.TimelineSource
@@ -668,6 +669,11 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
                 .onFailure { if (it !is CancellationException) report("Couldn't schedule", it) }
         }
     }
+
+    /** Which reactions reach the others in the room [target] is in. */
+    suspend fun reactionRules(target: EventRef): ReactionRules = partOf(target)?.timeline?.reactionRules() ?: ReactionRules.ANY
+
+    fun isMe(userId: String): Boolean = userId == session?.userId
 
     fun toggleReaction(target: EventRef, key: String) {
         val c = timelineOf(target) ?: return

@@ -137,6 +137,7 @@ import app.nectar.core.matrix.timeline.PhotoAlbums
 import app.nectar.core.matrix.timeline.SendState
 import app.nectar.core.matrix.timeline.TextStyle
 import app.nectar.core.matrix.timeline.ReplyPreview
+import app.nectar.core.matrix.timeline.ReactionRules
 import app.nectar.core.matrix.timeline.TimelineEntry
 import app.nectar.core.matrix.util.Emoticons
 import app.nectar.core.matrix.util.MediaFiles
@@ -688,10 +689,6 @@ private fun NewMessagesDivider() {
 }
 
 private val QUICK_REACTIONS = listOf("👍", "❤️", "😂")
-private val MORE_REACTIONS = listOf(
-    "👍", "👎", "❤️", "😂", "😮", "😢", "😡", "🎉",
-    "🙏", "👏", "🔥", "💯", "✅", "👀", "🤔", "😍",
-)
 
 private fun copyToClipboard(text: String) {
     runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) }
@@ -726,7 +723,21 @@ private fun MessageBubble(
     // In an album the toolbar acts on the photo picked with its "…" button, the first to begin with.
     var picked by remember(message.key) { mutableStateOf<String?>(null) }
     val target = message.album.firstOrNull { it.key == picked } ?: message.album.firstOrNull() ?: message
-    fun react(key: String) = scope.launch { runCatching { conversation.toggleReaction(target.id, key) } }
+    val canReact = target.id is EventRef.Remote && target.body != MessageBody.Redacted
+    val reactionRules by produceState(ReactionRules.ANY, hovered, target.id) { if (hovered && canReact) value = conversation.reactionRules(target.id) }
+    var reactionProblem by remember(message.key) { mutableStateOf<String?>(null) }
+    fun react(key: String) {
+        scope.launch {
+            reactionProblem = try {
+                conversation.toggleReaction(target.id, key)
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "Couldn't react: ${e.message ?: e}"
+            }
+        }
+    }
     val forward = LocalForwardMessage.current?.takeIf { Forwarding.canForward(target) }
     var photoStatus by remember(message.key) { mutableStateOf<String?>(null) }
     var pinStatus by remember(message.key) { mutableStateOf<String?>(null) }
@@ -763,8 +774,9 @@ private fun MessageBubble(
                 if (hovered || picker) {
                     HoverToolbar(
                         message = target,
+                        quickReactions = if (canReact) QUICK_REACTIONS.filter(reactionRules::allows) else emptyList(),
                         onQuickReact = { react(it) },
-                        onMoreReactions = { picker = true },
+                        onMoreReactions = { picker = true }.takeIf { canReact },
                         onReply = { onReply(target) },
                         onEdit = { onEdit(target) },
                         onCopy = { plainText(target.body)?.let(::copyToClipboard) },
@@ -785,7 +797,7 @@ private fun MessageBubble(
                     )
                 }
                 DropdownMenu(expanded = picker, onDismissRequest = { picker = false }) {
-                    ReactionGrid { key -> picker = false; react(key) }
+                    EmojiPicker(reactionRules) { key -> picker = false; react(key) }
                 }
             }
         }
@@ -897,29 +909,16 @@ private fun MessageBubble(
                 }
             }
             pinStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            reactionProblem?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
             if (message.reactions.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 3.dp)) {
-                    message.reactions.forEach { r ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (r.reactedByMe) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .then(if (r.reactedByMe) Modifier.border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp)) else Modifier)
-                                .clickable { react(r.key) },
-                        ) {
-                            Text("${r.key} ${r.count}", modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
-                        }
-                    }
-                    // "+" chip to add another reaction, as in Discord.
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { picker = true },
-                    ) {
-                        Icon(Icons.Default.AddReaction, contentDescription = "Add reaction", modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp).size(18.dp))
-                    }
-                }
+                ReactionChips(
+                    message.reactions,
+                    session.media,
+                    session.userId,
+                    nameOf = { conversation.member(message, it).name },
+                    onReact = ::react,
+                    onMore = { picker = true }.takeIf { canReact },
+                )
             }
         }
         if (!own) actions()
@@ -929,8 +928,9 @@ private fun MessageBubble(
 @Composable
 private fun HoverToolbar(
     message: TimelineEntry.Message,
+    quickReactions: List<String>,
     onQuickReact: (String) -> Unit,
-    onMoreReactions: () -> Unit,
+    onMoreReactions: (() -> Unit)?,
     onReply: () -> Unit,
     onEdit: () -> Unit,
     onCopy: () -> Unit,
@@ -946,7 +946,7 @@ private fun HoverToolbar(
         modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
     ) {
         Row(Modifier.padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            QUICK_REACTIONS.forEach { e ->
+            quickReactions.forEach { e ->
                 RailTooltip("React $e") {
                     Box(
                         Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).clickable { onQuickReact(e) },
@@ -954,7 +954,7 @@ private fun HoverToolbar(
                     ) { Text(e) }
                 }
             }
-            ToolbarIcon(Icons.Default.AddReaction, "More reactions", onMoreReactions)
+            if (onMoreReactions != null) ToolbarIcon(Icons.Default.AddReaction, "More reactions", onMoreReactions)
             if (message.id is EventRef.Remote) ToolbarIcon(Icons.AutoMirrored.Filled.Reply, "Reply", onReply)
             if (message.isEditable) ToolbarIcon(Icons.Default.Edit, "Edit", onEdit)
             if (onForward != null) ToolbarIcon(Icons.AutoMirrored.Filled.Forward, "Forward", onForward)
@@ -971,22 +971,6 @@ private fun ToolbarIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
     RailTooltip(label) {
         Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-private fun ReactionGrid(onPick: (String) -> Unit) {
-    Column(Modifier.padding(horizontal = 8.dp)) {
-        MORE_REACTIONS.chunked(8).forEach { row ->
-            Row {
-                row.forEach { e ->
-                    Box(
-                        Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)).clickable { onPick(e) },
-                        contentAlignment = Alignment.Center,
-                    ) { Text(e, style = MaterialTheme.typography.titleMedium) }
-                }
-            }
         }
     }
 }
