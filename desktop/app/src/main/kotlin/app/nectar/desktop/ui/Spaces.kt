@@ -1,5 +1,7 @@
 package app.nectar.desktop.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,8 +39,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.contacts.ChatListItem
 import app.nectar.core.matrix.rooms.RoomSummary
@@ -62,18 +68,16 @@ private fun CoroutineScope.attempt(failure: String, onError: (String?) -> Unit, 
     }
 }
 
-/**
- * The spaces on the rail, below the networks. The open one shows its
- * sub-spaces under it, smaller.
- */
+/** Your spaces on the rail, below the networks. The open one shows its sub-spaces under it, smaller. */
 @Composable
 internal fun SpaceRailButtons(
-    session: MatrixSession,
     spaces: List<Space>,
     invites: List<RoomSummary>,
     selected: Space?,
     /** Unread chats, by space id. */
     counts: Map<String, Int>,
+    /** Loads the picture at an mxc address. */
+    picture: @Composable (String?) -> ImageBitmap?,
     onSelect: (Space) -> Unit,
     onOpenInvite: (RoomSummary) -> Unit,
     onNew: () -> Unit,
@@ -84,17 +88,10 @@ internal fun SpaceRailButtons(
             selected = selected?.id == space.id,
             count = counts[space.id]?.let { RailCount(it, 0) },
             onClick = { onSelect(space) },
-        ) { shape -> SpaceIcon(session, space.name, space.avatarUrl, shape) }
+            square = true,
+        ) { shape -> SpaceIcon(space.name, picture(space.avatarUrl), 48.dp, shape) }
         if (selected != null && (selected.id == space.id || space.subspaces.any { it.id == selected.id })) {
-            space.subspaces.forEach { sub ->
-                RailTooltip(sub.name) {
-                    val picked = selected.id == sub.id
-                    Box(
-                        Modifier.size(36.dp).clip(RoundedCornerShape(if (picked) 10.dp else 18.dp)).clickable { onSelect(sub) },
-                        contentAlignment = Alignment.Center,
-                    ) { Avatar(sub.name, sub.avatarUrl, session.media, size = if (picked) 36.dp else 30.dp) }
-                }
-            }
+            SmallSpaceButtons(space.subspaces, selected, counts, picture, onSelect)
         }
     }
     invites.forEach { invite ->
@@ -103,15 +100,45 @@ internal fun SpaceRailButtons(
             selected = false,
             count = RailCount(1, 0),
             onClick = { onOpenInvite(invite) },
-        ) { shape -> SpaceIcon(session, invite.name, invite.avatarUrl, shape) }
+            square = true,
+        ) { shape -> SpaceIcon(invite.name, picture(invite.avatarUrl), 48.dp, shape) }
     }
     ToolButton(Icons.Default.Add, "New space", onNew)
 }
 
+/** Spaces that belong to the button above them: sub-spaces, or the groups on a network. */
 @Composable
-private fun SpaceIcon(session: MatrixSession, name: String, avatarUrl: String?, shape: RoundedCornerShape) {
-    Surface(shape = shape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(48.dp)) {
-        Avatar(name, avatarUrl, session.media, size = 48.dp)
+internal fun SmallSpaceButtons(
+    spaces: List<Space>,
+    selected: Space?,
+    counts: Map<String, Int>,
+    picture: @Composable (String?) -> ImageBitmap?,
+    onSelect: (Space) -> Unit,
+) {
+    spaces.forEach { space ->
+        // An account's picture is the network's logo again, so tell accounts apart by name:
+        // "WhatsApp (+61 400 000 000)", or what's in the brackets.
+        val account = space.account != null
+        val name = if (account) space.name.substringAfter('(').removeSuffix(")") else space.name
+        RailButton(
+            label = space.name,
+            selected = selected?.id == space.id,
+            count = counts[space.id]?.let { RailCount(it, 0) },
+            onClick = { onSelect(space) },
+            size = 36.dp,
+            square = true,
+        ) { shape -> SpaceIcon(name, if (account) null else picture(space.avatarUrl), 36.dp, shape) }
+    }
+}
+
+@Composable
+private fun SpaceIcon(name: String, picture: ImageBitmap?, size: Dp, shape: Shape) {
+    Box(Modifier.size(size).clip(shape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+        if (picture != null) {
+            Image(picture, contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.size(size))
+        } else {
+            Text(initial(name), color = MaterialTheme.colorScheme.onSecondaryContainer, fontSize = (size.value * 0.42f).sp)
+        }
     }
 }
 

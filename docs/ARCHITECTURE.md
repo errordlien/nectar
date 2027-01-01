@@ -487,6 +487,12 @@ so a space is on every device and in other Matrix apps.
 - Android has a Spaces button before the chat filters, and Spaces in a chat's
   long-press menu. Windows has them on the rail under the networks, and Spaces
   in a chat's right-click menu.
+- On Windows' rail a network is a round logo and a space is a square, under
+  their own headings. A bridge also keeps a space with all the chats of an
+  account you signed in (`Space.account`), which is the network over again, so
+  `SpaceTree.besideNetworks` leaves it out unless you have several accounts
+  there. The groups inside it, such as WhatsApp communities, show under their
+  network while that's open.
 
 ## Threads
 

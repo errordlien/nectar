@@ -25,6 +25,18 @@ data class GhostProfile(
 data class RoomBridge(val network: Network, val channelId: String?)
 
 /**
+ * A bridge's space. [account] is set when it holds every chat of one account
+ * you signed in, and says which; null for a group on the network.
+ */
+internal data class SpaceBridge(val network: Network, val account: String?) {
+    companion object {
+        /** What a space made by [creator] is, going by that alone; null if that isn't a bridge's bot. */
+        fun madeBy(creator: String, ownServer: String): SpaceBridge? =
+            if (splitUserId(creator)?.second != ownServer) null else Network.botNetwork(creator)?.let { SpaceBridge(it, creator) }
+    }
+}
+
+/**
  * Reads bridge metadata the SDK doesn't expose: custom profile fields and
  * custom room state (sliding sync only stores the state types it asked for).
  * Plain client-server API calls with the session's access token.
@@ -61,6 +73,10 @@ internal class BridgeLookup(private val client: Client) {
     /** Whether [roomId] is the space a bridge keeps one of your accounts' chats in. */
     suspend fun accountSpace(roomId: String): Lookup<AccountSpace> =
         get("/_matrix/client/v3/rooms/${encode(roomId)}/state/m.bridge") { body -> parseAccountSpace(JSONObject(body)) }
+
+    /** What the space [roomId] is to the bridge that made it; [Lookup.None] for anyone else's. */
+    suspend fun spaceBridge(roomId: String, ownServer: String): Lookup<SpaceBridge> =
+        get("/_matrix/client/v3/rooms/${encode(roomId)}/state") { body -> parseSpaceBridge(JSONArray(body), ownServer) }
 
     /** The rooms and spaces directly in the space [roomId]. */
     suspend fun spaceChildren(roomId: String): Lookup<Set<String>> =
@@ -141,6 +157,21 @@ internal class BridgeLookup(private val client: Client) {
                 network = network,
                 networkName = protocol?.optString("displayname").orEmpty().ifBlank { network.label },
             )
+        }
+
+        /**
+         * Tells the space a bridge keeps an account's chats in from a group on
+         * its network, such as a WhatsApp community. Bridges from before
+         * bridgev2 (Discord's) put no bridge info on the former, so a space the
+         * bridge's bot made without any is one.
+         */
+        fun parseSpaceBridge(state: JSONArray, ownServer: String): SpaceBridge? {
+            val events = (0 until state.length()).mapNotNull { state.optJSONObject(it) }
+            events.filter { it.optString("type") == "m.bridge" }
+                .firstNotNullOfOrNull { event -> event.optJSONObject("content")?.let(::parseAccountSpace) }
+                ?.let { return SpaceBridge(it.network, "${it.bridgeBot}|${it.loginId}") }
+            parseRoomBridge(state)?.let { return SpaceBridge(it.network, account = null) }
+            return events.firstOrNull { it.optString("type") == "m.room.create" }?.let { SpaceBridge.madeBy(it.optString("sender"), ownServer) }
         }
 
         fun parseSpaceChildren(state: JSONArray): Set<String> = (0 until state.length())

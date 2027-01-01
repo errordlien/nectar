@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.dp
 import app.nectar.core.matrix.AppState
 import app.nectar.core.matrix.MatrixSession
@@ -218,8 +219,12 @@ private fun SignedIn(
         ChatListOrdering.sort(ChatListOrdering.filter(inSpace, model.network, session.userId), model.sort)
     }
     val spaceCounts = remember(grouped, spaces) {
-        spaces.spaces.associate { it.id to SpaceTree.unread(grouped, it) }.filterValues { it > 0 }
+        spaces.spaces.flatMap { listOf(it) + it.subspaces }.associate { it.id to SpaceTree.unread(grouped, it) }.filterValues { it > 0 }
     }
+    val railSpaces = remember(spaces, networks) { SpaceTree.besideNetworks(spaces.spaces, networks) }
+    // Picking a group on a network keeps the network open around it.
+    val openNetwork = railSpaces.inNetwork.keys.firstOrNull { n -> n == model.network || (space != null && railSpaces.inNetwork[n].orEmpty().any { it.id == space.id }) }
+    val spacePicture: @Composable (String?) -> ImageBitmap? = { rememberSpacePicture(session.media, it) }
     var spaceSettings by remember { mutableStateOf<String?>(null) }
     var spaceInvite by remember { mutableStateOf<RoomSummary?>(null) }
     /** The chat whose spaces are being ticked. */
@@ -325,13 +330,15 @@ private fun SignedIn(
                 counts = counts,
                 signingOut = state.signingOut,
                 onSelect = ::pickNetwork,
+                openNetwork = openNetwork,
+                groups = { n -> SmallSpaceButtons(railSpaces.inNetwork[n].orEmpty(), space, spaceCounts, spacePicture, ::pickSpace) },
                 spaces = {
                     SpaceRailButtons(
-                        session = session,
-                        spaces = spaces.spaces,
+                        spaces = railSpaces.own,
                         invites = spaceInvites,
                         selected = space,
                         counts = spaceCounts,
+                        picture = spacePicture,
                         onSelect = ::pickSpace,
                         onOpenInvite = { spaceInvite = it },
                         onNew = { newSpace = NewSpace() },

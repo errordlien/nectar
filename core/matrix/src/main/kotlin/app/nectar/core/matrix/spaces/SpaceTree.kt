@@ -1,6 +1,8 @@
 package app.nectar.core.matrix.spaces
 
 import app.nectar.core.matrix.contacts.ChatListItem
+import app.nectar.core.matrix.contacts.Network
+import app.nectar.core.matrix.contacts.SpaceBridge
 import app.nectar.core.matrix.rooms.RoomSummary
 
 /**
@@ -19,6 +21,14 @@ data class Space(
     val fromBridge: Boolean = false,
     /** You may add and remove chats and rename it. */
     val canEdit: Boolean = false,
+    /** The network of the bridge that keeps it; null for your own. */
+    val network: Network? = null,
+    /**
+     * Set when the bridge keeps every chat of one account of yours in here, and
+     * says which account. With one account on a network, that's the same chats
+     * as the network itself.
+     */
+    val account: String? = null,
 ) {
     /** Everything in it, sub-spaces included. */
     val allRoomIds: Set<String> by lazy { subspaces.flatMapTo(HashSet(roomIds)) { it.allRoomIds } }
@@ -34,20 +44,25 @@ internal data class ListedSpace(
     val descendants: List<String>,
 )
 
+/** Where the spaces go in a list that has the networks too. See [SpaceTree.besideNetworks]. */
+data class SpacesByNetwork(val own: List<Space>, val inNetwork: Map<Network, List<Space>>)
+
 internal data class SpaceEdit(val spaceId: String, val roomId: String)
 
 object SpaceTree {
 
-    internal fun build(listed: List<ListedSpace>, editable: Set<String>, fromBridge: Set<String>): List<Space> {
+    internal fun build(listed: List<ListedSpace>, editable: Set<String>, bridges: Map<String, SpaceBridge>): List<Space> {
         val spaceIds = listed.mapTo(HashSet()) { it.id }
-        fun ListedSpace.toSpace(bridged: Boolean, subspaces: List<Space> = emptyList()) = Space(
+        fun ListedSpace.toSpace(bridge: SpaceBridge?, subspaces: List<Space> = emptyList()) = Space(
             id = id,
             name = name,
             avatarUrl = avatarUrl,
             roomIds = descendants.filterTo(LinkedHashSet()) { it !in spaceIds },
             subspaces = subspaces,
-            fromBridge = bridged,
-            canEdit = id in editable && !bridged,
+            fromBridge = bridge != null,
+            canEdit = id in editable && bridge == null,
+            network = bridge?.network,
+            account = bridge?.account,
         )
         val tree = ArrayList<Space>()
         var i = 0
@@ -55,8 +70,9 @@ object SpaceTree {
             val top = listed[i++]
             val below = ArrayList<ListedSpace>()
             while (i < listed.size && !listed[i].isTopLevel) below += listed[i++]
-            val bridged = top.id in fromBridge
-            tree += top.toSpace(bridged, below.map { it.toSpace(bridged || it.id in fromBridge) })
+            val bridge = bridges[top.id]
+            // What's inside a bridge's space is the bridge's too.
+            tree += top.toSpace(bridge, below.map { it.toSpace(bridges[it.id] ?: bridge?.copy(account = null)) })
         }
         return tree
     }
@@ -75,6 +91,33 @@ object SpaceTree {
     internal fun sort(spaces: List<Space>): List<Space> =
         spaces.sortedWith(compareBy<Space> { it.fromBridge }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
             .map { if (it.subspaces.size < 2) it else it.copy(subspaces = sort(it.subspaces)) }
+
+    /**
+     * Splits [spaces] for a list that shows [networks] as well, so nothing is
+     * in it twice: your own, and under each network the groups its bridge keeps
+     * (WhatsApp communities, Discord servers). The space a bridge fills with all
+     * of an account's chats is left out, unless you have several accounts
+     * there. Groups of a network that isn't listed go with your own.
+     */
+    fun besideNetworks(spaces: List<Space>, networks: Collection<Network>): SpacesByNetwork {
+        val accounts = spaces.filter { it.account != null }.groupBy { it.network }.mapValues { (_, same) -> same.distinctBy { it.account }.size }
+        val own = ArrayList<Space>()
+        val inNetwork = LinkedHashMap<Network, List<Space>>()
+        spaces.forEach { space ->
+            val network = space.network
+            val groups = space.subspaces.filter { it.account == null }
+            when {
+                network == null -> own += space
+                network !in networks -> if (space.account == null) own += space else own += groups
+                else -> {
+                    val shown = if (space.account == null || (accounts[network] ?: 0) > 1) listOf(space) + groups else groups
+                    if (shown.isNotEmpty()) inNetwork[network] = inNetwork[network].orEmpty() + shown
+                }
+            }
+        }
+        // Accounts first; both parts keep their order.
+        return SpacesByNetwork(own, inNetwork.mapValues { (_, shown) -> shown.sortedBy { it.account == null } })
+    }
 
     /**
      * Leaves out spaces that only hold chats [shows] hides, so one profile
