@@ -97,7 +97,8 @@ internal object TimelineMapper {
                 .filter { it.key != ownUserId }
                 .sortedByDescending { it.value.timestamp?.toLong() ?: 0L }
                 .map { it.key },
-            inThread = msgLike.threadRoot != null,
+            threadRoot = msgLike.threadRoot,
+            threadReplies = msgLike.threadSummary?.numReplies()?.toInt() ?: 0,
             mentionsMe = !event.isOwn && mentions(msgLike.kind, ownUserId),
         )
     }
@@ -340,6 +341,10 @@ internal object TimelineMapper {
         }
         else -> "Unsupported event"
     }
+
+    fun avatarUrl(profile: ProfileDetails): String? = (profile as? ProfileDetails.Ready)?.avatarUrl
+
+    fun nameOf(profile: ProfileDetails): String? = profile.displayName()
 
     private fun ProfileDetails.displayName(): String? = (this as? ProfileDetails.Ready)?.displayName
 }

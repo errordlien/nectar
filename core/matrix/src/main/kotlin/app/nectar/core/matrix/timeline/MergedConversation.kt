@@ -72,6 +72,12 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
     /** True unless this shows older history around one message. */
     val isLive: Boolean get() = parts.all { it.timeline.isLive }
 
+    /** The message whose thread this shows; null for a whole chat. */
+    val threadRoot: String? get() = parts.first().timeline.threadRoot
+
+    /** Whether a thread started at [message] arrives as one; see [ConversationTimeline.canStartThreads]. */
+    suspend fun canStartThreads(message: EventRef): Boolean = partOf(message).canStartThreads()
+
     /** Whether the latest messages are loaded; always true when [isLive]. */
     val reachedEnd: StateFlow<Boolean> = combine(parts.map { it.timeline.reachedEnd }) { ends -> ends.all { it } }
         .stateIn(scope, SharingStarted.Eagerly, isLive)

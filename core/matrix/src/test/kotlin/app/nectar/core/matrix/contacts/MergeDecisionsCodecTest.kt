@@ -36,6 +36,16 @@ class MergeDecisionsCodecTest {
         assertNull(BridgeLookup.parseEveryoneMention(JSONArray("[]")))
     }
 
+    @Test fun `bridges say whether threads work`() {
+        fun features(content: String) =
+            BridgeLookup.parseThreads(JSONArray("""[{"type":"com.beeper.room_features","state_key":"x","content":$content}]"""))
+        assertEquals(true, features("""{"id":"slack","thread":2}"""))
+        assertEquals(false, features("""{"id":"wa","reply":2}"""))
+        assertEquals(false, features("""{"id":"x","thread":-1}"""))
+        assertNull(features("{}"))
+        assertNull(BridgeLookup.parseThreads(JSONArray("[]")))
+    }
+
     @Test fun `profile fields from bridgev2 are parsed`() {
         val profile = BridgeLookup.parseProfile(
             org.json.JSONObject(

@@ -54,6 +54,10 @@ internal class BridgeLookup(private val client: Client) {
     suspend fun reactionRules(roomId: String): Lookup<ReactionRules> =
         get("/_matrix/client/v3/rooms/${encode(roomId)}/state") { body -> parseReactionRules(JSONArray(body)) }
 
+    /** Whether the bridge of [roomId] says it passes threads on; [Lookup.None] if it doesn't say. */
+    suspend fun threads(roomId: String): Lookup<Boolean> =
+        get("/_matrix/client/v3/rooms/${encode(roomId)}/state") { body -> parseThreads(JSONArray(body)) }
+
     /** Whether [roomId] is the space a bridge keeps one of your accounts' chats in. */
     suspend fun accountSpace(roomId: String): Lookup<AccountSpace> =
         get("/_matrix/client/v3/rooms/${encode(roomId)}/state/m.bridge") { body -> parseAccountSpace(JSONObject(body)) }
@@ -174,6 +178,14 @@ internal class BridgeLookup(private val client: Client) {
             val lists = working.map { f -> f.optJSONArray("allowed_reactions")?.let { a -> (0 until a.length()).map(a::optString) }.orEmpty() }
             return ReactionRules.of(true, if (lists.any { it.isEmpty() }) emptyList() else lists.flatten())
         }
+
+        /** Reads thread support from the same features as [parseEveryoneMention]. Leaving it out means it isn't supported. */
+        fun parseThreads(state: JSONArray): Boolean? = (0 until state.length())
+            .mapNotNull { state.optJSONObject(it) }
+            .filter { it.optString("type") == "com.beeper.room_features" }
+            .mapNotNull { it.optJSONObject("content")?.takeIf { c -> c.length() > 0 } }
+            .map { it.optInt("thread") > 0 }
+            .takeIf { it.isNotEmpty() }?.any { it }
 
         /** Picks the bridge info out of a full room state array, or null if it isn't a portal. */
         fun parseRoomBridge(state: JSONArray): RoomBridge? {

@@ -39,13 +39,14 @@ object PhotoAlbums {
             AttachmentKind.Image -> body.mimetype != "image/gif" && body.mimetype != "image/webp"
             AttachmentKind.Video -> !body.isGif
             else -> false
-        } && message.sendState != SendState.Failed // Shown alone, so it can be retried.
+        } && message.sendState != SendState.Failed && // Shown alone, so it can be retried.
+            message.threadReplies == 0 // Shown alone, so its thread can be opened.
     }
 
     private fun continues(previous: TimelineEntry.Message, next: TimelineEntry.Message): Boolean =
         next.senderId == previous.senderId &&
             next.roomId == previous.roomId &&
-            next.inThread == previous.inThread &&
+            next.threadRoot == previous.threadRoot &&
             next.timestampMillis - previous.timestampMillis in -MAX_GAP_MS..MAX_GAP_MS &&
             // Only the first of a batch carries the text and the reply.
             next.inReplyTo == null && (next.body as MessageBody.Attachment).caption.isNullOrBlank()

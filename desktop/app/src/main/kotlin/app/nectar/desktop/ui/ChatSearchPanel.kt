@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.PermMedia
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
@@ -87,11 +88,12 @@ import app.nectar.core.matrix.timeline.TimelineEntry
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
-/** The chat header's buttons for the panel beside the chat. Both open the same one. */
+/** The chat header's buttons for the panel beside the chat. [Search] and [Media] open the same one. */
 enum class ChatPanel(val label: String, val icon: ImageVector) {
     /** Ready to type. */
     Search("Search this chat", Icons.Default.Search),
     Media("Media, links, polls and pinned", Icons.Default.PermMedia),
+    Threads("Threads", Icons.Default.Forum),
 }
 
 /**
