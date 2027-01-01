@@ -109,7 +109,15 @@ data class LoginStep(
  * One account someone has logged in to on a bridge. [sourceKey] is what profiles
  * know it by (see [app.nectar.core.matrix.profiles.BridgedAccount]).
  */
-data class BridgeAccount(val id: String, val name: String, val state: LoginState, val reason: String, val sourceKey: String? = null)
+data class BridgeAccount(
+    val id: String,
+    val name: String,
+    val state: LoginState,
+    val reason: String,
+    val sourceKey: String? = null,
+    /** The space the bridge keeps this account's chats in. */
+    val spaceRoom: String? = null,
+)
 
 enum class LoginState(val label: String) {
     Connected("Connected"),
@@ -120,7 +128,7 @@ enum class LoginState(val label: String) {
 }
 
 /** `GET whoami`: the flows a bridge offers and who's logged in. */
-data class BridgeWhoami(val networkName: String?, val flows: List<LoginFlow>, val accounts: List<BridgeAccount>) {
+data class BridgeWhoami(val networkName: String?, val flows: List<LoginFlow>, val accounts: List<BridgeAccount>, val bridgeBot: String? = null) {
     companion object {
         fun parse(o: JSONObject): BridgeWhoami = parse(o, bot = o.optStringOrNull("bridge_bot"))
 
@@ -141,8 +149,13 @@ data class BridgeWhoami(val networkName: String?, val flows: List<LoginFlow>, va
                     profile?.optStringOrNull("email"),
                     l.optStringOrNull("name"),
                 ).firstOrNull { it.isNotBlank() } ?: l.optString("id")
-                BridgeAccount(l.optString("id"), name, loginState(event), reason, bot?.let { BridgedAccount.key(it, l.optString("id")) })
+                BridgeAccount(
+                    l.optString("id"), name, loginState(event), reason,
+                    bot?.let { BridgedAccount.key(it, l.optString("id")) },
+                    l.optStringOrNull("space_room"),
+                )
             },
+            bridgeBot = bot,
         )
 
         fun loginState(event: String): LoginState = when (event) {

@@ -21,6 +21,7 @@ import app.nectar.core.matrix.search.ChatSearch
 import app.nectar.core.matrix.search.MessageSearch
 import app.nectar.core.matrix.search.SearchIndexFiles
 import app.nectar.core.matrix.honeycomb.Honeycomb
+import app.nectar.core.matrix.honeycomb.LeftoverChats
 import app.nectar.core.matrix.security.SecurityManager
 import app.nectar.core.matrix.settings.AccountDataSettings
 import app.nectar.core.matrix.settings.ServerAccountData
@@ -114,6 +115,9 @@ class MatrixSession private constructor(
 
     /** Groups of chats, kept in Matrix. */
     val spaces = Spaces(client, profiles, bridges, scope)
+
+    /** Finds and removes what accounts you've signed out of left behind. */
+    val leftovers = LeftoverChats(client, honeycomb, bridges, rooms, scope)
 
     private val pins = PinStore(client::accountData, client::setAccountData, scope)
     private var sendQueueHandle: TaskHandle? = null

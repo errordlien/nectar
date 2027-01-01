@@ -24,6 +24,14 @@ data class GhostProfile(
 /** A portal room's `m.bridge` / `uk.half-shot.bridge` state (MSC2346). */
 data class RoomBridge(val network: Network, val channelId: String?)
 
+/** One bridge's claim on a room, from its `m.bridge` state. */
+data class PortalLink(
+    val bridgeBot: String,
+    /** The bridge's id for the account of yours the chat came from. Null for chats its accounts share, and from older bridges. */
+    val loginId: String?,
+    val networkName: String,
+)
+
 /**
  * A bridge's space. [account] is set when it holds every chat of one account
  * you signed in, and says which; null for a group on the network.
@@ -57,6 +65,10 @@ internal class BridgeLookup(private val client: Client) {
 
     suspend fun roomBridge(roomId: String): Lookup<RoomBridge> =
         get("/_matrix/client/v3/rooms/${encode(roomId)}/state") { body -> parseRoomBridge(JSONArray(body)) }
+
+    /** Every bridge that says [roomId] is one of its chats; empty if none does. */
+    suspend fun portalLinks(roomId: String): Lookup<List<PortalLink>> =
+        get("/_matrix/client/v3/rooms/${encode(roomId)}/state") { body -> parsePortalLinks(JSONArray(body)) }
 
     /** Whether the bridge of [roomId] says it passes "@room" on; [Lookup.None] if it doesn't say. */
     suspend fun everyoneMention(roomId: String): Lookup<Boolean> =
@@ -217,6 +229,22 @@ internal class BridgeLookup(private val client: Client) {
             .mapNotNull { it.optJSONObject("content")?.takeIf { c -> c.length() > 0 } }
             .map { it.optInt("thread") > 0 }
             .takeIf { it.isNotEmpty() }?.any { it }
+
+        /** A room can have several: an old bridge's stays behind when another takes the room over. */
+        fun parsePortalLinks(state: JSONArray): List<PortalLink> = (0 until state.length())
+            .mapNotNull { state.optJSONObject(it) }
+            .filter { it.optString("type") == "m.bridge" || it.optString("type") == "uk.half-shot.bridge" }
+            .mapNotNull { event ->
+                val content = event.optJSONObject("content")?.takeIf { it.length() > 0 } ?: return@mapNotNull null
+                val protocol = content.optJSONObject("protocol")
+                PortalLink(
+                    // Left out by a few older bridges, which still sent the event themselves.
+                    bridgeBot = content.optString("bridgebot").ifBlank { event.optString("sender") },
+                    loginId = content.optJSONObject("channel")?.optString("fi.mau.receiver")?.ifBlank { null },
+                    networkName = protocol?.optString("displayname").orEmpty().ifBlank { protocol?.optString("id").orEmpty() },
+                )
+            }
+            .distinct()
 
         /** Picks the bridge info out of a full room state array, or null if it isn't a portal. */
         fun parseRoomBridge(state: JSONArray): RoomBridge? {
