@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import app.nectar.core.matrix.contacts.Network
@@ -61,9 +62,9 @@ data class RailCount(val unread: Int, val mentions: Int)
 
 /**
  * The far-left column, Discord-style: Nectar ("all networks") at the top,
- * then one logo button per network you have chats on. The picked one gets
- * a pill on its left edge and a squarer shape; hovering shows its name.
- * Tools sit at the bottom.
+ * then one round logo button per network you have chats on, then your spaces
+ * as squares, each part under its own heading. The picked one gets a pill on
+ * its left edge; hovering shows its name. Tools sit at the bottom.
  */
 @Composable
 fun NetworkRail(
@@ -78,6 +79,10 @@ fun NetworkRail(
     counts: Map<Network?, RailCount>,
     signingOut: Boolean,
     onSelect: (Network?) -> Unit,
+    /** The network whose groups show under it. */
+    openNetwork: Network?,
+    /** The groups a network's bridge keeps, and your accounts if it has several. */
+    groups: @Composable (Network) -> Unit,
     /** What goes under the networks: your spaces. */
     spaces: @Composable () -> Unit,
     onQuickSwitch: () -> Unit,
@@ -118,17 +123,19 @@ fun NetworkRail(
                         Image(painterResource("nectar.png"), contentDescription = "All networks", modifier = Modifier.size(34.dp))
                     }
                 }
-                HorizontalDivider(Modifier.width(32.dp))
+                RailHeading("Networks")
                 networks.forEachIndexed { i, n ->
                     val hint = if (i < 9) "  (Ctrl+${i + 1})" else ""
-                    RailButton(
-                        label = n.label + hint,
-                        selected = networkPicked && selected == n,
-                        count = counts[n],
-                        onClick = { onSelect(n) },
-                    ) { shape -> NetworkIcon(n, size = 48.dp, modifier = Modifier.clip(shape), shape = shape) }
+                    NetworkWithGroups(open = n == openNetwork, groups = { groups(n) }) {
+                        RailButton(
+                            label = n.label + hint,
+                            selected = networkPicked && selected == n,
+                            count = counts[n],
+                            onClick = { onSelect(n) },
+                        ) { shape -> NetworkIcon(n, size = 48.dp, modifier = Modifier.clip(shape), shape = shape) }
+                    }
                 }
-                HorizontalDivider(Modifier.width(32.dp))
+                RailHeading("Spaces")
                 spaces()
             }
             VerticalScrollbar(
@@ -171,27 +178,66 @@ fun NetworkRail(
     }
 }
 
+/** Names a part of the rail, with a line above it. */
+@Composable
+private fun RailHeading(text: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        HorizontalDivider(Modifier.width(32.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+/** A network's button, with its groups below it on one backdrop while it's [open]. */
+@Composable
+private fun NetworkWithGroups(open: Boolean, groups: @Composable () -> Unit, button: @Composable () -> Unit) {
+    Box {
+        if (open) {
+            Box(
+                Modifier.matchParentSize().padding(horizontal = 8.dp).clip(RoundedCornerShape(28.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow),
+            )
+        }
+        Column(
+            Modifier.padding(vertical = if (open) 4.dp else 0.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            button()
+            if (open) groups()
+        }
+    }
+}
+
+/** [square] buttons are spaces and groups; round ones are networks, and only turn squarer when picked. */
 @Composable
 internal fun RailButton(
     label: String,
     selected: Boolean,
     count: RailCount?,
     onClick: () -> Unit,
+    size: Dp = 48.dp,
+    square: Boolean = false,
     icon: @Composable (RoundedCornerShape) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val corner by animateDpAsState(if (selected || hovered) 16.dp else 24.dp)
+    val corner by animateDpAsState(if (square) size / 4 else if (selected || hovered) size / 3 else size / 2)
     val unread = (count?.unread ?: 0) > 0
     val pill by animateDpAsState(
         when {
-            selected -> 40.dp
+            selected -> size - 8.dp
             hovered -> 20.dp
             unread -> 8.dp
             else -> 0.dp
         },
     )
-    Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().height(size), contentAlignment = Alignment.Center) {
         // Selection pill on the left edge.
         Box(
             Modifier
@@ -204,7 +250,7 @@ internal fun RailButton(
         RailTooltip(label) {
             Box(
                 Modifier
-                    .size(48.dp)
+                    .size(size)
                     .hoverable(interaction)
                     .pointerHoverIcon(PointerIcon.Hand)
                     .clickable(interactionSource = interaction, indication = null, onClick = onClick),

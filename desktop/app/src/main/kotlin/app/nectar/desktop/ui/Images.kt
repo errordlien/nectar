@@ -57,6 +57,13 @@ fun rememberMatrixImage(media: MediaLoader, ref: MediaRef?, widthPx: Int, height
     return image
 }
 
+/** A space's own picture from its `mxc://` address, sized for the rail. */
+@Composable
+internal fun rememberSpacePicture(media: MediaLoader, url: String?): ImageBitmap? {
+    val px = with(LocalDensity.current) { 48.dp.roundToPx() }
+    return rememberMatrixImage(media, url?.takeIf { it.startsWith("mxc://") }?.let(MediaRef::fromMxcUrl), px, px)
+}
+
 @Composable
 fun Avatar(name: String, url: String?, media: MediaLoader, size: Dp = 40.dp, modifier: Modifier = Modifier) {
     val px = with(LocalDensity.current) { size.roundToPx() }
@@ -77,5 +84,5 @@ fun Avatar(name: String, url: String?, media: MediaLoader, size: Dp = 40.dp, mod
     }
 }
 
-private fun initial(name: String): String =
+internal fun initial(name: String): String =
     name.trimStart('@', '#', '!', '+').firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "?"

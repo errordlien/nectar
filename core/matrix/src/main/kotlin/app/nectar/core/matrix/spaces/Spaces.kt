@@ -2,6 +2,7 @@ package app.nectar.core.matrix.spaces
 
 import app.nectar.core.matrix.contacts.BridgeLookup
 import app.nectar.core.matrix.contacts.ChatListItem
+import app.nectar.core.matrix.contacts.SpaceBridge
 import app.nectar.core.matrix.profiles.Profiles
 import app.nectar.core.matrix.rooms.RoomSummary
 import java.util.concurrent.ConcurrentHashMap
@@ -82,8 +83,8 @@ class Spaces internal constructor(
     private var handle: TaskHandle? = null
     private val changed = Channel<Unit>(Channel.CONFLATED)
 
-    /** Whether a space is a bridge's, by id, for the ones that could be asked about. */
-    private val bridged = ConcurrentHashMap<String, Boolean>()
+    /** Which bridge keeps a space, by id, for the ones that could be asked about. */
+    private val bridges = ConcurrentHashMap<String, BridgeLookup.Lookup<SpaceBridge>>()
 
     internal fun start() {
         scope.launch {
@@ -127,23 +128,34 @@ class Spaces internal constructor(
             )
         }
         val editable = spaces.editableSpaces().mapTo(HashSet()) { it.roomId }
+        val ownServer = serverName(client.userId())
+        // Until the server says, go by who made it, so a bridge's spaces don't pass for yours meanwhile.
+        val guesses = HashMap<String, SpaceBridge>()
+        listed.filter { !bridges.containsKey(it.id) }.forEach { space ->
+            val creators = runCatching { client.getRoom(space.id)?.use { it.roomInfo().creators } }.getOrNull().orEmpty()
+            creators.firstNotNullOfOrNull { SpaceBridge.madeBy(it, ownServer) }?.let { guesses[space.id] = it }
+        }
         fun publish() {
-            val fromBridge = listed.filter { bridged[it.id] == true }.mapTo(HashSet()) { it.id }
-            val tree = SpaceTree.sort(SpaceTree.build(listed, editable, fromBridge))
+            val known = HashMap(guesses)
+            listed.forEach { space ->
+                when (val bridge = bridges[space.id]) {
+                    is BridgeLookup.Lookup.Found -> known[space.id] = bridge.value
+                    null -> Unit
+                    else -> known -= space.id
+                }
+            }
+            val tree = SpaceTree.sort(SpaceTree.build(listed, editable, known))
             synced.value = SpacesState(tree, loaded = true)
             edits.update { waiting -> waiting.filter { (edit, inside) -> SpaceTree.find(tree, edit.spaceId)?.let { (edit.roomId in it.roomIds) != inside } == true } }
         }
         // Asking about the bridges takes a request per space, so don't hold the list up for it.
         publish()
-        val unknown = listed.filter { !bridged.containsKey(it.id) }
+        val unknown = listed.filter { !bridges.containsKey(it.id) }
         if (unknown.isEmpty()) return
         var failed = false
         unknown.forEach { space ->
-            when (lookup.roomBridge(space.id)) {
-                is BridgeLookup.Lookup.Found -> bridged[space.id] = true
-                BridgeLookup.Lookup.None -> bridged[space.id] = false
-                BridgeLookup.Lookup.Failed -> failed = true
-            }
+            val bridge = lookup.spaceBridge(space.id, ownServer)
+            if (bridge == BridgeLookup.Lookup.Failed) failed = true else bridges[space.id] = bridge
         }
         publish()
         if (failed) scope.launch { delay(RETRY_MS); changed.trySend(Unit) }
@@ -161,7 +173,7 @@ class Spaces internal constructor(
                 isSpace = true,
             ),
         )
-        bridged[id] = false
+        bridges[id] = BridgeLookup.Lookup.None
         runCatching { client.awaitRoomRemoteEcho(id).destroy() }
         if (parentId != null) setChildren(parentId, listOf(id), inside = true)
         changed.trySend(Unit)
