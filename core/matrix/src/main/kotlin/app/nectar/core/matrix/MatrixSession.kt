@@ -24,6 +24,7 @@ import app.nectar.core.matrix.honeycomb.Honeycomb
 import app.nectar.core.matrix.security.SecurityManager
 import app.nectar.core.matrix.settings.AccountDataSettings
 import app.nectar.core.matrix.settings.SettingsStore
+import app.nectar.core.matrix.spaces.Spaces
 import app.nectar.core.matrix.timeline.ConversationTimeline
 import java.io.File
 import java.util.Collections
@@ -101,6 +102,10 @@ class MatrixSession private constructor(
     val settings: SettingsStore = AccountDataSettings(client)
 
     private val bridges = BridgeLookup(client)
+
+    /** Groups of chats, kept in Matrix. */
+    val spaces = Spaces(client, profiles, bridges, scope)
+
     private val pins = PinStore(client::accountData, client::setAccountData, scope)
     private var sendQueueHandle: TaskHandle? = null
     private val pendingReenables = ConcurrentHashMap<String, Job>()
@@ -294,6 +299,7 @@ class MatrixSession private constructor(
 
     override fun close() {
         search.close()
+        spaces.close()
         account.close()
         security.close()
         calls.close()
@@ -356,6 +362,7 @@ class MatrixSession private constructor(
             }
             profiles.start(rooms.everyProfile)
             session.contacts.start()
+            session.spaces.start()
             session.account.start()
             try {
                 session.calls.attach(client)

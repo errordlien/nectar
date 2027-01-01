@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.NotificationsPaused
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
@@ -97,6 +98,7 @@ import app.nectar.core.matrix.rooms.RoomFilter
 import app.nectar.core.matrix.profiles.ProfileEntry
 import app.nectar.core.matrix.rooms.RoomSummary
 import app.nectar.core.matrix.search.MessageTarget
+import app.nectar.core.matrix.spaces.SpaceTree
 import app.nectar.push.LowPriorityRooms
 import app.nectar.push.PushStatus
 import app.nectar.shortcuts.ChatShortcuts
@@ -113,6 +115,10 @@ import app.nectar.ui.contacts.networksLabel
 import app.nectar.ui.formatListTimestamp
 import app.nectar.ui.media.Avatar
 import app.nectar.ui.profiles.ProfileDot
+import app.nectar.ui.spaces.ChatSpacesSheet
+import app.nectar.ui.spaces.SpaceChip
+import app.nectar.ui.spaces.SpaceNameDialog
+import app.nectar.ui.spaces.SpacesSheet
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
@@ -129,6 +135,7 @@ fun RoomListScreen(
     onOpenRoom: (roomId: String) -> Unit,
     onOpenMessage: (MessageTarget) -> Unit,
     onOpenDetails: (roomId: String) -> Unit,
+    onOpenSpace: (spaceId: String) -> Unit,
     onStartChat: () -> Unit,
     /** The profile on screen, when there are several to tell apart. */
     profile: ProfileEntry?,
@@ -153,19 +160,32 @@ fun RoomListScreen(
     /** Bridge filter, separate from [filter]: null is every network. Not kept across restarts. */
     var bridgeName by rememberSaveable { mutableStateOf<String?>(null) }
     val bridge = bridgeName?.let { name -> Network.entries.firstOrNull { it.name == name } }
+    /** The space the list shows; null for every chat. Not kept across restarts, like the network. */
+    var spaceId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showSpaces by rememberSaveable { mutableStateOf(false) }
+    val spaces by session.spaces.state.collectAsStateWithLifecycle()
+    val spaceInvites by rooms.spaceInvites.collectAsStateWithLifecycle()
+    val space = SpaceTree.find(spaces.spaces, spaceId)
+    // Left, here or on another device.
+    LaunchedEffect(spaces, spaceId) { if (spaces.loaded && space == null) spaceId = null }
     // Our own sorting and the bridge filter need every room, not just the first page.
     // So does search: contacts come from the chats that have loaded.
-    LaunchedEffect(sort, bridge, searching) { rooms.setLoadAll(sort.needsAllRooms || bridge != null || searching) }
+    LaunchedEffect(sort, bridge, searching, spaceId, showSpaces) {
+        rooms.setLoadAll(sort.needsAllRooms || bridge != null || searching || spaceId != null || showSpaces)
+    }
     val people by contacts.state.collectAsStateWithLifecycle()
     val favouriteRooms by rooms.favourites.collectAsStateWithLifecycle()
-    val favourites = remember(favouriteRooms, people, mergeContacts, bridge) {
-        ChatListOrdering.filter(ChatListGrouping.group(favouriteRooms, people, mergeContacts), bridge, session.userId)
+    // A search looks everywhere, whichever space is open.
+    val inSpace = space.takeIf { query.isBlank() }
+    val favourites = remember(favouriteRooms, people, mergeContacts, bridge, inSpace) {
+        ChatListOrdering.filter(SpaceTree.filter(ChatListGrouping.group(favouriteRooms, people, mergeContacts), inSpace), bridge, session.userId)
     }
     // While not searching, favourites live in the row above the filters instead of the list.
     val showFavouritesRow = query.isBlank() && favourites.isNotEmpty()
-    val grouped = remember(state.rooms, people, mergeContacts) {
+    val everything = remember(state.rooms, people, mergeContacts) {
         ChatListGrouping.group(state.rooms, people, mergeContacts)
     }
+    val grouped = remember(everything, inSpace) { SpaceTree.filter(everything, inSpace) }
     val bridgeOptions = remember(grouped, bridge) {
         val found = ChatListOrdering.availableNetworks(grouped, session.userId)
         // Keep the current pick listed even if a narrower filter hid its chats.
@@ -186,6 +206,9 @@ fun RoomListScreen(
     /** The [Person.key] being renamed. */
     var renaming by rememberSaveable { mutableStateOf<String?>(null) }
     var actionsFor by remember { mutableStateOf<ChatListItem?>(null) }
+    var spacesFor by remember { mutableStateOf<ChatListItem?>(null) }
+    /** Naming a new space, with this chat in it if given. */
+    var newSpace by remember { mutableStateOf<NewSpace?>(null) }
     var confirmLeave by remember { mutableStateOf<RoomSummary?>(null) }
 
     managing?.let { key ->
@@ -228,6 +251,55 @@ fun RoomListScreen(
             onDismiss = { reviewing = false },
         )
     }
+    if (showSpaces) {
+        SpacesSheet(
+            session = session,
+            chats = everything,
+            selectedId = spaceId,
+            runner = runner,
+            onPick = {
+                showSpaces = false
+                spaceId = it?.id
+            },
+            onManage = {
+                showSpaces = false
+                onOpenSpace(it.id)
+            },
+            onNew = {
+                showSpaces = false
+                newSpace = NewSpace(null)
+            },
+            onDismiss = { showSpaces = false },
+        )
+    }
+    spacesFor?.let { item ->
+        ChatSpacesSheet(
+            item = item,
+            session = session,
+            runner = runner,
+            onNew = {
+                spacesFor = null
+                newSpace = NewSpace(item)
+            },
+            onDismiss = { spacesFor = null },
+        )
+    }
+    newSpace?.let { new ->
+        SpaceNameDialog(
+            title = "New space",
+            confirm = "Create",
+            onSave = { name ->
+                val id = session.spaces.create(name)
+                if (new.chat == null) {
+                    onOpenSpace(id)
+                } else if (session.spaces.awaitSpace(id) != null) {
+                    session.spaces.setHolds(id, new.chat, inside = true)
+                }
+            },
+            onDismiss = { newSpace = null },
+            runner = runner,
+        )
+    }
     actionsFor?.let { item ->
         ChatActionsSheet(
             item = item,
@@ -247,6 +319,7 @@ fun RoomListScreen(
                     managing = p.key
                 }
             },
+            onSpaces = { spacesFor = item },
             onLeave = { confirmLeave = item.primary },
             onDismiss = { actionsFor = null },
         )
@@ -331,6 +404,7 @@ fun RoomListScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                SpaceChip(space, spaceInvites.size, onClick = { showSpaces = true })
                 SortChip(sort, onSortChange)
                 BridgeChip(bridge, bridgeOptions, onPick = { bridgeName = it?.name })
                 RoomFilter.entries.filter { it != RoomFilter.All && it != RoomFilter.Favourites }.forEach { option ->
@@ -347,7 +421,7 @@ fun RoomListScreen(
             if (people.suggestions.isNotEmpty() && mergeContacts && query.isBlank()) {
                 SuggestionsBanner(people.suggestions.size, onReview = { reviewing = true })
             }
-            val unfiltered = filter == RoomFilter.All && bridge == null
+            val unfiltered = filter == RoomFilter.All && bridge == null && space == null
             val accept: (RoomSummary) -> Unit = { room ->
                 runner.run("Couldn't join", onSuccess = { onOpenRoom(room.roomId) }) {
                     session.roomController(room.roomId).use { it.join() }
@@ -380,11 +454,14 @@ fun RoomListScreen(
                 state.rooms.isEmpty() || (items.isEmpty() && !showFavouritesRow) -> EmptyState(
                     when {
                         unfiltered -> "No chats yet"
+                        space != null && bridge == null && filter == RoomFilter.All -> "No chats in ${space.name}"
                         bridge != null && filter == RoomFilter.All -> "No ${bridge.label} chats"
                         else -> "No chats match"
                     },
                     when {
                         unfiltered -> "Start one with New chat, or connect a bridge on your server."
+                        space != null && bridge == null && filter == RoomFilter.All ->
+                            "Long-press a chat and pick Spaces to add it, or open this space's settings from the Spaces button."
                         bridge != null -> "Showing ${bridge.label} only. Pick All networks to see everything."
                         else -> null
                     },
@@ -404,6 +481,9 @@ fun RoomListScreen(
         }
     }
 }
+
+/** A space being named, to put [chat] in once it's made. */
+private class NewSpace(val chat: ChatListItem?)
 
 /** Why messages won't notify while Nectar is closed, or null if push is fine (or deliberately off). */
 private fun pushProblem(status: PushStatus): String? = when (status) {
@@ -756,6 +836,7 @@ private fun ChatActionsSheet(
     onLinkContact: (() -> Unit)?,
     /** Null unless this person already has linked accounts. */
     onManageContact: (() -> Unit)?,
+    onSpaces: () -> Unit,
     onLeave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -818,6 +899,12 @@ private fun ChatActionsSheet(
                 },
                 onClick = { setLowPriority(true) },
             )
+        }
+        if (!room.isInvite) {
+            SettingsRow(Icons.Outlined.Workspaces, "Spaces", subtitle = "Group it with other chats", onClick = {
+                onDismiss()
+                onSpaces()
+            })
         }
         if (onRename != null) {
             SettingsRow(

@@ -101,6 +101,7 @@ import app.nectar.ui.scheduled.ScheduledScreen
 import app.nectar.ui.search.ChatSearchScreen
 import app.nectar.ui.search.rememberChatSearch
 import app.nectar.ui.settings.SettingsScreen
+import app.nectar.ui.spaces.SpaceScreen
 import app.nectar.ui.start.StartChatScreen
 import org.matrix.rustcomponents.sdk.SyncServiceState
 
@@ -118,7 +119,7 @@ private enum class Tab(val label: String, val icon: ImageVector, val selectedIco
  * at a found message), `details:<id>`, `search:<id>|<section>` (searching one
  * chat; no section means you're about to type), `scheduled:<id>`, `start`, `share`
  * (picking a chat for something shared from another app), `bridges`
- * (bridge logins through Honeycomb), `profile:<id>`.
+ * (bridge logins through Honeycomb), `profile:<id>`, `space:<id>`.
  */
 private object Route {
     fun room(id: String) = "room:$id"
@@ -137,6 +138,7 @@ private object Route {
     const val SHARE = "share"
     const val BRIDGES = "bridges"
     fun profile(id: String) = "profile:$id"
+    fun space(id: String) = "space:$id"
 }
 
 /**
@@ -396,6 +398,16 @@ fun SignedInRoot(
                 }
                 top.startsWith("scheduled:") -> ScheduledScreen(session, roomId = top.removePrefix("scheduled:"), onBack = ::pop)
                 top.startsWith("profile:") -> ProfileScreen(session, top.removePrefix("profile:"), onBack = ::pop)
+                top.startsWith("space:") -> key(top) {
+                    SpaceScreen(
+                        session,
+                        top.removePrefix("space:"),
+                        mergeContacts = prefs.mergeContactsInChatList,
+                        onOpenSpace = { push(Route.space(it)) },
+                        onOpenRoom = ::openRoom,
+                        onBack = ::pop,
+                    )
+                }
                 top == Route.START -> StartChatScreen(session, onBack = ::pop, onOpenRoom = ::openRoom)
                 top == Route.BRIDGES -> BridgesScreen(
                     session,
@@ -455,6 +467,7 @@ fun SignedInRoot(
                         onOpenRoom = ::openRoom,
                         onOpenMessage = ::openMessage,
                         onOpenDetails = { push(Route.details(it)) },
+                        onOpenSpace = { push(Route.space(it)) },
                         onStartChat = { push(Route.START) },
                         profile = entries.firstOrNull { it.isCurrent }.takeIf { entries.size > 1 },
                         onOpenProfiles = { showProfiles = true },

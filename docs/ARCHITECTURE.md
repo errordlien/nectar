@@ -464,6 +464,30 @@ must be able to reach the gateway URL.
 - `ProfileSwitcher` joins the profiles of all accounts into the list both apps show, opens a chat in a profile that has it (`reveal`), and names the profile in notifications. Android: `ui/profiles/`; Windows: `ui/Profiles.kt` and the button on the rail. Signed-in screens sit in `key(slot, profile)`, so no state crosses over.
 - A group that two accounts on the same bridge are both in is one Matrix room, so it shows in both their profiles.
 
+## Spaces
+
+Groups of chats, from any mix of networks. They're Matrix spaces: a room that
+only holds `m.space.child` state, one per chat. Nectar stores nothing itself,
+so a space is on every device and in other Matrix apps.
+
+- **`Spaces`** (core `spaces/`) watches the SDK's `SpaceService`, which learns
+  about spaces from sliding sync. `SpaceTree` is the plain logic: nesting (two
+  deep), what the chat list shows, unread counts, which spaces a profile sees.
+- Your own spaces come first. Ones a bridge keeps (WhatsApp communities,
+  Discord servers, its own list of your chats) are told apart by their
+  `m.bridge` state and are read-only, because the bridge would undo a change.
+- **The server can read a space's name and which chats are in it.** Matrix
+  state events aren't encrypted. Nectar never writes `m.space.parent` into a
+  chat, since everyone in that chat could read which space you filed it under.
+- A linked person goes in or out with all their chats, and is in a space if any
+  of their chats is.
+- Ticking a chat shows at once (`SpaceEdit`), until sync brings it back or the
+  server refuses.
+- Picking a space narrows the chat list; a search still looks everywhere.
+- Android has a Spaces button before the chat filters, and Spaces in a chat's
+  long-press menu. Windows has them on the rail under the networks, and Spaces
+  in a chat's right-click menu.
+
 ## Synced settings
 
 `core/matrix/settings/`. Some app settings follow the person's Matrix account to their other devices and to Honeycomb, Swarm and later Hive apps. The format and its rules are in Honeycomb's [SETTINGS-SYNC.md](https://github.com/errordlien/Honeycomb/blob/main/docs/SETTINGS-SYNC.md); `core/matrix/src/test/resources/settings-sync-vectors.json` is a copy of its test data.

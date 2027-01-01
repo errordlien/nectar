@@ -70,6 +70,6 @@ Legend: ✅ had it, 🟡 partial, ❌ missing. "PR A" / "PR B" is where the gap 
 
 ## Not planned yet
 
-Spaces, threads, polls (create), voice messages, location, disappearing messages (needs MSC
+Threads, polls (create), voice messages, location, disappearing messages (needs MSC
 support on Synapse; not in the SDK's stable API), stories, multi-account, a unified timeline per
 merged person (noted in the contact-merging work).

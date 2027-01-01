@@ -58,8 +58,7 @@ class RoomListRepository internal constructor(
     private var roomList: RoomList? = null
     private var entries: RoomListEntriesWithDynamicAdaptersResult? = null
     private var controller: RoomListDynamicEntriesController? = null
-    private var favouriteEntries: RoomListEntriesWithDynamicAdaptersResult? = null
-    private var favouriteController: RoomListDynamicEntriesController? = null
+    private val sideLists = mutableListOf<SideList>()
 
     private val _favourites = MutableStateFlow<List<RoomSummary>>(emptyList())
 
@@ -71,6 +70,11 @@ class RoomListRepository internal constructor(
         combine(_favourites, view) { rooms, view -> rooms.filter(view::shows) }
             .stateIn(scope, SharingStarted.Eagerly, emptyList())
     }
+
+    private val _spaceInvites = MutableStateFlow<List<RoomSummary>>(emptyList())
+
+    /** Spaces you're invited to. The chat list leaves spaces out, so they'd go unseen there. */
+    val spaceInvites: StateFlow<List<RoomSummary>> = _spaceInvites.asStateFlow()
 
     private val _state = MutableStateFlow(RoomListState())
 
@@ -100,7 +104,6 @@ class RoomListRepository internal constructor(
     private val needsAll get() = loadAll || view.value.hidesAnything
 
     private val updates = Channel<List<RoomListEntriesUpdate>>(Channel.UNLIMITED)
-    private val favouriteUpdates = Channel<List<RoomListEntriesUpdate>>(Channel.UNLIMITED)
 
     internal suspend fun start() {
         scope.launch {
@@ -133,40 +136,51 @@ class RoomListRepository internal constructor(
         // Nothing is emitted until a filter is set.
         applyFilter()
         fillIfLoadingAll()
-        startFavourites(list)
+        startSideLists(list)
     }
 
-    /** A second stream over the same list, permanently filtered to favourites. */
-    private fun startFavourites(list: RoomList) {
+    /** More streams over the same list, each with a filter that stays. */
+    private fun startSideLists(list: RoomList) {
+        startSideList(
+            list,
+            _favourites,
+            RoomListEntriesDynamicFilterKind.NonLeft,
+            RoomListEntriesDynamicFilterKind.NonSpace,
+            RoomListEntriesDynamicFilterKind.DeduplicateVersions,
+            RoomListEntriesDynamicFilterKind.Favourite,
+        )
+        startSideList(list, _spaceInvites, RoomListEntriesDynamicFilterKind.Space, RoomListEntriesDynamicFilterKind.Invite)
+    }
+
+    private fun startSideList(list: RoomList, into: MutableStateFlow<List<RoomSummary>>, vararg filter: RoomListEntriesDynamicFilterKind) {
+        val updates = Channel<List<RoomListEntriesUpdate>>(Channel.UNLIMITED)
         scope.launch {
             val rows = mutableListOf<RoomSummary>()
-            for (batch in favouriteUpdates) {
+            for (batch in updates) {
                 batch.forEach { rows.apply(it.toDiff()) }
-                _favourites.value = rows.toList()
+                into.value = rows.toList()
             }
         }
         val result = list.entriesWithDynamicAdapters(
-            FAVOURITES_PAGE_SIZE.toUInt(),
+            SIDE_LIST_PAGE_SIZE.toUInt(),
             object : RoomListEntriesListener {
                 override fun onUpdate(roomEntriesUpdate: List<RoomListEntriesUpdate>) {
-                    favouriteUpdates.trySend(roomEntriesUpdate)
+                    updates.trySend(roomEntriesUpdate)
                 }
             },
         )
-        favouriteEntries = result
         handles += result.entriesStream()
-        val favouriteFilter = result.controller().also { favouriteController = it }
-        favouriteFilter.setFilter(
-            RoomListEntriesDynamicFilterKind.All(
-                listOf(
-                    RoomListEntriesDynamicFilterKind.NonLeft,
-                    RoomListEntriesDynamicFilterKind.NonSpace,
-                    RoomListEntriesDynamicFilterKind.DeduplicateVersions,
-                    RoomListEntriesDynamicFilterKind.Favourite,
-                ),
-            ),
-        )
+        val controller = result.controller()
+        sideLists += SideList(result, controller, updates)
+        controller.setFilter(RoomListEntriesDynamicFilterKind.All(filter.toList()))
     }
+
+    /** Held so the Rust side keeps the stream alive. */
+    private class SideList(
+        val entries: RoomListEntriesWithDynamicAdaptersResult,
+        @Suppress("unused") val controller: RoomListDynamicEntriesController,
+        val updates: Channel<List<RoomListEntriesUpdate>>,
+    )
 
     /** Narrows the list. [query] fuzzy-matches room names. */
     fun setFilter(filter: RoomFilter, query: String = this.query) {
@@ -294,12 +308,11 @@ class RoomListRepository internal constructor(
         handles.forEach { it.cancel() }
         handles.clear()
         updates.close()
-        favouriteUpdates.close()
+        sideLists.forEach { it.updates.close() }
         scope.cancel()
         entries?.destroy()
-        favouriteEntries?.destroy()
-        favouriteEntries = null
-        favouriteController = null
+        sideLists.forEach { it.entries.destroy() }
+        sideLists.clear()
         roomList?.destroy()
         entries = null
         roomList = null
@@ -308,7 +321,7 @@ class RoomListRepository internal constructor(
 
     private companion object {
         const val PAGE_SIZE = 50
-        const val FAVOURITES_PAGE_SIZE = 100
+        const val SIDE_LIST_PAGE_SIZE = 100
     }
 }
 

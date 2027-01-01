@@ -73,9 +73,13 @@ fun NetworkRail(
     onAddProfile: () -> Unit,
     networks: List<Network>,
     selected: Network?,
+    /** False while a space is picked instead of a network. */
+    networkPicked: Boolean,
     counts: Map<Network?, RailCount>,
     signingOut: Boolean,
     onSelect: (Network?) -> Unit,
+    /** What goes under the networks: your spaces. */
+    spaces: @Composable () -> Unit,
     onQuickSwitch: () -> Unit,
     onShowScheduled: () -> Unit,
     onShowShortcuts: () -> Unit,
@@ -106,7 +110,7 @@ fun NetworkRail(
             ) {
                 RailButton(
                     label = "All networks  (Ctrl+0)",
-                    selected = selected == null,
+                    selected = networkPicked && selected == null,
                     count = counts[null],
                     onClick = { onSelect(null) },
                 ) { shape ->
@@ -119,11 +123,13 @@ fun NetworkRail(
                     val hint = if (i < 9) "  (Ctrl+${i + 1})" else ""
                     RailButton(
                         label = n.label + hint,
-                        selected = selected == n,
+                        selected = networkPicked && selected == n,
                         count = counts[n],
                         onClick = { onSelect(n) },
                     ) { shape -> NetworkIcon(n, size = 48.dp, modifier = Modifier.clip(shape), shape = shape) }
                 }
+                HorizontalDivider(Modifier.width(32.dp))
+                spaces()
             }
             VerticalScrollbar(
                 adapter = rememberScrollbarAdapter(scroll),
