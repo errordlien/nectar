@@ -82,6 +82,11 @@ fun BridgesDialog(session: MatrixSession, onDismiss: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableStateOf(0) }
     var login by remember { mutableStateOf<BridgeLoginSession?>(null) }
+    var cleaningUp by remember { mutableStateOf(false) }
+    if (cleaningUp) {
+        LeftoversDialog(session.leftovers, session.media, onDismiss = { cleaningUp = false })
+        return
+    }
 
     LaunchedEffect(reload) {
         error = null
@@ -178,6 +183,15 @@ fun BridgesDialog(session: MatrixSession, onDismiss: () -> Unit) {
                                 }
                             }) { Text(if (row.whoami?.accounts.isNullOrEmpty()) "Connect" else "Connect another account") }
                         }
+                    }
+                    if (!list.isNullOrEmpty()) {
+                        HorizontalDivider()
+                        Text("Old chats", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "An account you've disconnected, or connected again as a new one, leaves its old chats behind.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        OutlinedButton(onClick = { cleaningUp = true }) { Text("Find old chats") }
                     }
                 }
             }

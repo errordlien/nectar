@@ -861,6 +861,7 @@ only for phones.
 - Android `ui/bridges/WebSignInActivity` opens the step's URL (with its user agent) in a WebView, clears old web cookies first, and reads only what the step names: `CookieManager` for its domains, the listed localStorage keys, and headers of requests matching `request_url_regex` (from `shouldInterceptRequest`, which doesn't change the request). Once every required field is filled it returns the values and the login continues. Paste is a fallback.
 - Windows has no web view Nectar can read cookies from, so cookie logins open the page in the browser and take a pasted "Copy as cURL".
 - QR codes are drawn with ZXing core.
+- `LeftoverChats` (Windows: **Bridges > Find old chats**) finds the chats that accounts you've signed out of left behind, and leaves the ones you pick. Connecting an account as a new one instead of signing in to the old one makes the bridge start over with new chats, and by default it never cleans up the old ones. A chat is left behind only if none of its `m.bridge` events names an account that `whoami` still lists (`channel.fi.mau.receiver`) and it isn't in the space of one that is (`space_room`; an update can change an account's id). Rooms bridged by another server are never listed, nor are an unknown bridge's while any of yours doesn't answer. When it can't be sure, it says so and ticks nothing. Old and new chats aren't merged: old contacts often carry no number, so only names could match them, and both hold much of the same history.
 
 ## Windows desktop app
 

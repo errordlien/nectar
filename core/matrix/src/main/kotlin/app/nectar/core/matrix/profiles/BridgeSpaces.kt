@@ -58,6 +58,22 @@ internal class BridgeSpaces(
         return ChatSources(accounts.groupBy { it.key }.map { (_, same) -> same.last().copy(roomIds = same.flatMapTo(LinkedHashSet()) { it.roomIds }) })
     }
 
+    /** The spaces of bridged accounts you're in, by [BridgedAccount.key], or null if the server couldn't be asked. */
+    suspend fun accountSpaces(): Map<String, List<String>>? {
+        val found = LinkedHashMap<String, MutableList<String>>()
+        joinedSpaces().forEach { space ->
+            when (val result = accountSpace(space.roomId)) {
+                is Lookup.Found -> found.getOrPut(BridgedAccount.key(result.value.bridgeBot, result.value.loginId)) { ArrayList() } += space.roomId
+                Lookup.None -> Unit
+                Lookup.Failed -> return null
+            }
+        }
+        return found
+    }
+
+    /** The chats in [space], however deep, or null if the server couldn't be asked. */
+    suspend fun chatsIn(space: String): Set<String>? = chatsIn(space, joinedSpaces().mapTo(HashSet()) { it.roomId })
+
     private suspend fun chatsIn(space: String, spaces: Set<String>): Set<String>? {
         val chats = LinkedHashSet<String>()
         val seen = hashSetOf(space)
