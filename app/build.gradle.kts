@@ -94,6 +94,10 @@ android {
         }
     }
 
+    // Screen code shared with the Windows app (desktop/app builds the same folder).
+    sourceSets.getByName("main").kotlin.directories.add(rootDir.resolve("ui/src/main/kotlin").path)
+    sourceSets.getByName("test").kotlin.directories.add(rootDir.resolve("ui/src/test/kotlin").path)
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

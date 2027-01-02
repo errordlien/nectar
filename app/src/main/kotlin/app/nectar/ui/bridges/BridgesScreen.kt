@@ -66,6 +66,7 @@ import app.nectar.core.matrix.honeycomb.HoneycombBridge
 import app.nectar.core.matrix.honeycomb.LoginFlow
 import app.nectar.core.matrix.honeycomb.LoginState
 import app.nectar.core.matrix.honeycomb.LoginStep
+import app.nectar.ui.shared.Waiting
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter

@@ -94,12 +94,13 @@ import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.ui.components.BadgedAvatar
 import app.nectar.ui.components.ConversationWidth
 import app.nectar.ui.components.readableWidth
-import app.nectar.ui.formatListTimestamp
 import app.nectar.ui.media.LocalMediaLoader
 import app.nectar.ui.media.MediaViewer
 import app.nectar.ui.media.downloadToCache
 import app.nectar.ui.media.openFile
 import app.nectar.ui.media.rememberPreview
+import app.nectar.ui.shared.formatListTimestamp
+import app.nectar.ui.shared.inWords
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -309,16 +310,6 @@ fun ChatSearchScreen(holder: ChatSearchHolder, onBack: () -> Unit, onOpenMessage
         }
     }
 }
-
-private val ChatSection.inWords: String
-    get() = when (this) {
-        ChatSection.All -> "messages"
-        ChatSection.Images -> "images"
-        ChatSection.Videos -> "videos"
-        ChatSection.Links -> "links"
-        ChatSection.Polls -> "polls"
-        ChatSection.Pinned -> "pinned messages"
-    }
 
 @Composable
 private fun Status(state: ChatSearchState, onLookFurther: () -> Unit) {

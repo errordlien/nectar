@@ -72,6 +72,8 @@ import app.nectar.core.matrix.media.MediaRef
 import app.nectar.core.matrix.timeline.AttachmentKind
 import app.nectar.core.matrix.timeline.MessageBody
 import app.nectar.core.matrix.timeline.TimelineEntry
+import app.nectar.ui.shared.formatDay
+import app.nectar.ui.shared.formatTime
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.pow

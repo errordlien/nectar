@@ -85,6 +85,8 @@ import app.nectar.core.matrix.search.MessageTarget
 import app.nectar.core.matrix.search.SearchQuery
 import app.nectar.core.matrix.timeline.AttachmentKind
 import app.nectar.core.matrix.timeline.TimelineEntry
+import app.nectar.ui.shared.formatListTimestamp
+import app.nectar.ui.shared.inWords
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -269,16 +271,6 @@ internal fun ChatSearchContent(
         }
     }
 }
-
-private val ChatSection.inWords: String
-    get() = when (this) {
-        ChatSection.All -> "messages"
-        ChatSection.Images -> "images"
-        ChatSection.Videos -> "videos"
-        ChatSection.Links -> "links"
-        ChatSection.Polls -> "polls"
-        ChatSection.Pinned -> "pinned messages"
-    }
 
 @Composable
 private fun Status(state: ChatSearchState, onLookFurther: () -> Unit) {

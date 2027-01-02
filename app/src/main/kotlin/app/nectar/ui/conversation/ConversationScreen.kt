@@ -86,7 +86,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PushPin
@@ -107,7 +106,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import app.nectar.ui.components.MessageKeyboard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarDuration
@@ -170,6 +168,13 @@ import android.content.pm.PackageManager
 import androidx.compose.runtime.DisposableEffect
 import androidx.core.content.ContextCompat
 import app.nectar.calls.ChatCallOption
+import app.nectar.ui.shared.CreatePollDialog
+import app.nectar.ui.shared.MessageKeyboard
+import app.nectar.ui.shared.NotPassedOn
+import app.nectar.ui.shared.PollContent
+import app.nectar.ui.shared.formatDay
+import app.nectar.ui.shared.formatFileSize
+import app.nectar.ui.shared.formatTime
 import app.nectar.voice.VoiceRecorder
 import app.nectar.voice.VoiceRecording
 import app.nectar.ui.location.LocationPickerDialog
@@ -186,9 +191,6 @@ import app.nectar.core.matrix.timeline.SendState
 import app.nectar.core.matrix.timeline.TextStyle
 import app.nectar.core.matrix.timeline.ReactionRules
 import app.nectar.core.matrix.timeline.TimelineEntry
-import app.nectar.ui.formatDay
-import app.nectar.ui.formatFileSize
-import app.nectar.ui.formatTime
 import app.nectar.ui.media.Avatar
 import app.nectar.ui.media.GifVideo
 import app.nectar.ui.media.MediaViewer

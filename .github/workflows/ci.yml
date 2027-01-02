@@ -7,7 +7,7 @@ name: CI
 #
 # Jobs only run for what a PR touches:
 # - android: anything outside desktop/ and docs
-# - desktop + windows: desktop/, the shared core, the Gradle setup, or CI itself
+# - desktop + windows: desktop/, the shared core or screens, the Gradle setup, or CI itself
 # - live: a new Matrix SDK, or the test against a real server itself
 on:
   pull_request:
@@ -54,7 +54,7 @@ jobs:
           gradle='^(gradle/|gradlew|gradle\.properties)'
           android=false; desktop=false; updater=false; live=false
           grep -Evq '^(\(matrix-sdk\)$|desktop/|docs/|[^/]*\.md$|LICENSE$|\.github/(dependabot|workflows/(release|cleanup|merge-updates))\.yml$)' files.txt && android=true
-          grep -Eq "^(desktop/|core/|LICENSE$)|$gradle|$ci" files.txt && desktop=true
+          grep -Eq "^(desktop/|core/|ui/|LICENSE$)|$gradle|$ci" files.txt && desktop=true
           # What the update test covers: the updater, how the app is packaged and
           # started, and the signing script.
           grep -Eq '^(desktop/(update/|scripts/(test-update|fake_github)|app/build\.gradle\.kts|app/src/main/kotlin/app/nectar/desktop/(Main|DesktopUpdates)\.kt)|\.github/scripts/SignUpdate\.java)' files.txt && updater=true
@@ -107,6 +107,9 @@ jobs:
           cache-provider: basic  # the open-source one; the default is proprietary
       - name: Core tests and desktop compile
         run: ./gradlew -p desktop :core:test :media:test :update:test :app:compileKotlin --stacktrace
+      # The screen code both apps share. The desktop app's other tests need Windows.
+      - name: Shared UI tests
+        run: ./gradlew -p desktop :app:test --tests 'app.nectar.ui.shared.*' --stacktrace
 
   # The real Windows build: SDK DLL smoke test, media tests, both installers.
   # Waits for the Linux check so a compile error doesn't burn Windows minutes.

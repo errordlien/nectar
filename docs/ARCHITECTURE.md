@@ -895,6 +895,15 @@ rustls/JNI shims are excluded; everything else must stay free of `android.*`
 `SessionStore` or `DeviceScheduler`). `SessionController` moved from `:app` to
 `:core:matrix` for this.
 
+**Shared screen code.** `ui/` holds Compose code that both apps build, the same
+way `desktop/core` shares the Matrix layer: `app/` and `desktop/app` each add
+`ui/src/main/kotlin` to their sources, so there is no extra module. Only code
+that both platforms can compile goes there (no `android.*`, no `java.awt`);
+where a platform has to differ, the shared part takes it as a parameter. The
+two apps keep their own layouts: tabs on a phone, a network rail and side panes
+on Windows. Start new screen pieces in `ui/` unless they only make sense on one
+of them. Its tests are in `ui/src/test` and run in both apps' test runs.
+
 **Platform pieces in `desktop/app`:**
 
 - Session store: DPAPI (`CryptProtectData`, tied to the Windows user), in

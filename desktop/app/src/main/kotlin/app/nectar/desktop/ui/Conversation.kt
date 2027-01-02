@@ -146,6 +146,11 @@ import app.nectar.core.matrix.util.MediaFiles
 import app.nectar.core.matrix.util.ReceivedFiles
 import app.nectar.desktop.DesktopPrefs
 import app.nectar.desktop.saveReceived
+import app.nectar.ui.shared.CreatePollDialog
+import app.nectar.ui.shared.PollContent
+import app.nectar.ui.shared.formatDay
+import app.nectar.ui.shared.formatFileSize
+import app.nectar.ui.shared.formatTime
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.Toolkit

@@ -54,15 +54,12 @@ import app.nectar.core.matrix.swarm.SwarmAccess
 import app.nectar.core.matrix.swarm.SwarmHit
 import app.nectar.core.matrix.swarm.SwarmSearch
 import app.nectar.desktop.DesktopPrefs
+import app.nectar.ui.shared.FEW_CHATS
+import app.nectar.ui.shared.FEW_SWARM
+import app.nectar.ui.shared.formatListTimestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
-
-/** Chats shown before "Show all", so messages aren't pushed out of view. */
-private const val FEW_CHATS = 5
-
-/** The same for what's found in Swarm. */
-private const val FEW_SWARM = 3
 
 /**
  * What the chat list shows while you search, as on Android: chats and people

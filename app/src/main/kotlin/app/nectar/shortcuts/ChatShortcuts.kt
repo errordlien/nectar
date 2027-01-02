@@ -21,8 +21,8 @@ import app.nectar.core.matrix.MatrixSession
 import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.media.MediaLoader
 import app.nectar.core.matrix.media.MediaRef
-import app.nectar.ui.components.color
 import app.nectar.ui.components.glyph
+import app.nectar.ui.shared.color
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.min
 import kotlinx.coroutines.Dispatchers

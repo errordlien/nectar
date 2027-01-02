@@ -41,11 +41,10 @@ import app.nectar.core.matrix.timeline.TimelineEntry
 import app.nectar.core.matrix.timeline.summary
 import app.nectar.ui.components.NetworkBadge
 import app.nectar.ui.components.readableWidth
-import app.nectar.ui.formatListTimestamp
-import app.nectar.ui.formatTime
 import app.nectar.ui.media.Avatar
-
-internal fun repliesLabel(count: Int) = if (count == 1) "1 reply" else "$count replies"
+import app.nectar.ui.shared.formatListTimestamp
+import app.nectar.ui.shared.formatTime
+import app.nectar.ui.shared.repliesLabel
 
 /** Under a message that started a thread. */
 @Composable

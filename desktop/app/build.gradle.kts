@@ -11,6 +11,13 @@ kotlin {
     jvmToolchain(21)
 }
 
+// Screen code shared with the Android app (app/ builds the same folder). Only
+// what both platforms have goes there: no java.awt, no android.*.
+sourceSets {
+    main { kotlin.srcDir(rootDir.resolve("../ui/src/main/kotlin")) }
+    test { kotlin.srcDir(rootDir.resolve("../ui/src/test/kotlin")) }
+}
+
 dependencies {
     implementation(project(":core"))
     implementation(project(":media"))
