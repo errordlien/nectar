@@ -63,6 +63,7 @@ import app.nectar.core.matrix.contacts.Person
 import app.nectar.core.matrix.rooms.RoomFilter
 import app.nectar.core.matrix.search.MessageTarget
 import app.nectar.core.matrix.spaces.Space
+import app.nectar.ui.shared.formatListTimestamp
 import org.matrix.rustcomponents.sdk.SyncServiceState
 
 /** What the chat list shows: SDK-side filter and search, plus our network and sort. */

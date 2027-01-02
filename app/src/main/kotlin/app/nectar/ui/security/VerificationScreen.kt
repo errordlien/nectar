@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -26,6 +25,7 @@ import app.nectar.core.matrix.security.SasEmoji
 import app.nectar.core.matrix.security.VerificationFlow
 import app.nectar.core.matrix.security.VerificationStep
 import app.nectar.core.matrix.security.VerificationTarget
+import app.nectar.ui.shared.Waiting
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.delay
@@ -123,12 +123,6 @@ internal fun VerificationScreen(flow: VerificationFlow, onClose: () -> Unit) {
             }
         }
     }
-}
-
-@Composable
-private fun Waiting(text: String) {
-    CircularProgressIndicator()
-    Text(text, textAlign = TextAlign.Center)
 }
 
 /** Shown when a request goes unanswered: a device that was closed can miss the first one. */

@@ -1,4 +1,4 @@
-package app.nectar.ui.components
+package app.nectar.ui.shared
 
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardCapitalization

@@ -58,6 +58,7 @@ import app.nectar.core.matrix.timeline.EmojiCatalog
 import app.nectar.core.matrix.timeline.EmojiGroup
 import app.nectar.core.matrix.timeline.ReactionGroup
 import app.nectar.core.matrix.timeline.ReactionRules
+import app.nectar.ui.shared.NotPassedOn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -125,16 +126,6 @@ internal fun ReactionChips(
             }
         }
     }
-}
-
-@Composable
-internal fun NotPassedOn(modifier: Modifier = Modifier) {
-    Text(
-        "This network may not show your reaction to the other person.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier,
-    )
 }
 
 /** Every emoji the chat's network takes, with a search box. Enter picks the first one found. */

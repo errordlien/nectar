@@ -112,9 +112,9 @@ import app.nectar.ui.contacts.PersonSheet
 import app.nectar.ui.contacts.RenamePersonDialog
 import app.nectar.ui.contacts.SuggestionsSheet
 import app.nectar.ui.contacts.networksLabel
-import app.nectar.ui.formatListTimestamp
 import app.nectar.ui.media.Avatar
 import app.nectar.ui.profiles.ProfileDot
+import app.nectar.ui.shared.formatListTimestamp
 import app.nectar.ui.spaces.ChatSpacesSheet
 import app.nectar.ui.spaces.SpaceChip
 import app.nectar.ui.spaces.SpaceNameDialog

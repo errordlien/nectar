@@ -30,6 +30,7 @@ import app.nectar.core.matrix.swarm.SwarmLibrary
 import app.nectar.desktop.DesktopPrefs
 import app.nectar.desktop.ThemeMode
 import app.nectar.desktop.isWindows
+import app.nectar.ui.shared.marked
 import java.awt.Desktop
 import java.net.URI
 import kotlinx.coroutines.launch

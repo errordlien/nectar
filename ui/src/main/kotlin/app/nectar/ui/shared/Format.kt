@@ -1,6 +1,5 @@
-package app.nectar.desktop.ui
+package app.nectar.ui.shared
 
-// Copied from the Android app (app/src/main/kotlin/app/nectar/ui/Format.kt).
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId

@@ -44,9 +44,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,21 +56,10 @@ import app.nectar.core.matrix.swarm.SwarmKind
 import app.nectar.core.matrix.swarm.SwarmLibrary
 import app.nectar.core.matrix.swarm.SwarmLockedException
 import app.nectar.core.matrix.swarm.SwarmPage
-import app.nectar.ui.formatListTimestamp
+import app.nectar.ui.shared.formatListTimestamp
+import app.nectar.ui.shared.marked
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
-
-/** The words of [query] in [text], picked out. */
-@Composable
-private fun marked(text: String, query: String): AnnotatedString {
-    val style = SpanStyle(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-    return remember(text, query, style) {
-        buildAnnotatedString {
-            append(text)
-            SearchQuery.highlights(text, query).forEach { addStyle(style, it.first, it.last + 1) }
-        }
-    }
-}
 
 @Composable
 internal fun SwarmHitRow(hit: SwarmHit, query: String, onClick: () -> Unit) {

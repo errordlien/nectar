@@ -1,4 +1,4 @@
-package app.nectar.desktop.ui
+package app.nectar.ui.shared
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -45,7 +46,7 @@ private const val MAX_ANSWERS = 20
 
 /** A poll in a bubble: tap an answer to vote; counts show once you've voted (or it ends). */
 @Composable
-internal fun PollContent(
+fun PollContent(
     poll: MessageBody.Poll,
     textColor: Color,
     canVote: Boolean,
@@ -128,7 +129,7 @@ internal fun PollContent(
 
 /** New poll: question, 2–20 answers, multiple choice and anonymous switches. */
 @Composable
-internal fun CreatePollDialog(
+fun CreatePollDialog(
     onCreate: (question: String, answers: List<String>, multipleChoice: Boolean, anonymous: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -148,6 +149,7 @@ internal fun CreatePollDialog(
                     value = question,
                     onValueChange = { question = it.take(340) },
                     label = { Text("Question") },
+                    keyboardOptions = MessageKeyboard,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 answers.forEachIndexed { i, answer ->
@@ -155,6 +157,7 @@ internal fun CreatePollDialog(
                         value = answer,
                         onValueChange = { answers[i] = it.take(140) },
                         label = { Text("Option ${i + 1}") },
+                        keyboardOptions = MessageKeyboard,
                         singleLine = true,
                         trailingIcon = if (answers.size > 2) {
                             { IconButton(onClick = { answers.removeAt(i) }) { Icon(Icons.Filled.Close, "Remove option") } }

@@ -15,6 +15,7 @@ import androidx.core.app.RemoteInput
 import app.nectar.MainActivity
 import app.nectar.core.matrix.accounts.ChatKey
 import app.nectar.core.matrix.push.PushNotification
+import app.nectar.ui.shared.marked
 
 /**
  * Chat notifications from push: one conversation-style notification per room

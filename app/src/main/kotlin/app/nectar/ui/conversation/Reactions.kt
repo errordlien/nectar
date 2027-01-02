@@ -62,6 +62,7 @@ import app.nectar.core.matrix.timeline.ReactionRules
 import app.nectar.core.matrix.timeline.TimelineEntry
 import app.nectar.ui.media.Avatar
 import app.nectar.ui.media.rememberMatrixBitmap
+import app.nectar.ui.shared.NotPassedOn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -148,16 +149,6 @@ private fun ReactedSheet(reactions: List<ReactionGroup>, viewModel: Conversation
 @Composable
 internal fun rememberReactionRules(message: TimelineEntry.Message, viewModel: ConversationViewModel): ReactionRules =
     produceState(ReactionRules.ANY, message.id) { value = viewModel.reactionRules(message.id) }.value
-
-@Composable
-internal fun NotPassedOn(modifier: Modifier = Modifier) {
-    Text(
-        "This network may not show your reaction to the other person.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier,
-    )
-}
 
 /** Every emoji this phone can draw and the chat's network takes, with a search box. */
 @OptIn(ExperimentalMaterial3Api::class)

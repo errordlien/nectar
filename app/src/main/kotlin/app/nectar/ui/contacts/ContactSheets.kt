@@ -48,8 +48,8 @@ import app.nectar.core.matrix.contacts.ContactsState
 import app.nectar.core.matrix.contacts.MergeSuggestion
 import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.contacts.Person
-import app.nectar.ui.formatListTimestamp
 import app.nectar.ui.media.Avatar
+import app.nectar.ui.shared.formatListTimestamp
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 
