@@ -1,5 +1,6 @@
 package app.nectar.core.matrix.push
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -30,6 +31,16 @@ class PhoneWakerTest {
         assertTrue(payload.wakesToVerify)
         assertTrue(payload.isBadgeOnly)
         assertEquals("main", payload.slotId)
+    }
+
+    @Test
+    fun `it gets through Sygnal, which drops pushes that are about nothing`() {
+        // What Sygnal gives Google: the pusher's payload, with the fields of the notification that are there.
+        val payload = JSONObject(PhoneWaker.body(pushers.first())).getJSONObject("notification")
+            .getJSONArray("devices").getJSONObject(0).getJSONObject("data").getJSONObject("default_payload")
+        val data = payload.keys().asSequence().associateWith { payload.getString(it) }
+        assertTrue(data.getValue("room_id").isNotEmpty())
+        assertTrue(PushPayload.fromData(data)!!.wakesToVerify)
     }
 
     @Test

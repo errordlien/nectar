@@ -50,17 +50,21 @@ internal class PhoneWaker(private val client: Client) {
     }
 
     internal companion object {
+        private const val NO_ROOM = "!verify"
+
         /** Other apps wouldn't know what to do with it, and this device needs no waking. */
         fun wants(pusher: ServerPusher, ownDevice: String): Boolean =
             pusher.appId in MatrixPush.APP_IDS && pusher.deviceId != ownDevice && pusher.gatewayUrl?.let(PushGateway::isValidUrl) == true
 
         /**
-         * No room or event: older versions of Nectar then ignore it rather
+         * No event: older versions of Nectar then ignore it rather
          * than announce a message. Our field goes in the pusher's payload,
-         * which every gateway passes on.
+         * which every gateway passes on. Sygnal, which passes things on to
+         * Google, throws away what has no room, event or count without saying
+         * so, which is what the made-up room in there is for.
          */
         fun body(pusher: ServerPusher): String {
-            val payload = JSONObject(pusher.defaultPayload.orEmpty() + (PushPayload.KEY_WAKE to PushPayload.WAKE_TO_VERIFY))
+            val payload = JSONObject(pusher.defaultPayload.orEmpty() + mapOf(PushPayload.KEY_WAKE to PushPayload.WAKE_TO_VERIFY, "room_id" to NO_ROOM))
             val device = JSONObject()
                 .put("app_id", pusher.appId)
                 .put("pushkey", pusher.pushkey)

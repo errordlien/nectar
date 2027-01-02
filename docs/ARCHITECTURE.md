@@ -439,7 +439,8 @@ on de-Googled phones. Users switch in Settings → Notifications.
 to-device messages, which verification requests are. So the device that asks
 wakes the account's phones itself (`PhoneWaker`): it reads `GET /pushers` and
 posts to each Nectar pusher's gateway, with `nectar_wake: verify` in the
-`default_payload` and no room or event. The phone (`VerificationWorker`,
+`default_payload`, a made-up room (Sygnal drops a push without a room, event or
+count) and no event. The phone (`VerificationWorker`,
 `VerificationNotifier`) reconnects sync, waits for the real request and notifies
 about that, so a forged push shows nothing. A phone that learns of the new device
 and its request in one sync drops the request (the SDK does), so a new sign-in
