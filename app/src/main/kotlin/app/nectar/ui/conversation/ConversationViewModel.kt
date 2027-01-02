@@ -40,6 +40,9 @@ import app.nectar.ui.media.downloadToCache
 import app.nectar.core.matrix.timeline.ReactionRules
 import app.nectar.core.matrix.timeline.TimelineEntry
 import app.nectar.core.matrix.timeline.MergedTimeline
+import app.nectar.core.matrix.timeline.ChatRoom
+import app.nectar.core.matrix.timeline.MergedRouting
+import app.nectar.core.matrix.timeline.SendRoute
 import app.nectar.core.matrix.timeline.TimelineSource
 import app.nectar.core.matrix.contacts.Network
 import app.nectar.core.matrix.contacts.Person
@@ -68,12 +71,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** A network a merged chat can send on. */
-data class SendOption(val roomId: String, val network: Network)
-
-/** Where the composer sends; [automatic] when it follows the conversation rather than a pick. */
-data class ComposerTarget(val roomId: String, val network: Network, val automatic: Boolean)
-
 /**
  * Holds the open conversation across configuration changes. Owns the
  * [ConversationTimeline]: opening another room or going back closes it.
@@ -89,7 +86,9 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
      * One room's live timeline. A plain chat has one; a linked contact has one
      * per network, all shown as a single merged conversation.
      */
-    private class Part(val roomId: String, val network: Network?, val timeline: ConversationTimeline)
+    private class Part(val roomId: String, val network: Network?, val timeline: ConversationTimeline) {
+        val room get() = ChatRoom(roomId, network)
+    }
 
     private val parts = MutableStateFlow<List<Part>>(emptyList())
     private val person = MutableStateFlow<Person?>(null)
@@ -149,13 +148,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
 
     /** The latest messages, whether or not they're what's on screen. */
     private val liveEntries: StateFlow<List<TimelineEntry>> = sources
-        .map { s ->
-            when (s.size) {
-                0 -> emptyList()
-                1 -> s[0].entries
-                else -> MergedTimeline.merge(s)
-            }
-        }
+        .map(MergedRouting::entries)
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -225,8 +218,8 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** The networks a merged chat can send on; empty for a plain chat. */
-    val sendOptions: StateFlow<List<SendOption>> = parts
-        .map { ps -> if (ps.size > 1) ps.map { SendOption(it.roomId, it.network ?: Network.Matrix) } else emptyList() }
+    val sendOptions: StateFlow<List<SendRoute>> = parts
+        .map { ps -> MergedRouting.options(ps.map { it.room }) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** The network the user picked by hand; null follows the conversation. */
@@ -236,11 +229,8 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
      * Where a new (non-reply) message goes: the network you picked, else the
      * one they last wrote on. Replies always go to the replied-to message's room.
      */
-    val sendRoom: StateFlow<ComposerTarget?> = combine(parts, chosenRoom, liveEntries) { ps, chosen, list ->
-        if (ps.size < 2) return@combine null
-        val picked = chosen?.takeIf { c -> ps.any { it.roomId == c } }
-        val room = picked ?: MergedTimeline.defaultSendRoom(list) ?: ps.first().roomId
-        ComposerTarget(room, ps.firstOrNull { it.roomId == room }?.network ?: Network.Matrix, automatic = picked == null)
+    val sendRoom: StateFlow<SendRoute?> = combine(parts, chosenRoom, liveEntries) { ps, chosen, list ->
+        MergedRouting.route(ps.map { it.room }, chosen, list)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** Picks the network to send on; null goes back to following the conversation. */
@@ -248,21 +238,17 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
         chosenRoom.value = roomId
     }
 
+    /** The part of [roomId], else the opened room's; null until the chat is open. */
+    private fun partIn(parts: List<Part>, roomId: String?): Part? = MergedRouting.pick(parts, roomId) { it.roomId }
+
     /** The part new messages go to. */
-    private fun sendPart(): Part? {
-        val ps = parts.value
-        if (ps.size < 2) return ps.firstOrNull()
-        val room = sendRoom.value?.roomId
-        return ps.firstOrNull { it.roomId == room } ?: ps.first()
-    }
+    private fun sendPart(): Part? = partIn(parts.value, sendRoom.value?.roomId)
 
     /** The live part of the room holding the message [ref]; the primary one for plain chats. */
     private fun partOf(ref: EventRef): Part? {
         val ps = parts.value
         if (ps.size < 2) return ps.firstOrNull()
-        val roomId = entries.value.firstOrNull { it is TimelineEntry.Message && it.id == ref }
-            ?.let { (it as TimelineEntry.Message).roomId } ?: focusedRooms[ref]
-        return ps.firstOrNull { it.roomId == roomId } ?: ps.first()
+        return partIn(ps, MergedRouting.roomOf(ref, entries.value, focusedRooms))
     }
 
     /** The timeline showing the message [ref], to act on it. */
@@ -500,7 +486,7 @@ class ConversationViewModel(private val app: Application) : ViewModel() {
     fun loadReplyDetails(message: TimelineEntry.Message) {
         val quoted = message.inReplyTo?.eventId ?: return
         val timeline = focus.value?.timeline
-            ?: parts.value.let { ps -> ps.firstOrNull { it.roomId == message.roomId } ?: ps.firstOrNull() }?.timeline
+            ?: partIn(parts.value, message.roomId)?.timeline
         timeline?.loadReplyDetails(quoted)
     }
 

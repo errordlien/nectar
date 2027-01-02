@@ -180,6 +180,7 @@ import app.nectar.voice.VoiceRecording
 import app.nectar.ui.location.LocationPickerDialog
 import app.nectar.ui.location.OsmMap
 import app.nectar.ui.location.openLocation
+import app.nectar.core.matrix.timeline.SendRoute
 import app.nectar.core.matrix.timeline.AttachmentKind
 import app.nectar.core.matrix.timeline.EventRef
 import app.nectar.core.matrix.timeline.MemberInfo
@@ -585,7 +586,7 @@ fun ConversationScreen(
                 NetworkSwitcher(
                     options = sendOptions,
                     current = if (replyRoom != null && replyNetwork != null) {
-                        ComposerTarget(replyRoom, replyNetwork, automatic = false)
+                        SendRoute(replyRoom, replyNetwork, automatic = false)
                     } else {
                         sendRoom
                     },
@@ -1886,8 +1887,8 @@ private fun LocationContent(body: MessageBody.Location, textColor: Color) {
  */
 @Composable
 private fun NetworkSwitcher(
-    options: List<SendOption>,
-    current: ComposerTarget?,
+    options: List<SendRoute>,
+    current: SendRoute?,
     lockedByReply: Boolean,
     onChoose: (String?) -> Unit,
 ) {

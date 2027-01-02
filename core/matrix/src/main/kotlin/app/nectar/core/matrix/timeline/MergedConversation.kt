@@ -22,13 +22,11 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
-/** Where new messages in a [MergedConversation] go; [automatic] when it follows the conversation. */
-data class SendRoute(val roomId: String, val network: Network, val automatic: Boolean)
-
 /**
  * Every room you share with one (linked) person, shown and used as a single
- * conversation: the same behaviour as Android's merged chat, packaged so a
- * client that has no ViewModel (the Windows app) can use it directly.
+ * conversation, packaged so a client that has no ViewModel (the Windows app)
+ * can use it directly. Android's chat screen keeps its own timelines and
+ * follows the same [MergedRouting] rules.
  *
  * Reading interleaves the rooms with [MergedTimeline]. Actions on a message
  * (react, edit, delete, vote, reply) go to the room that message is in; new
@@ -49,6 +47,8 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
 
     val roomIds: List<String> get() = parts.map { it.roomId }
 
+    private val rooms = parts.map { ChatRoom(it.roomId, it.network) }
+
     private fun snapshot() = parts.map { TimelineSource(it.roomId, it.network, it.timeline.entries.value, it.timeline.reachedStart.value) }
 
     private val sources: StateFlow<List<TimelineSource>> = combine(
@@ -59,15 +59,9 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
         },
     ) { it.toList() }.stateIn(scope, SharingStarted.Eagerly, snapshot())
 
-    private fun entriesOf(s: List<TimelineSource>): List<TimelineEntry> = when (s.size) {
-        0 -> emptyList()
-        1 -> s[0].entries
-        else -> MergedTimeline.merge(s)
-    }
-
     /** Oldest first, like [ConversationTimeline.entries]. */
     val entries: StateFlow<List<TimelineEntry>> =
-        sources.map(::entriesOf).stateIn(scope, SharingStarted.Eagerly, entriesOf(sources.value))
+        sources.map(MergedRouting::entries).stateIn(scope, SharingStarted.Eagerly, MergedRouting.entries(sources.value))
 
     /** True unless this shows older history around one message. */
     val isLive: Boolean get() = parts.all { it.timeline.isLive }
@@ -92,40 +86,28 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
         ).stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     /** The networks you can send on; empty for a plain chat. */
-    val sendOptions: List<SendRoute> =
-        if (isMerged) parts.map { SendRoute(it.roomId, it.network ?: Network.Matrix, automatic = false) } else emptyList()
+    val sendOptions: List<SendRoute> = MergedRouting.options(rooms)
 
     private val chosenRoom = MutableStateFlow<String?>(null)
 
     /** Where a new (non-reply) message goes. Null for a plain chat. */
-    val sendRoute: StateFlow<SendRoute?> = combine(chosenRoom, entries) { chosen, list -> route(chosen, list) }
-        .stateIn(scope, SharingStarted.Eagerly, route(null, entries.value))
-
-    private fun route(chosen: String?, list: List<TimelineEntry>): SendRoute? {
-        if (!isMerged) return null
-        val picked = chosen?.takeIf { c -> parts.any { it.roomId == c } }
-        val room = picked ?: MergedTimeline.defaultSendRoom(list) ?: parts.first().roomId
-        return SendRoute(room, parts.firstOrNull { it.roomId == room }?.network ?: Network.Matrix, automatic = picked == null)
-    }
+    val sendRoute: StateFlow<SendRoute?> = combine(chosenRoom, entries) { chosen, list -> MergedRouting.route(rooms, chosen, list) }
+        .stateIn(scope, SharingStarted.Eagerly, MergedRouting.route(rooms, null, entries.value))
 
     /** Picks the network to send on; null goes back to following the conversation. */
     fun chooseSendRoom(roomId: String?) {
         chosenRoom.value = roomId
     }
 
+    /** The timeline of [roomId], else the opened room's. */
+    private fun timelineFor(roomId: String?): ConversationTimeline = MergedRouting.pick(parts, roomId) { it.roomId }!!.timeline
+
     /** The timeline new messages go to. */
-    private fun sendPart(): ConversationTimeline {
-        if (!isMerged) return parts.first().timeline
-        val room = sendRoute.value?.roomId
-        return (parts.firstOrNull { it.roomId == room } ?: parts.first()).timeline
-    }
+    private fun sendPart(): ConversationTimeline = timelineFor(sendRoute.value?.roomId)
 
     /** The room holding the message [ref]. */
-    fun roomOf(ref: EventRef): String? {
-        if (!isMerged) return parts.first().roomId
-        return entries.value.firstNotNullOfOrNull { e -> (e as? TimelineEntry.Message)?.takeIf { it.id == ref }?.roomId }
-            ?: olderMessages[ref]
-    }
+    fun roomOf(ref: EventRef): String? =
+        if (!isMerged) parts.first().roomId else MergedRouting.roomOf(ref, entries.value, olderMessages)
 
     /** Rooms of messages from further back than [entries], noted by [noteRoom]. */
     private val olderMessages = ConcurrentHashMap<EventRef, String>()
@@ -135,10 +117,7 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
         olderMessages[ref] = roomId
     }
 
-    private fun partOf(ref: EventRef): ConversationTimeline {
-        val room = roomOf(ref)
-        return (parts.firstOrNull { it.roomId == room } ?: parts.first()).timeline
-    }
+    private fun partOf(ref: EventRef): ConversationTimeline = timelineFor(roomOf(ref))
 
     /** Replies can't cross rooms, so a reply goes where the quoted message is. */
     private fun partFor(replyTo: String?): ConversationTimeline =
@@ -176,7 +155,7 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
     /** Fetches the message [message] quotes, from the room they're both in. */
     fun loadReplyDetails(message: TimelineEntry.Message) {
         val quoted = message.inReplyTo?.eventId ?: return
-        (parts.firstOrNull { it.roomId == message.roomId } ?: parts.first()).timeline.loadReplyDetails(quoted)
+        timelineFor(message.roomId).loadReplyDetails(quoted)
     }
 
     /**
@@ -229,7 +208,7 @@ class MergedConversation private constructor(val parts: List<Part>) : AutoClosea
 
     /** Name and avatar of someone who wrote or reacted to [message]. */
     suspend fun member(message: TimelineEntry.Message, userId: String): MemberInfo =
-        (parts.firstOrNull { it.roomId == message.roomId } ?: parts.first()).timeline.member(userId)
+        timelineFor(message.roomId).member(userId)
 
     suspend fun toggleReaction(target: EventRef, key: String) = partOf(target).toggleReaction(target, key)
 
